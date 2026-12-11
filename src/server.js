@@ -69,7 +69,52 @@ app.post('/api/v1/mcp/connections', {
       name: { type: 'string', minLength: 2, maxLength: 80 },
       transport: { type: 'string', enum: ['streamable-http'] },
       endpoint: { type: 'string', minLength: 8, maxLength: 500 },
-      secretEnv: { type: 'string', pattern: '^[A-Z][A-Z0-9_]{2,79}$' }
+      secretEnv: { type: 'string', pattern: '^MCP_SECRET_[A-Z0-9_]{1,64}
+    }
+  } }
+}, async (request, reply) => {
+  const { name, transport, endpoint, secretEnv } = request.body;
+  const check = validateRemoteEndpoint(endpoint, process.env.MCP_ALLOWED_HOSTS || '');
+  if (!check.ok) return reply.code(400).send({ error: check.error });
+  if (secretEnv && !process.env[secretEnv]) return reply.code(400).send({ error: 'Referenced secret environment variable is not configured' });
+  const item = runtime.register({
+    id: randomUUID(), name, transport, endpoint, secretEnv: secretEnv || null,
+    enabled: false, status: 'registered', tools: [], createdAt: new Date().toISOString()
+  });
+  return reply.code(201).send(item);
+});
+
+app.post('/api/v1/mcp/connections/:id/connect', async (request, reply) => {
+  try {
+    const result = await runtime.connect(request.params.id);
+    return { connection: result.connection, tools: result.tools };
+  } catch (error) {
+    request.log.warn({ err: error }, 'MCP connection attempt failed');
+    return reply.code(502).send({ error: 'MCP connection failed', detail: error.publicMessage || 'Remote server unavailable or rejected initialization' });
+  }
+});
+
+app.post('/api/v1/mcp/connections/:id/disconnect', async (request, reply) => {
+  const ok = await runtime.disconnect(request.params.id);
+  if (!ok) return reply.code(404).send({ error: 'MCP connection not found' });
+  return { success: true };
+});
+
+app.get('/api/v1/mcp/connections/:id/tools', async (request, reply) => {
+  const result = runtime.getTools(request.params.id);
+  if (!result) return reply.code(404).send({ error: 'MCP connection not found' });
+  return { items: result };
+});
+
+app.setNotFoundHandler((request, reply) => {
+  if (request.url.startsWith('/api/')) return reply.code(404).send({ error: 'Not found' });
+  return reply.code(404).type('text/plain').send('Not found');
+});
+app.addHook('onClose', async () => runtime.closeAll());
+
+try { await app.listen({ port, host }); }
+catch (err) { app.log.error(err); process.exit(1); }
+ }
     }
   } }
 }, async (request, reply) => {

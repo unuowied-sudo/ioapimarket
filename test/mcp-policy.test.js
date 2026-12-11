@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateRemoteEndpoint } from '../src/mcp/policy.js';
+import { validateRemoteEndpoint, validateSecretEnvName } from '../src/mcp/policy.js';
 
 test('requires HTTPS', () => {
   assert.equal(validateRemoteEndpoint('http://example.com/mcp', 'example.com').ok, false);
@@ -18,4 +18,10 @@ test('accepts allowlisted public HTTPS hostname', () => {
 });
 test('rejects embedded credentials', () => {
   assert.equal(validateRemoteEndpoint('https://user:pass@example.com/mcp', 'example.com').ok, false);
+});
+
+test('only dedicated MCP_SECRET environment names are accepted', () => {
+  assert.equal(validateSecretEnvName('MCP_SECRET_RAPIDAPI'), true);
+  assert.equal(validateSecretEnvName('ADMIN_API_TOKEN'), false);
+  assert.equal(validateSecretEnvName('DATABASE_URL'), false);
 });

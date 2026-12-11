@@ -24,3 +24,7 @@ export function validateRemoteEndpoint(endpoint, allowlistRaw) {
   if (!allowlist.includes(url.hostname.toLowerCase())) return { ok: false, error: 'Remote hostname is not in MCP_ALLOWED_HOSTS' };
   return { ok: true };
 }
+
+export function validateSecretEnvName(name) {
+  return typeof name === 'string' && /^MCP_SECRET_[A-Z0-9_]{1,64}$/.test(name);
+}
