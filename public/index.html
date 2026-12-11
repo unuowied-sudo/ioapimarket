@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b1020">
+  <title>IO API Market — Control Center</title>
+  <style>
+    :root{color-scheme:dark;--bg:#080d19;--panel:#111a2b;--line:#26344b;--muted:#8fa0ba;--text:#eef4ff;--accent:#73a7ff}
+    *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 85% 0%,#172747 0,transparent 40%),var(--bg);color:var(--text);font:15px/1.5 Inter,ui-sans-serif,system-ui,sans-serif}
+    header{display:flex;justify-content:space-between;align-items:center;padding:22px 5vw;border-bottom:1px solid var(--line)}
+    .brand{font-weight:750;letter-spacing:.04em}.brand span{color:var(--accent)}main{max-width:1100px;margin:42px auto;padding:0 22px}
+    .eyebrow{color:var(--accent);font-size:12px;letter-spacing:.16em;text-transform:uppercase}.hero{display:flex;justify-content:space-between;gap:20px;align-items:end;flex-wrap:wrap}
+    h1{font-size:clamp(30px,5vw,48px);line-height:1.08;margin:10px 0}.muted{color:var(--muted)}
+    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin:28px 0}
+    .card{background:linear-gradient(145deg,#141f33,#0f1727);border:1px solid var(--line);border-radius:16px;padding:20px}
+    .metric{font-size:30px;font-weight:700;margin-top:8px}.row{display:flex;justify-content:space-between;align-items:center;gap:10px}
+    button,input{font:inherit;border-radius:10px;padding:11px 13px;border:1px solid var(--line);background:#0a1221;color:var(--text)}
+    button{background:#2456a0;border-color:#3976ca;cursor:pointer}button:hover{filter:brightness(1.15)}
+    input{width:min(420px,100%)}.status{display:inline-block;border:1px solid #315a8b;color:#9ec5ff;border-radius:99px;padding:4px 9px;font-size:12px}
+    #message{min-height:24px;color:var(--muted);margin-top:10px}footer{padding:28px 5vw;color:var(--muted);border-top:1px solid var(--line);font-size:13px}
+    @media(max-width:600px){header{padding:18px 20px}main{margin:28px auto}.hero{align-items:start}}
+  </style>
+</head>
+<body>
+  <header><div class="brand">IO <span>API</span> MARKET</div><span class="status">Foundation · Milestone 01</span></header>
+  <main>
+    <div class="hero"><div><div class="eyebrow">Marketing operations control center</div><h1>One control plane.<br>Modular capabilities.</h1><p class="muted">Manage API campaigns, connected MCP skills and approval workflows from one place.</p></div></div>
+    <section class="card">
+      <div class="row"><strong>Admin connection</strong><span class="status" id="connection">Not connected</span></div>
+      <p class="muted">Enter the server admin token to load protected platform status. It is held in this browser tab only.</p>
+      <div class="row" style="flex-wrap:wrap"><input id="token" type="password" autocomplete="off" placeholder="Admin API token"><button id="connect">Connect</button></div>
+      <div id="message" role="status"></div>
+    </section>
+    <section class="grid">
+      <article class="card"><div class="muted">Registered MCP skills</div><div class="metric" id="mcps">—</div><div class="muted">Connections registered</div></article>
+      <article class="card"><div class="muted">Campaign drafts</div><div class="metric" id="drafts">—</div><div class="muted">Awaiting campaign module</div></article>
+      <article class="card"><div class="muted">Pending approvals</div><div class="metric" id="approvals">—</div><div class="muted">Human approval remains required</div></article>
+    </section>
+    <section class="card"><div class="row"><strong>Platform modules</strong><span class="status">Modular architecture</span></div><p class="muted">MCP Registry · Telegram Marketing · AI Content Studio · Partner Research · Campaign Approvals · Analytics</p><p class="muted">Modules will be enabled only after their server-side permissions and connection checks pass.</p></section>
+  </main>
+  <footer>IO API Market · Secure-by-design foundation · Do not expose publicly before production hardening.</footer>
+  <script>
+    const $ = id => document.getElementById(id);
+    $('connect').addEventListener('click', async () => {
+      const token = $('token').value.trim();
+      $('message').textContent = 'Checking connection…';
+      try {
+        const res = await fetch('/api/v1/overview', {headers:{Authorization:'Bearer '+token}});
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Connection failed');
+        $('connection').textContent = 'Connected';
+        $('mcps').textContent = data.mcpConnections;
+        $('drafts').textContent = data.campaigns.drafts;
+        $('approvals').textContent = data.campaigns.pendingApproval;
+        $('message').textContent = 'Connected to '+data.service+'.';
+      } catch (err) {
+        $('connection').textContent = 'Not connected';
+        $('message').textContent = err.message;
+      }
+    });
+  </script>
+</body>
+</html>
