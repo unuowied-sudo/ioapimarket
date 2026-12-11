@@ -1,45 +1,41 @@
 # IO API Market
 
-MCP-first marketing operations platform for API products. This repository is being built in milestones; the current branch contains the initial backend and data foundation.
+MCP-first marketing operations platform for API products.
 
 ## Current milestone
 
-- Fastify API with security headers, bounded request sizes and rate limiting.
+- Fastify API with security headers, bounded request size and rate limiting.
 - Bearer-token protection for administrative API routes.
-- Health endpoint and a minimal admin dashboard shell.
-- PostgreSQL schema for MCP connections, tool permissions, campaigns, channel permissions, approvals and audit events.
-- MCP integrations are represented as managed connection records; the actual MCP client/runtime is a later milestone.
-
-## Requirements
-
-- Node.js 20+
-- PostgreSQL 15+ (optional for the initial health/dashboard shell; required for persistence in the next milestone)
+- PostgreSQL-backed MCP connection registry when DATABASE_URL is configured; in-memory fallback is for local UI/API development only.
+- Remote MCP Streamable HTTP connection, tool discovery, connect/disconnect and deletion.
+- Secret references restricted to configured `MCP_SECRET_*` environment variables; secret values never pass through the API.
+- Exact outbound hostname allowlist through `MCP_ALLOWED_HOSTS`.
 
 ## Run locally
 
 ```bash
 cp .env.example .env
-# Set ADMIN_API_TOKEN to a unique random value before exposing the service.
 npm install
+# Set a unique ADMIN_API_TOKEN. Configure PostgreSQL and apply sql/schema.sql,
+# then sql/migrations/002_mcp_registry_indexes.sql.
 npm run check
 npm test
 npm run dev
 ```
 
-Open http://localhost:3000. The dashboard asks for the admin token and keeps it in the current browser session only.
+## MCP API
 
-## API
+All `/api` routes require `Authorization: Bearer <ADMIN_API_TOKEN>`.
 
-- `GET /health` — liveness check.
-- `GET /api/v1/overview` — authenticated platform overview.
-- `GET /api/v1/mcp/connections` — authenticated MCP connection registry (currently an empty in-memory foundation).
+- `GET /api/v1/mcp/connections`
+- `POST /api/v1/mcp/connections`
+- `POST /api/v1/mcp/connections/:id/connect`
+- `POST /api/v1/mcp/connections/:id/disconnect`
+- `GET /api/v1/mcp/connections/:id/tools`
+- `DELETE /api/v1/mcp/connections/:id`
 
-Send `Authorization: Bearer <ADMIN_API_TOKEN>` to protected endpoints.
+Example body: `{"name":"My MCP","transport":"streamable-http","endpoint":"https://mcp.example.com/mcp","secretEnv":"MCP_SECRET_MARKETING"}`. The endpoint hostname must be explicitly allowlisted. The referenced environment variable must exist on the server.
 
-## Security notes
+## Limitations and security
 
-Never commit real credentials, provider API keys, Telegram bot tokens or MCP secrets. Store them in a secret manager or server environment. Do not expose this service directly to the public internet until TLS, persistent identity/RBAC, database-backed sessions, secret storage, backups, monitoring and deployment hardening are implemented and tested.
-
-External MCP/tool output must be treated as untrusted data. Public publishing and other consequential actions must pass a server-side approval policy; a UI confirmation alone is not a security boundary.
-
-No system can be guaranteed vulnerability-free. Run dependency scanning, automated tests, backup/restore drills and an independent security review before production.
+MCP registry persistence is implemented; tool invocation and per-tool permission enforcement are not yet enabled. Do not expose publicly before TLS, persistent user identity/RBAC, encrypted secret management, egress firewall/DNS rebinding controls, backups, monitoring and security tests. Host allowlisting alone is not a complete SSRF defense. External MCP output is untrusted. Publishing must require server-side approval. No system can be guaranteed vulnerability-free.
