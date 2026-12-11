@@ -10,7 +10,7 @@
   "scripts": {
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
-    "check": "node --check src/server.js",
+    "check": "node --check src/server.js && node --check src/auth.js && node --check src/mcp/policy.js",
     "test": "node --test"
   },
   "dependencies": {
