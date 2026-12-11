@@ -39,3 +39,11 @@ Example body: `{"name":"My MCP","transport":"streamable-http","endpoint":"https:
 ## Limitations and security
 
 MCP registry persistence is implemented; tool invocation and per-tool permission enforcement are not yet enabled. Do not expose publicly before TLS, persistent user identity/RBAC, encrypted secret management, egress firewall/DNS rebinding controls, backups, monitoring and security tests. Host allowlisting alone is not a complete SSRF defense. External MCP output is untrusted. Publishing must require server-side approval. No system can be guaranteed vulnerability-free.
+
+
+## Security baseline (work in progress)
+
+- Target: SLSA Build Track L1 (v1.2), with provenance for each release artifact.
+- Target: OWASP ASVS 5.0.0 Level 2; see `security/ASVS-5.0.0-L2.csv` for the complete L1/L2 requirement register.
+- CI workflow: `.github/workflows/security-baseline.yml`.
+- A passing CI run does not equal ASVS compliance. Current gaps and release conditions are documented in `security/BASELINE.md`.

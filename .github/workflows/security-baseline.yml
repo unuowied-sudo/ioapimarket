@@ -1,0 +1,38 @@
+name: Security baseline and SLSA provenance
+on:
+  push:
+    branches: [main, "feat/**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: |
+          npm install --package-lock-only --ignore-scripts
+          npm ci --ignore-scripts
+      - name: Syntax and tests
+        run: |
+          npm run check
+          npm test
+      - name: Dependency vulnerability audit
+        run: npm audit --audit-level=high
+      - name: Build source release artifact
+        run: |
+          mkdir -p dist
+          tar --exclude=.git --exclude=node_modules --exclude=dist -czf dist/ioapimarket-source.tar.gz .
+      - name: Generate SLSA provenance attestation
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/ioapimarket-source.tar.gz
