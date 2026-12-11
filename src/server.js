@@ -171,7 +171,7 @@ app.post('/api/v1/mcp/approvals/:id/review', {schema:{body:{type:'object',additi
 app.post('/api/v1/mcp/approvals/:id/execute', async(req,reply)=>{
   if(!pool)return reply.code(503).send({error:'Database is required'});
   const claimed=await pool.query(`UPDATE mcp_tool_approvals SET status='executing'
-    WHERE id=$1 AND status='approved' AND reviewed_by IS NOT NULL RETURNING connection_id,tool_name,arguments,permission,requested_by`,[req.params.id]);
+    WHERE id=$1 AND status='approved' AND reviewed_by IS NOT NULL AND EXISTS (SELECT 1 FROM mcp_tool_permissions p WHERE p.connection_id=mcp_tool_approvals.connection_id AND p.tool_name=mcp_tool_approvals.tool_name AND p.permission=mcp_tool_approvals.permission) RETURNING connection_id,tool_name,arguments,permission,requested_by`,[req.params.id]);
   if(!claimed.rows[0])return reply.code(409).send({error:'Only an approved, unexecuted request can run'});
   const job=claimed.rows[0];
   try {

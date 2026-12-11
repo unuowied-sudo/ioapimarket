@@ -21,4 +21,6 @@ test('tool names and JSON arguments are bounded', () => {
   assert.equal(validateToolRequest('../send', {}).ok, false);
   assert.equal(validateToolRequest('send_message', []).ok, false);
   assert.equal(validateToolRequest('send_message', { payload: 'x'.repeat(66000) }).ok, false);
+  assert.equal(validateToolRequest('send_message', { api_key: 'plaintext-secret' }).ok, false);
+  assert.equal(validateToolRequest('send_message', { nested: { authorization: 'Bearer secret' } }).ok, false);
 });

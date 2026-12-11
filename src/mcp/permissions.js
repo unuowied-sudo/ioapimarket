@@ -15,5 +15,12 @@ export function validateToolRequest(toolName, args) {
   let encoded;
   try { encoded = JSON.stringify(args); } catch { return { ok: false, error: 'Tool arguments must be JSON serializable' }; }
   if (Buffer.byteLength(encoded, 'utf8') > 64 * 1024) return { ok: false, error: 'Tool arguments exceed 64 KB' };
+  const sensitiveKey = /^(authorization|password|passwd|secret|api[_-]?key|access[_-]?token|refresh[_-]?token|private[_-]?key)$/i;
+  const scan = (value, depth = 0) => {
+    if (depth > 12) return false;
+    if (!value || typeof value !== 'object') return true;
+    return Object.entries(value).every(([key, child]) => !sensitiveKey.test(key) && scan(child, depth + 1));
+  };
+  if (!scan(args)) return { ok: false, error: 'Do not pass credentials in tool arguments; configure secrets through the MCP secret reference' };
   return { ok: true };
 }
