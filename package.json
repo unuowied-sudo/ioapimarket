@@ -4,13 +4,11 @@
   "private": true,
   "description": "MCP-first marketing operations platform for API products",
   "type": "module",
-  "engines": {
-    "node": ">=20"
-  },
+  "engines": { "node": ">=20" },
   "scripts": {
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
-    "check": "node --check src/server.js && node --check src/auth.js && node --check src/mcp/policy.js",
+    "check": "node --check src/server.js && node --check src/auth.js && node --check src/db.js && node --check src/mcp/policy.js && node --check src/mcp/runtime.js && node --check src/mcp/permissions.js",
     "test": "node --test"
   },
   "dependencies": {

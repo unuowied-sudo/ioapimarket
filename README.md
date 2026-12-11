@@ -2,48 +2,62 @@
 
 MCP-first marketing operations platform for API products.
 
-## Current milestone
+## Current security foundation
 
-- Fastify API with security headers, bounded request size and rate limiting.
-- Bearer-token protection for administrative API routes.
-- PostgreSQL-backed MCP connection registry when DATABASE_URL is configured; in-memory fallback is for local UI/API development only.
-- Remote MCP Streamable HTTP connection, tool discovery, connect/disconnect and deletion.
-- Secret references restricted to configured `MCP_SECRET_*` environment variables; secret values never pass through the API.
-- Exact outbound hostname allowlist through `MCP_ALLOWED_HOSTS`.
+- Fastify API with security headers, bounded request size and global rate limiting.
+- PostgreSQL-backed admin identities, scrypt password hashes, hashed opaque session tokens and role-based access control.
+- Persistent MCP connection registry and remote Streamable HTTP tool discovery.
+- MCP endpoint hostname allowlist, HTTPS requirement for remote hosts, redirect rejection, DNS resolution checks and rejection of non-public IP ranges.
+- MCP per-tool permissions default to deny. Tool execution requires an explicit permission; publish/admin actions always require a separate human approval.
+- Approval requests are persisted, self-approval is blocked, execution is a separate action, and security events are written to the audit table.
+- MCP credentials are referenced only through configured `MCP_SECRET_*` environment variables; secret values are not accepted in tool arguments.
 
 ## Run locally
 
 ```bash
 cp .env.example .env
 npm install
-# Set a unique ADMIN_API_TOKEN. Configure PostgreSQL and apply sql/schema.sql,
-# then sql/migrations/002_mcp_registry_indexes.sql.
+# Configure DATABASE_URL, BOOTSTRAP_ADMIN_EMAIL and BOOTSTRAP_ADMIN_PASSWORD.
+# Apply the base schema and migrations in order before starting the service.
+psql "$DATABASE_URL" -f sql/schema.sql
+psql "$DATABASE_URL" -f sql/migrations/002_mcp_registry_indexes.sql
+psql "$DATABASE_URL" -f sql/migrations/003_admin_sessions.sql
+psql "$DATABASE_URL" -f sql/migrations/004_mcp_tool_approvals.sql
 npm run check
 npm test
 npm run dev
 ```
 
+The bootstrap owner is created only when no admin user exists. Use a unique password of at least 14 characters. Keep `.env` outside source control.
+
+## Authentication and roles
+
+All `/api` routes except `/health` and `POST /api/v1/auth/login` require a database-backed bearer session. Login returns an opaque token; only its SHA-256 hash is stored in PostgreSQL. Sessions expire after 12 hours.
+
+Roles are `owner`, `admin`, `operator`, and `viewer`. Viewers are read-only. MCP connection and permission management and approval review/execution are restricted to owner/admin. Operators may request read/draft tools when explicitly permitted.
+
 ## MCP API
 
-All `/api` routes require `Authorization: Bearer <ADMIN_API_TOKEN>`.
-
-- `GET /api/v1/mcp/connections`
-- `POST /api/v1/mcp/connections`
-- `POST /api/v1/mcp/connections/:id/connect`
-- `POST /api/v1/mcp/connections/:id/disconnect`
+- `POST /api/v1/auth/login`, `GET /api/v1/auth/me`, `POST /api/v1/auth/logout`
+- `GET/POST /api/v1/mcp/connections`
+- `POST /api/v1/mcp/connections/:id/connect`, `POST /disconnect`
 - `GET /api/v1/mcp/connections/:id/tools`
-- `DELETE /api/v1/mcp/connections/:id`
+- `GET/PUT /api/v1/mcp/connections/:id/permissions/:toolName`
+- `POST /api/v1/mcp/connections/:id/tools/:toolName/call`
+- `GET /api/v1/mcp/approvals`, `POST /api/v1/mcp/approvals/:id/review`, `POST /api/v1/mcp/approvals/:id/execute`
 
-Example body: `{"name":"My MCP","transport":"streamable-http","endpoint":"https://mcp.example.com/mcp","secretEnv":"MCP_SECRET_MARKETING"}`. The endpoint hostname must be explicitly allowlisted. The referenced environment variable must exist on the server.
+A tool with no configured permission is denied. Publish/admin permission always queues an approval; approving and executing are separate operations. The requester cannot review their own request.
 
-## Limitations and security
+## Security limitations and production gate
 
-MCP registry persistence is implemented; tool invocation and per-tool permission enforcement are not yet enabled. Do not expose publicly before TLS, persistent user identity/RBAC, encrypted secret management, egress firewall/DNS rebinding controls, backups, monitoring and security tests. Host allowlisting alone is not a complete SSRF defense. External MCP output is untrusted. Publishing must require server-side approval. No system can be guaranteed vulnerability-free.
+This is a security baseline, not a claim of OWASP ASVS compliance or a guarantee that the system is vulnerability-free.
 
+- DNS resolution checks are defense in depth. The HTTP transport performs its own resolution, so DNS rebinding is still possible unless production egress is pinned/filtered by a controlled proxy or firewall. Restrict outbound traffic to approved destinations and ports.
+- The ASVS 5.0.0 L1/L2 register is in `security/ASVS-5.0.0-L2.csv`; every requirement remains NOT_ASSESSED until an owner records applicability, implementation evidence and repeatable test evidence. Independent review is required before claiming L2 verification.
+- Production still requires TLS termination/HSTS verification, managed secret storage, least-privilege database credentials, encrypted backups and a tested restore, monitoring/alerting, log retention/protection, deployment hardening and an independent security assessment.
+- Configure protected branches and require the security workflow to pass before merge. The repository's branch protection must be enabled in GitHub settings.
+- Verify the GitHub artifact attestation for every release artifact before deployment. A successful workflow is not, by itself, proof of ASVS compliance.
 
-## Security baseline (work in progress)
+## CI
 
-- Target: SLSA Build Track L1 (v1.2), with provenance for each release artifact.
-- Target: OWASP ASVS 5.0.0 Level 2; see `security/ASVS-5.0.0-L2.csv` for the complete L1/L2 requirement register.
-- CI workflow: `.github/workflows/security-baseline.yml`.
-- A passing CI run does not equal ASVS compliance. Current gaps and release conditions are documented in `security/BASELINE.md`.
+The workflow at `.github/workflows/security-baseline.yml` runs syntax checks across the server/security modules, tests, `npm audit --audit-level=high`, builds a source archive and generates a GitHub build-provenance attestation.

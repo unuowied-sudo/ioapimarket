@@ -1,5 +1,5 @@
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { validateRemoteEndpoint } from './policy.js';
+import { assertPublicEndpoint } from './policy.js';
 
 export class McpRuntime {
   #connections = new Map();
@@ -25,13 +25,15 @@ export class McpRuntime {
   async connect(id) {
     const item = this.#connections.get(id);
     if (!item) throw new Error('Connection not found');
-    const policy = validateRemoteEndpoint(item.endpoint, process.env.MCP_ALLOWED_HOSTS || '');
-    if (!policy.ok) throw new Error(policy.error);
+    // Resolve and reject non-public DNS answers before opening the outbound MCP connection.
+    // This is defense in depth only: deployment must also pin/inspect outbound traffic to
+    // prevent DNS rebinding between this lookup and the transport's subsequent resolution.
+    const safeEndpoint = await assertPublicEndpoint(item.endpoint, process.env.MCP_ALLOWED_HOSTS || '');
     await this.disconnect(id);
 
     const headers = new Headers();
     if (item.secretEnv) headers.set('Authorization', `Bearer ${process.env[item.secretEnv]}`);
-    const transport = new StreamableHTTPClientTransport(new URL(item.endpoint), {
+    const transport = new StreamableHTTPClientTransport(safeEndpoint, {
       requestInit: { headers },
       redirect: 'error'
     });
