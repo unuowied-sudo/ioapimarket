@@ -60,6 +60,14 @@ export class McpRuntime {
     }
   }
 
+  async callTool(id, name, args) {
+    const item = this.#connections.get(id);
+    const session = this.#sessions.get(id);
+    if (!item || !session || !item.enabled || item.status !== 'connected') throw new Error('MCP connection is not active');
+    if (!item.tools.some(tool => tool.name === name)) throw new Error('Tool was not discovered on this connection');
+    return session.client.callTool({ name, arguments: args });
+  }
+
   async disconnect(id) {
     const session = this.#sessions.get(id);
     const item = this.#connections.get(id);

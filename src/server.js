@@ -11,6 +11,7 @@ import { pool, initDatabase } from './db.js';
 import { McpRuntime } from './mcp/runtime.js';
 import { validateRemoteEndpoint, validateSecretEnvName, assertPublicEndpoint } from './mcp/policy.js';
 import { hashPassword, verifyPassword, hashToken, createSessionToken } from './auth.js';
+import { PERMISSIONS, canRequestTool, requiresHumanApproval, validateToolRequest } from './mcp/permissions.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const app = Fastify({ logger: { level: process.env.LOG_LEVEL || 'info' }, bodyLimit: 256 * 1024, trustProxy: process.env.TRUST_PROXY === 'true' });
@@ -40,7 +41,8 @@ app.addHook('preHandler',async(req,reply)=>{
  const path=req.url.split('?')[0];
  if(!path.startsWith('/api/')||publicApiPaths.has(path)||path==='/api/v1/auth/me'||path==='/api/v1/auth/logout')return;
  if(req.user?.role==='viewer'&&!['GET','HEAD'].includes(req.method))return reply.code(403).send({error:'Insufficient role'});
- if(path.startsWith('/api/v1/mcp/')&&!['owner','admin'].includes(req.user?.role))return reply.code(403).send({error:'Admin role required for MCP management'});
+ if(path.startsWith('/api/v1/mcp/') && !path.includes('/tools/') && !path.includes('/approvals') && !['owner','admin'].includes(req.user?.role))return reply.code(403).send({error:'Admin role required for MCP management'});
+ if(path.includes('/approvals') && !['owner','admin'].includes(req.user?.role))return reply.code(403).send({error:'Admin role required to review approvals'});
 });
 app.post('/api/v1/auth/login',{schema:{body:{type:'object',additionalProperties:false,required:['email','password'],properties:{email:{type:'string',format:'email',maxLength:254},password:{type:'string',minLength:1,maxLength:256}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is not configured'});
@@ -100,6 +102,91 @@ app.get('/api/v1/mcp/connections/:id/tools', async (req, reply) => {
   if (!tools) return reply.code(404).send({ error:'MCP connection not found' });
   return { items:tools };
 });
+
+app.get('/api/v1/mcp/connections/:id/permissions', async (req, reply) => {
+  if (!pool) return reply.code(503).send({ error: 'Database is required for tool permissions' });
+  const { rows } = await pool.query('SELECT tool_name,permission,requires_approval FROM mcp_tool_permissions WHERE connection_id=$1 ORDER BY tool_name', [req.params.id]);
+  return { items: rows };
+});
+app.put('/api/v1/mcp/connections/:id/permissions/:toolName', { schema: { body: {
+  type:'object', additionalProperties:false, required:['permission'],
+  properties:{ permission:{type:'string',enum:PERMISSIONS}, requiresApproval:{type:'boolean'} }
+}}}, async (req, reply) => {
+  if (!pool) return reply.code(503).send({ error: 'Database is required for tool permissions' });
+  const known = runtime.getTools(req.params.id);
+  if (!known) return reply.code(404).send({ error: 'MCP connection not found' });
+  if (!known.some(t => t.name === req.params.toolName)) return reply.code(404).send({ error: 'Tool not discovered on this connection' });
+  const permission = req.body.permission;
+  const requires = permission === 'publish' || permission === 'admin' ? true : (req.body.requiresApproval ?? true);
+  const { rows } = await pool.query(`INSERT INTO mcp_tool_permissions(connection_id,tool_name,permission,requires_approval)
+    VALUES($1,$2,$3,$4) ON CONFLICT(connection_id,tool_name) DO UPDATE SET permission=EXCLUDED.permission,requires_approval=EXCLUDED.requires_approval
+    RETURNING tool_name,permission,requires_approval`, [req.params.id,req.params.toolName,permission,requires]);
+  await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'mcp.permission.updated','mcp_tool',$2,$3::jsonb)", [req.user.id,req.params.toolName,JSON.stringify({connectionId:req.params.id,permission,requiresApproval:requires})]);
+  return rows[0];
+});
+app.post('/api/v1/mcp/connections/:id/tools/:toolName/call', { schema:{ body:{type:'object',additionalProperties:false,properties:{arguments:{type:'object',default:{}}}} } }, async (req, reply) => {
+  if (!pool) return reply.code(503).send({error:'Database is required for controlled tool execution'});
+  const args = req.body?.arguments ?? {};
+  const valid = validateToolRequest(req.params.toolName,args);
+  if (!valid.ok) return reply.code(400).send({error:valid.error});
+  const discovered = runtime.getTools(req.params.id);
+  if (!discovered) return reply.code(404).send({error:'MCP connection not found'});
+  if (!discovered.some(t=>t.name===req.params.toolName)) return reply.code(404).send({error:'Tool not discovered'});
+  const {rows} = await pool.query('SELECT permission,requires_approval FROM mcp_tool_permissions WHERE connection_id=$1 AND tool_name=$2',[req.params.id,req.params.toolName]);
+  if (!rows[0]) return reply.code(403).send({error:'Tool denied: no permission configured'});
+  const {permission,requires_approval:configuredApproval}=rows[0];
+  if (!canRequestTool(req.user.role,permission)) return reply.code(403).send({error:'Insufficient role for this tool permission'});
+  if (requiresHumanApproval(permission,configuredApproval)) {
+    const created=await pool.query(`INSERT INTO mcp_tool_approvals(connection_id,tool_name,arguments,permission,requested_by)
+      VALUES($1,$2,$3::jsonb,$4,$5) RETURNING id,status,created_at`,[req.params.id,req.params.toolName,JSON.stringify(args),permission,req.user.id]);
+    await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'mcp.tool.approval_requested','mcp_tool_approval',$2,$3::jsonb)",[req.user.id,created.rows[0].id,JSON.stringify({connectionId:req.params.id,toolName:req.params.toolName,permission})]);
+    return reply.code(202).send({approval:created.rows[0],message:'Execution is blocked until an admin approves it'});
+  }
+  try {
+    const result=await runtime.callTool(req.params.id,req.params.toolName,args);
+    await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'mcp.tool.executed','mcp_tool',$2,$3::jsonb)",[req.user.id,req.params.toolName,JSON.stringify({connectionId:req.params.id,permission})]);
+    return {result};
+  } catch (error) {
+    req.log.warn({err:error},'MCP tool call failed');
+    return reply.code(502).send({error:'MCP tool execution failed'});
+  }
+});
+app.get('/api/v1/mcp/approvals', async (req,reply) => {
+  if (!pool) return reply.code(503).send({error:'Database is required'});
+  const status=req.query.status || 'pending';
+  if (!['pending','approved','rejected','executing','executed','failed'].includes(status)) return reply.code(400).send({error:'Invalid status'});
+  const {rows}=await pool.query(`SELECT a.id,a.connection_id,a.tool_name,a.arguments,a.permission,a.status,a.requested_by,u.email AS requester_email,a.created_at,a.reviewed_by,a.reviewed_at,a.review_note
+    FROM mcp_tool_approvals a JOIN admin_users u ON u.id=a.requested_by WHERE a.status=$1 ORDER BY a.created_at DESC LIMIT 100`,[status]);
+  return {items:rows};
+});
+app.post('/api/v1/mcp/approvals/:id/review', {schema:{body:{type:'object',additionalProperties:false,required:['decision'],properties:{decision:{type:'string',enum:['approved','rejected']},note:{type:'string',maxLength:1000}}}}}, async(req,reply)=>{
+  if(!pool)return reply.code(503).send({error:'Database is required'});
+  if(req.user.id=== (await pool.query('SELECT requested_by FROM mcp_tool_approvals WHERE id=$1',[req.params.id])).rows[0]?.requested_by) return reply.code(403).send({error:'Requester cannot review their own tool request'});
+  const {rows}=await pool.query(`UPDATE mcp_tool_approvals SET status=$1,reviewed_by=$2,review_note=$3,reviewed_at=now()
+    WHERE id=$4 AND status='pending' RETURNING id,status,reviewed_at`,[req.body.decision,req.user.id,req.body.note||null,req.params.id]);
+  if(!rows[0])return reply.code(409).send({error:'Approval not found or already reviewed'});
+  await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,$2,'mcp_tool_approval',$3,$4::jsonb)",[req.user.id,'mcp.tool.'+req.body.decision,req.params.id,JSON.stringify({note:req.body.note||null})]);
+  return rows[0];
+});
+app.post('/api/v1/mcp/approvals/:id/execute', async(req,reply)=>{
+  if(!pool)return reply.code(503).send({error:'Database is required'});
+  const claimed=await pool.query(`UPDATE mcp_tool_approvals SET status='executing'
+    WHERE id=$1 AND status='approved' AND reviewed_by IS NOT NULL RETURNING connection_id,tool_name,arguments,permission,requested_by`,[req.params.id]);
+  if(!claimed.rows[0])return reply.code(409).send({error:'Only an approved, unexecuted request can run'});
+  const job=claimed.rows[0];
+  try {
+    const result=await runtime.callTool(job.connection_id,job.tool_name,job.arguments);
+    const safeResult=JSON.stringify(result ?? null).slice(0,32000);
+    await pool.query("UPDATE mcp_tool_approvals SET status='executed',result=$1::jsonb,executed_at=now() WHERE id=$2",[safeResult,req.params.id]);
+    await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'mcp.tool.approval_executed','mcp_tool_approval',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({connectionId:job.connection_id,toolName:job.tool_name})]);
+    return {id:req.params.id,status:'executed',result};
+  } catch(error) {
+    await pool.query("UPDATE mcp_tool_approvals SET status='failed',error_code='TOOL_EXECUTION_FAILED',executed_at=now() WHERE id=$1",[req.params.id]);
+    req.log.warn({err:error},'Approved MCP tool execution failed');
+    return reply.code(502).send({id:req.params.id,status:'failed',error:'Approved tool execution failed'});
+  }
+});
+
 app.delete('/api/v1/mcp/connections/:id', async (req, reply) => {
   const exists = runtime.listConnections().some(x=>x.id===req.params.id);
   if (!exists) return reply.code(404).send({ error:'MCP connection not found' });
@@ -110,6 +197,6 @@ app.delete('/api/v1/mcp/connections/:id', async (req, reply) => {
 app.setNotFoundHandler((req,reply)=>req.url.startsWith('/api/')?reply.code(404).send({error:'Not found'}):reply.code(404).type('text/plain').send('Not found'));
 app.addHook('onClose', async()=>{ await runtime.closeAll(); if(pool) await pool.end(); });
 try {
-  if (pool) { await initDatabase(); const email=process.env.BOOTSTRAP_ADMIN_EMAIL,password=process.env.BOOTSTRAP_ADMIN_PASSWORD; if(email&&password){ const n=Number((await pool.query('SELECT count(*)::int AS n FROM admin_users')).rows[0].n); if(n===0)await pool.query("INSERT INTO admin_users(email,password_hash,role) VALUES(lower($1),$2,'owner')",[email,await hashPassword(password)]); } await loadConnections(); }
+  if (pool) { await initDatabase(); const email=process.env.BOOTSTRAP_ADMIN_EMAIL,password=process.env.BOOTSTRAP_ADMIN_PASSWORD; if(email&&password){ const n=Number((await pool.query('SELECT count(*)::int AS n FROM admin_users')).rows[0].n); if(n===0)await pool.query("INSERT INTO admin_users(email,password_hash,role) VALUES(lower($1),$2,'owner')",[email,await hashPassword(password)]); } const saved=(await pool.query("SELECT id,name,transport,endpoint,secret_ref AS \"secretEnv\",enabled,status,created_at AS \"createdAt\" FROM mcp_connections WHERE transport='streamable-http' AND endpoint IS NOT NULL")).rows; for (const row of saved) { try { runtime.register({...row,secretEnv:row.secretEnv,enabled:false,status:'registered'}); } catch {} } }
   await app.listen({ port, host });
 } catch (error) { app.log.error(error); process.exit(1); }
