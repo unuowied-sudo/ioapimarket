@@ -46,7 +46,7 @@ function isPrivateIPv6(ip) {
   if ((value >> 100n) === 0x20010n) return true; // 2001:0000::/28 (Teredo / special use)
   if ((value >> 112n) === 0x2002n) return true; // 2002::/16 (6to4)
   if ((value >> 32n) === 0x64ff9b000000000000000000n) return true; // 64:ff9b::/96
-  if ((value >> 80n) === 0x64ff9b000001n) return true; // 64:ff9b:1::/48
+  if ((value >> 80n) === 0x64ff9b0001n) return true; // 64:ff9b:1::/48
   return false;
 }
 
