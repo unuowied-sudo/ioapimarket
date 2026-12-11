@@ -1,0 +1,83 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { validateRemoteEndpoint } from './policy.js';
+
+export class McpRuntime {
+  #connections = new Map();
+  #sessions = new Map();
+  #logger;
+
+  constructor({ logger }) { this.#logger = logger; }
+
+  register(connection) {
+    if (this.#connections.has(connection.id)) throw new Error('Duplicate connection id');
+    this.#connections.set(connection.id, { ...connection, tools: [], status: 'registered', enabled: false });
+    return this.#public(this.#connections.get(connection.id));
+  }
+
+  listConnections() { return [...this.#connections.values()].map(item => this.#public(item)); }
+
+  getTools(id) {
+    const item = this.#connections.get(id);
+    return item ? item.tools.map(tool => ({ name: tool.name, description: tool.description || '', inputSchema: tool.inputSchema || {} })) : null;
+  }
+
+  async connect(id) {
+    const item = this.#connections.get(id);
+    if (!item) throw new Error('Connection not found');
+    const policy = validateRemoteEndpoint(item.endpoint, process.env.MCP_ALLOWED_HOSTS || '');
+    if (!policy.ok) throw new Error(policy.error);
+    await this.disconnect(id);
+
+    const headers = {};
+    if (item.secretEnv) headers.Authorization = `Bearer ${process.env[item.secretEnv]}`;
+    const transport = new StreamableHTTPClientTransport(new URL(item.endpoint), {
+      requestInit: { headers },
+      redirect: 'error'
+    });
+    const client = new Client({ name: 'ioapimarket', version: '0.2.0' });
+    try {
+      await client.connect(transport);
+      const discovered = await client.listTools();
+      const tools = Array.isArray(discovered.tools) ? discovered.tools : [];
+      this.#sessions.set(id, { client, transport });
+      item.tools = tools.map(tool => ({
+        name: tool.name,
+        description: tool.description || '',
+        inputSchema: tool.inputSchema || {}
+      }));
+      item.status = 'connected';
+      item.enabled = true;
+      item.lastConnectedAt = new Date().toISOString();
+      return { connection: this.#public(item), tools: this.getTools(id) };
+    } catch (error) {
+      await client.close().catch(() => {});
+      item.status = 'error';
+      item.enabled = false;
+      item.lastErrorAt = new Date().toISOString();
+      throw error;
+    }
+  }
+
+  async disconnect(id) {
+    const session = this.#sessions.get(id);
+    const item = this.#connections.get(id);
+    if (!item) return false;
+    if (session) {
+      await session.client.close().catch(error => this.#logger.warn({ err: error }, 'MCP close failed'));
+      this.#sessions.delete(id);
+    }
+    item.status = 'disconnected';
+    item.enabled = false;
+    return true;
+  }
+
+  async closeAll() {
+    await Promise.all([...this.#sessions.keys()].map(id => this.disconnect(id)));
+  }
+
+  #public(item) {
+    const { secretEnv, ...safe } = item;
+    return { ...safe, hasSecretReference: Boolean(secretEnv) };
+  }
+}
