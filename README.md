@@ -22,6 +22,7 @@ cp .env.example .env
 # Set ADMIN_API_TOKEN to a unique random value before exposing the service.
 npm install
 npm run check
+npm test
 npm run dev
 ```
 
