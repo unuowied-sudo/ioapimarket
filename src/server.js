@@ -1095,6 +1095,55 @@ app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additio
   await client.query('COMMIT');return {id:payout.id,status:req.body.status};
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
+
+app.post('/api/v1/integrations/payments/webhook',{config:{rawBody:true},schema:{body:{type:'object',additionalProperties:false,required:['provider','providerEventId','providerReference','eventType','status','amountMinor','currency'],properties:{provider:{type:'string',pattern:'^[a-z0-9_-]{2,40}$'},providerEventId:{type:'string',minLength:3,maxLength:200},providerReference:{type:'string',minLength:3,maxLength:200},eventType:{type:'string',minLength:3,maxLength:100},status:{type:'string',enum:['paid','failed','expired']},amountMinor:{type:'integer',minimum:10000,maximum:100000000000},currency:{type:'string',enum:['IDR']},businessId:{type:'string',maxLength:120}}}}},async(req,reply)=>{
+ const rawBody=req.rawBody;
+ const timestamp=req.headers['x-platform-timestamp'];
+ const signature=req.headers['x-platform-signature'];
+ const secret=process.env.PAYMENT_WEBHOOK_HMAC_SECRET||'';
+ if(typeof rawBody!=='string'||!verifyPaymentWebhook({rawBody,timestamp,signature,secret})){
+  req.log.warn({provider:req.body?.provider},'Rejected unauthenticated payment webhook');
+  return reply.code(401).send({error:'Invalid payment webhook signature'});
+ }
+ if(process.env.PAYMENT_PROVIDER_BUSINESS_ID && req.body.businessId!==process.env.PAYMENT_PROVIDER_BUSINESS_ID)
+  return reply.code(403).send({error:'Payment provider business ID mismatch'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const event=await client.query("INSERT INTO marketplace_payment_webhook_events(provider,provider_event_id,payload_hash,event_type,processing_status) VALUES($1,$2,$3,$4,'received') ON CONFLICT(provider,provider_event_id) DO NOTHING RETURNING id",[req.body.provider,req.body.providerEventId,hashPaymentWebhook(rawBody),req.body.eventType]);
+  if(!event.rows[0]){
+   await client.query('ROLLBACK');
+   return {accepted:true,duplicate:true};
+  }
+  const intent=(await client.query("SELECT id,customer_id,amount_minor,currency,status FROM marketplace_payment_intents WHERE provider=$1 AND provider_reference=$2 FOR UPDATE",[req.body.provider,req.body.providerReference])).rows[0];
+  if(!intent||Number(intent.amount_minor)!==req.body.amountMinor||intent.currency!==req.body.currency){
+   await client.query("UPDATE marketplace_payment_webhook_events SET processing_status='rejected' WHERE id=$1",[event.rows[0].id]);
+   await client.query('COMMIT');
+   return reply.code(409).send({error:'Payment reference, amount or currency mismatch'});
+  }
+  if(intent.status==='paid'){
+   await client.query("UPDATE marketplace_payment_webhook_events SET processing_status='processed',processed_at=now() WHERE id=$1",[event.rows[0].id]);
+   await client.query('COMMIT');
+   return {accepted:true,duplicatePayment:true};
+  }
+  if(req.body.status==='paid'){
+   const updated=await client.query("UPDATE marketplace_payment_intents SET status='paid',paid_at=now(),updated_at=now() WHERE id=$1 AND status='pending' RETURNING id",[intent.id]);
+   if(updated.rowCount){
+    const walletId=await ensureBillingAccount(client,{type:'buyer_wallet',ownerRef:intent.customer_id,currency:intent.currency,normalBalance:'credit'});
+    const clearingId=await ensureBillingAccount(client,{type:'psp_clearing',currency:intent.currency,normalBalance:'debit'});
+    await postBalancedTransaction(client,{idempotencyKey:'wallet-topup:'+intent.id,source:'wallet_topup',description:'Verified wallet top-up '+intent.id,metadata:{provider:req.body.provider,providerReference:req.body.providerReference,providerEventId:req.body.providerEventId},postings:[{accountId:clearingId,debit:req.body.amountMinor},{accountId:walletId,credit:req.body.amountMinor}]});
+   }
+  } else {
+   await client.query("UPDATE marketplace_payment_intents SET status=$1,updated_at=now() WHERE id=$2 AND status='pending'",[req.body.status,intent.id]);
+  }
+  await client.query("UPDATE marketplace_payment_webhook_events SET processing_status='processed',processed_at=now() WHERE id=$1",[event.rows[0].id]);
+  await client.query('COMMIT');
+  return {accepted:true,duplicate:false};
+ }catch(error){
+  await client.query('ROLLBACK');
+  throw error;
+ }finally{client.release();}
+});
 app.setNotFoundHandler((req,reply)=>req.url.startsWith('/api/')?reply.code(404).send({error:'Not found'}):reply.code(404).type('text/plain').send('Not found'));
 app.addHook('onClose', async()=>{ await runtime.closeAll(); if(pool) await pool.end(); });
 try {
