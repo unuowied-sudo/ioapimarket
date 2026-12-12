@@ -17,6 +17,13 @@
       const [overview, campaigns, channels, contentDrafts, researchItems, analytics] = await Promise.all([
         api('/api/v1/overview'), api('/api/v1/campaigns'), api('/api/v1/marketing/channels'), api('/api/v1/content/drafts'), api('/api/v1/research/communities'), api('/api/v1/analytics/summary')
       ]);
+      if (['owner','admin'].includes(currentUser.role)) {
+        const [connections, pending, approved] = await Promise.all([
+          api('/api/v1/mcp/connections'), api('/api/v1/mcp/approvals?status=pending'), api('/api/v1/mcp/approvals?status=approved')
+        ]);
+        renderMcpConnections(connections.items);
+        renderMcpApprovals([...pending.items, ...approved.items]);
+      }
       $('mcps').textContent = overview.mcpConnections;
       $('drafts').textContent = overview.campaigns.drafts;
       $('approvals').textContent = overview.campaigns.pendingApproval;
@@ -41,6 +48,22 @@
     }
     function renderMetricHistory(items) {
       $('metric-history').innerHTML = items.length ? items.map(row => '<article class="item"><div class="row"><strong>' + esc(String(row.metric_date).slice(0,10)) + '</strong>' + statusPill(row.source) + '</div><p class="muted small">' + esc(row.impressions) + ' views · ' + esc(row.clicks) + ' clicks · CTR ' + esc(row.ctr ?? '—') + '% · ' + esc(row.conversions) + ' conversions</p><p class="muted small">' + esc(row.currency) + ' ' + esc(row.spend) + ' spend · ' + esc(row.revenue) + ' revenue · ROI ' + esc(row.roi ?? '—') + '%</p>' + (row.notes ? '<p>' + esc(row.notes) + '</p>' : '') + '</article>').join('') : '<p class="muted small">No daily metrics for this campaign yet.</p>';
+    }
+
+    function renderMcpConnections(items) {
+      $('mcp-connections').innerHTML = items.length ? items.map(item => '<article class="item" data-connection-id="' + esc(item.id) + '"><div class="row"><strong>' + esc(item.name) + '</strong>' + statusPill(item.status || (item.enabled ? 'connected' : 'registered')) + '</div><p class="muted small">' + esc(item.transport) + ' · ' + esc(item.endpoint || 'Local connection') + '</p><div class="actions">' + (item.status === 'connected' || item.enabled ? '<button class="secondary" data-mcp-action="disconnect" data-id="' + esc(item.id) + '">Disconnect</button>' : '<button data-mcp-action="connect" data-id="' + esc(item.id) + '">Connect & discover tools</button>') + '<button class="secondary" data-mcp-action="tools" data-id="' + esc(item.id) + '">Refresh tools</button></div><div id="mcp-tools-' + esc(item.id) + '" class="stack"></div></article>').join('') : '<p class="muted small">No MCP skills registered. Add a remote MCP endpoint above.</p>';
+    }
+    function renderMcpTools(connectionId, tools, permissions) {
+      const permissionMap = Object.fromEntries(permissions.map(x => [x.tool_name,x]));
+      const host = $('mcp-tools-' + connectionId);
+      if (!host) return;
+      host.innerHTML = tools.length ? '<p class="muted small">Discovered tools · permissions default to deny until saved.</p>' + tools.map(tool => {
+        const permission = permissionMap[tool.name] || {permission:'read',requires_approval:true};
+        return '<article class="item" data-tool-card="1"><div class="row"><strong>' + esc(tool.name) + '</strong>' + statusPill(permissionMap[tool.name] ? permission.permission : 'not configured') + '</div><p class="muted small">' + esc(tool.description || 'No description provided by MCP server.') + '</p><div class="form-grid"><div><label>Permission</label><select data-tool-permission><option value="read"' + (permission.permission==='read'?' selected':'') + '>Read</option><option value="draft"' + (permission.permission==='draft'?' selected':'') + '>Draft</option><option value="publish"' + (permission.permission==='publish'?' selected':'') + '>Publish</option><option value="admin"' + (permission.permission==='admin'?' selected':'') + '>Admin</option></select></div><div class="check"><input type="checkbox" data-tool-approval ' + (permission.requires_approval?'checked':'') + '><label>Require admin approval</label></div></div><label>Tool arguments (JSON object)</label><textarea data-tool-arguments spellcheck="false">{}</textarea><div class="actions"><button class="secondary" data-tool-action="save" data-connection-id="' + esc(connectionId) + '" data-tool-name="' + esc(tool.name) + '">Save permission</button><button data-tool-action="call" data-connection-id="' + esc(connectionId) + '" data-tool-name="' + esc(tool.name) + '">Run tool</button></div></article>';
+      }).join('') : '<p class="muted small">No tools discovered. Connect the server first.</p>';
+    }
+    function renderMcpApprovals(items) {
+      $('mcp-approvals').innerHTML = items.length ? items.map(item => '<article class="item"><div class="row"><strong>' + esc(item.tool_name) + '</strong>' + statusPill(item.status) + '</div><p class="muted small">' + esc(item.requester_email || '') + ' · ' + esc(item.permission) + ' · ' + esc(item.created_at) + '</p><details><summary>Arguments</summary><pre>' + esc(JSON.stringify(item.arguments,null,2)) + '</pre></details><div class="actions">' + (item.status === 'pending' ? '<button data-approval-action="approved" data-id="' + esc(item.id) + '">Approve</button><button class="danger" data-approval-action="rejected" data-id="' + esc(item.id) + '">Reject</button>' : '<button data-approval-action="execute" data-id="' + esc(item.id) + '">Execute approved tool</button>') + '</div></article>').join('') : '<p class="muted small">No pending or approved tool requests.</p>';
     }
     function renderCampaigns(items) {
       $('campaigns').innerHTML = items.length ? items.map(item => {
@@ -77,6 +100,7 @@
       $('session-state').textContent = user.email + ' · ' + user.role;
       if (!['owner','admin'].includes(user.role)) $('channel-card').classList.add('hidden');
       if (user.role === 'viewer') $('campaign-form-card').classList.add('hidden');
+      if (!['owner','admin'].includes(user.role)) $('mcp-card').classList.add('hidden');
     }
     $('login').addEventListener('click', async () => {
       $('login-message').textContent = 'Signing in…';
@@ -94,6 +118,55 @@
       $('workspace').classList.add('hidden'); $('login-card').classList.remove('hidden');
       $('logout').classList.add('hidden'); $('session-state').textContent = 'Not connected';
       $('password').value = '';
+    });
+
+    $('mcp-form').addEventListener('submit', async event => {
+      event.preventDefault();
+      try {
+        await api('/api/v1/mcp/connections',{method:'POST',body:JSON.stringify({name:$('mcp-name').value,transport:'streamable-http',endpoint:$('mcp-endpoint').value,secretEnv:$('mcp-secret-env').value || undefined})});
+        $('mcp-form').reset(); await loadWorkspace(); $('message').textContent = 'MCP skill registered. Connect it to discover available tools.';
+      } catch (error) { $('message').textContent = error.message; }
+    });
+    $('mcp-connections').addEventListener('click', async event => {
+      const button = event.target.closest('button[data-mcp-action]');
+      if (!button) return;
+      const id = button.dataset.id, action = button.dataset.mcpAction;
+      try {
+        if (action === 'connect') await api('/api/v1/mcp/connections/' + encodeURIComponent(id) + '/connect',{method:'POST',body:'{}'});
+        if (action === 'disconnect') await api('/api/v1/mcp/connections/' + encodeURIComponent(id) + '/disconnect',{method:'POST',body:'{}'});
+        if (action === 'tools' || action === 'connect') {
+          const [tools, permissions] = await Promise.all([api('/api/v1/mcp/connections/' + encodeURIComponent(id) + '/tools'),api('/api/v1/mcp/connections/' + encodeURIComponent(id) + '/permissions')]);
+          renderMcpTools(id,tools.items,permissions.items);
+        }
+        await loadWorkspace(); $('message').textContent = action === 'connect' ? 'MCP connected and tools discovered.' : action === 'disconnect' ? 'MCP disconnected.' : 'MCP tools refreshed.';
+      } catch (error) { $('message').textContent = error.message; }
+    });
+    $('mcp-connections').addEventListener('click', async event => {
+      const button = event.target.closest('button[data-tool-action]');
+      if (!button) return;
+      const card = button.closest('[data-tool-card]'), connectionId = button.dataset.connectionId, toolName = button.dataset.toolName;
+      try {
+        if (button.dataset.toolAction === 'save') {
+          await api('/api/v1/mcp/connections/' + encodeURIComponent(connectionId) + '/permissions/' + encodeURIComponent(toolName),{method:'PUT',body:JSON.stringify({permission:card.querySelector('[data-tool-permission]').value,requiresApproval:card.querySelector('[data-tool-approval]').checked})});
+          $('message').textContent = 'Tool permission saved.';
+        } else {
+          let args; try { args = JSON.parse(card.querySelector('[data-tool-arguments]').value || '{}'); } catch { throw new Error('Tool arguments must be valid JSON.'); }
+          if (!args || Array.isArray(args) || typeof args !== 'object') throw new Error('Tool arguments must be a JSON object.');
+          const result = await api('/api/v1/mcp/connections/' + encodeURIComponent(connectionId) + '/tools/' + encodeURIComponent(toolName) + '/call',{method:'POST',body:JSON.stringify({arguments:args})});
+          $('message').textContent = result.approval ? 'Tool request queued for admin approval: ' + result.approval.id : 'Tool executed. Result: ' + JSON.stringify(result.result).slice(0,1200);
+          await loadWorkspace();
+        }
+      } catch (error) { $('message').textContent = error.message; }
+    });
+    $('mcp-approvals').addEventListener('click', async event => {
+      const button = event.target.closest('button[data-approval-action]');
+      if (!button) return;
+      const id = button.dataset.id, action = button.dataset.approvalAction;
+      try {
+        if (action === 'execute') await api('/api/v1/mcp/approvals/' + encodeURIComponent(id) + '/execute',{method:'POST',body:'{}'});
+        else await api('/api/v1/mcp/approvals/' + encodeURIComponent(id) + '/review',{method:'POST',body:JSON.stringify({decision:action})});
+        await loadWorkspace(); $('message').textContent = action === 'execute' ? 'Approved tool executed.' : 'Tool approval updated.';
+      } catch (error) { $('message').textContent = error.message; }
     });
     $('campaign-form').addEventListener('submit', async event => {
       event.preventDefault();
