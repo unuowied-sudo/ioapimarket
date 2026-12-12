@@ -45,7 +45,7 @@
     }
     function renderMcpConnections(items,permissions) {
       $('mcp-connections').innerHTML = items.length ? items.map(connection => {
-        const tools = (connection.tools || []).map(tool => {
+        const tools = (connection.tools || []).length ? (connection.tools || []).map(tool => {
           const permission = permissions[connection.id]?.[tool.name];
           const selected = permission?.permission || 'read';
           const approval = permission ? permission.requires_approval !== false : true;
