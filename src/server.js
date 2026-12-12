@@ -162,6 +162,36 @@ app.post('/api/v1/publisher/profile',{schema:{body:{type:'object',additionalProp
  const {rows}=await pool.query("INSERT INTO developer_profiles(owner_user_id,legal_name,display_name,technical_email,support_url,documentation_url) VALUES($1,$2,$3,lower($4),$5,$6) ON CONFLICT(owner_user_id) DO UPDATE SET legal_name=EXCLUDED.legal_name,display_name=EXCLUDED.display_name,technical_email=EXCLUDED.technical_email,support_url=EXCLUDED.support_url,documentation_url=EXCLUDED.documentation_url,updated_at=now() RETURNING id,legal_name,display_name,technical_email,verification_status",[req.user.id,req.body.legalName.trim(),req.body.displayName.trim(),req.body.technicalEmail,req.body.supportUrl||null,req.body.documentationUrl||null]);
  return reply.code(201).send(rows[0]);
 });
+
+app.post('/api/v1/publisher/apis',{schema:{body:{type:'object',additionalProperties:false,required:['slug','name','category','description','baseUrl','healthCheckUrl','openApiDocument','upstreamAuthRef','rateLimitPerMinute','timeoutMs','privacyDeclaration'],properties:{
+slug:{type:'string',pattern:'^[a-z0-9]+(-[a-z0-9]+)*$',maxLength:100},name:{type:'string',minLength:2,maxLength:160},category:{type:'string',minLength:2,maxLength:80},description:{type:'string',minLength:20,maxLength:4000},baseUrl:{type:'string',format:'uri',maxLength:2048},healthCheckUrl:{type:'string',format:'uri',maxLength:2048},openApiDocument:{type:'object'},upstreamAuthRef:{type:'string',pattern:'^MCP_SECRET_[A-Z0-9_]{1,64}$'},rateLimitPerMinute:{type:'integer',minimum:1,maximum:100000},timeoutMs:{type:'integer',minimum:1000,maximum:120000},privacyDeclaration:{type:'object'},sellerMcpServerId:{type:'string',format:'uuid'},useCases:{type:'array',maxItems:20,items:{type:'string',maxLength:300}}
+}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const profile=(await pool.query("SELECT id FROM developer_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
+ if(!profile)return reply.code(409).send({error:'Create a seller profile first'});
+ const base=validateRemoteEndpoint(req.body.baseUrl,process.env.MARKETPLACE_UPSTREAM_ALLOWED_HOSTS||'');
+ const health=validateRemoteEndpoint(req.body.healthCheckUrl,process.env.MARKETPLACE_UPSTREAM_ALLOWED_HOSTS||'');
+ if(!base.ok||!health.ok)return reply.code(400).send({error:base.error||health.error});
+ if(base.url.origin!==health.url.origin)return reply.code(400).send({error:'Health check must use the same upstream origin'});
+ if(!validateSecretEnvName(req.body.upstreamAuthRef))return reply.code(400).send({error:'Invalid upstream secret reference'});
+ if(!req.body.openApiDocument.openapi&&!String(req.body.openApiDocument.swagger||'').startsWith('2.'))return reply.code(400).send({error:'OpenAPI 3.x or Swagger 2.x document is required'});
+ let serverId=null;
+ if(req.body.sellerMcpServerId){
+  const server=(await pool.query("SELECT id FROM seller_mcp_servers WHERE id=$1 AND developer_id=$2",[req.body.sellerMcpServerId,profile.id])).rows[0];
+  if(!server)return reply.code(400).send({error:'Seller MCP server does not belong to this developer'});
+  serverId=server.id;
+ }
+ const {rows}=await pool.query("INSERT INTO api_listings(developer_id,slug,name,category,description,use_cases,base_url,health_check_url,openapi_document,upstream_auth_ref,rate_limit_per_minute,timeout_ms,privacy_declaration,seller_mcp_server_id) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9::jsonb,$10,$11,$12,$13::jsonb,$14) RETURNING id,slug,name,status,created_at",
+ [profile.id,req.body.slug,req.body.name.trim(),req.body.category,req.body.description.trim(),JSON.stringify(req.body.useCases||[]),req.body.baseUrl,req.body.healthCheckUrl,JSON.stringify(req.body.openApiDocument),req.body.upstreamAuthRef,req.body.rateLimitPerMinute,req.body.timeoutMs,JSON.stringify(req.body.privacyDeclaration),serverId]);
+ return reply.code(201).send(rows[0]);
+});
+app.post('/api/v1/admin/seller-mcp-servers/:id/review',{schema:{body:{type:'object',additionalProperties:false,required:['decision'],properties:{decision:{type:'string',enum:['approved','rejected','suspended']},notes:{type:'string',maxLength:1000}}}}},async(req,reply)=>{
+ if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin review required'});
+ const result=await pool.query("UPDATE seller_mcp_servers SET status=$1,updated_at=now() WHERE id=$2 RETURNING id,status",[req.body.decision,req.params.id]);
+ if(!result.rowCount)return reply.code(404).send({error:'Seller MCP server not found'});
+ await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'seller_mcp.reviewed','seller_mcp_server',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({decision:req.body.decision,notes:req.body.notes||null})]);
+ return result.rows[0];
+});
 app.post('/api/v1/publisher/mcp-servers',{schema:{body:{type:'object',additionalProperties:false,required:['name','endpoint'],properties:{name:{type:'string',minLength:2,maxLength:120},endpoint:{type:'string',format:'uri',maxLength:2048},secretRef:{type:'string',pattern:'^MCP_SECRET_[A-Z0-9_]{1,64}$'}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  const profile=(await pool.query("SELECT id FROM developer_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
