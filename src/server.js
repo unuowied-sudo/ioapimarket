@@ -83,10 +83,11 @@ async function getBuyerApiKey(req) {
  return key||null;
 }
 async function getBuyerEntitledListings(customerId) {
- const sql="SELECT DISTINCT l.id,l.slug,l.name,l.description,l.base_url,l.openapi_document,l.upstream_auth_ref,l.timeout_ms,l.seller_mcp_server_id "+
- "FROM api_purchase_entitlements e JOIN marketplace_order_items oi ON oi.id=e.order_item_id "+
- "JOIN marketplace_orders o ON o.id=oi.order_id JOIN api_listings l ON l.id=e.listing_id "+
- "WHERE e.customer_id=$1 AND e.status='active' AND o.status='paid' AND l.status='approved' ORDER BY l.name";
+ const sql="SELECT l.id,l.slug,l.name,l.description,l.base_url,l.openapi_document,l.upstream_auth_ref,l.timeout_ms,l.rate_limit_per_minute,l.seller_mcp_server_id,e.id AS entitlement_id,e.call_limit,e.calls_used "+
+ "FROM api_listings l JOIN LATERAL (SELECT e.id,e.order_item_id,e.call_limit,e.calls_used,e.status,e.granted_at FROM api_purchase_entitlements e "+
+ "JOIN marketplace_order_items oi ON oi.id=e.order_item_id JOIN marketplace_orders o ON o.id=oi.order_id "+
+ "WHERE e.customer_id=$1 AND e.listing_id=l.id AND e.status='active' AND o.status='paid' ORDER BY e.granted_at DESC LIMIT 1) e ON true "+
+ "WHERE l.status='approved' ORDER BY l.name";
  return (await pool.query(sql,[customerId])).rows;
 }
 async function buyerTools(customerId,req) {
@@ -143,6 +144,12 @@ app.post('/mcp/v1',async(req,reply)=>{
   if(typeof name!=='string'||!args||typeof args!=='object'||Array.isArray(args))return {jsonrpc:'2.0',id,error:{code:-32602,message:'Invalid tool call parameters'}};
   const tools=await buyerTools(key.customer_id,req),tool=tools.find(item=>item.name===name);
   if(!tool)return {jsonrpc:'2.0',id,error:{code:-32602,message:'Tool is unavailable or not purchased'}};
+  const rate=(await pool.query("SELECT count(*)::int AS n FROM marketplace_buyer_tool_usage WHERE customer_id=$1 AND listing_id=$2 AND occurred_at>now()-interval '1 minute'",[key.customer_id,tool.listingId])).rows[0].n;
+  const listingForLimits=tool.listing|| (await getBuyerEntitledListings(key.customer_id)).find(item=>item.id===tool.listingId);
+  const limit=Number(listingForLimits?.rate_limit_per_minute||60);
+  if(rate>=limit)return {jsonrpc:'2.0',id,error:{code:-32005,message:'Marketplace rate limit exceeded for this Skill'}};
+  const reserved=await pool.query("UPDATE api_purchase_entitlements SET calls_used=calls_used+1 WHERE id=$1 AND status='active' AND calls_used<call_limit RETURNING id",[tool.listing?.entitlement_id || (await getBuyerEntitledListings(key.customer_id)).find(item=>item.id===tool.listingId)?.entitlement_id]);
+  if(!reserved.rowCount)return {jsonrpc:'2.0',id,error:{code:-32003,message:'Included call quota exhausted. A supported top-up or pay-as-you-go balance is not yet available.'}};
   const started=Date.now();let outcome='success',result;
   try {
    result=tool.remoteConnectionId?await runtime.callTool(tool.remoteConnectionId,tool.remoteToolName,args):await callOpenApiTool(tool.listing,tool,args);
@@ -151,8 +158,11 @@ app.post('/mcp/v1',async(req,reply)=>{
   const duration=Math.max(0,Date.now()-started);
   await pool.query("INSERT INTO marketplace_buyer_tool_usage(buyer_api_key_id,customer_id,listing_id,tool_name,outcome,duration_ms) VALUES($1,$2,$3,$4,$5,$6)",[key.id,key.customer_id,tool.listingId,name,outcome,duration]);
   const fingerprint='sha256:'+createHmac('sha256',process.env.MARKETPLACE_METERING_SECRET||'local-metering-disabled').update(key.id).digest('hex');
+  if(outcome==='failure')await pool.query("UPDATE api_purchase_entitlements SET calls_used=GREATEST(calls_used-1,0) WHERE id=$1",[tool.listing?.entitlement_id || (await getBuyerEntitledListings(key.customer_id)).find(item=>item.id===tool.listingId)?.entitlement_id]);
   await pool.query("INSERT INTO api_usage_events(event_id,listing_id,outcome,buyer_fingerprint,occurred_at) VALUES($1,$2,$3,$4,now()) ON CONFLICT(event_id) DO NOTHING",[randomUUID(),tool.listingId,outcome,fingerprint]);
-  await pool.query("INSERT INTO api_listing_usage_daily(listing_id,usage_date,successful_calls,failed_calls,unique_buyers) VALUES($1,current_date,$2,$3,1) ON CONFLICT(listing_id,usage_date) DO UPDATE SET successful_calls=api_listing_usage_daily.successful_calls+EXCLUDED.successful_calls,failed_calls=api_listing_usage_daily.failed_calls+EXCLUDED.failed_calls",[tool.listingId,outcome==='success'?1:0,outcome==='failure'?1:0]);
+  await pool.query("INSERT INTO api_listing_usage_daily(listing_id,usage_date) VALUES($1,current_date) ON CONFLICT DO NOTHING",[tool.listingId]);
+  const unique=await pool.query("INSERT INTO api_usage_daily_buyers(listing_id,usage_date,buyer_fingerprint) VALUES($1,current_date,$2) ON CONFLICT DO NOTHING RETURNING buyer_fingerprint",[tool.listingId,fingerprint]);
+  await pool.query("UPDATE api_listing_usage_daily SET successful_calls=successful_calls+$2,failed_calls=failed_calls+$3,unique_buyers=unique_buyers+$4 WHERE listing_id=$1 AND usage_date=current_date",[tool.listingId,outcome==='success'?1:0,outcome==='failure'?1:0,unique.rowCount?1:0]);
   return {jsonrpc:'2.0',id,result:result||{content:[{type:'text',text:'No result returned'}]}};
  }
  return {jsonrpc:'2.0',id,error:{code:-32601,message:'Method not found'}};
