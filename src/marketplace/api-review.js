@@ -1,7 +1,7 @@
 const HTTPS_URL = /^https:\/\//i;
 const SECRET_REF = /^[A-Z][A-Z0-9_]{2,127}$/;
 
-export function reviewApiListing(input = {}) {
+export function reviewApiListing(input = {}, verifiedReviewerEvidence = {}) {
   const findings = [];
   const checklist = {
     identity: Boolean(input.developerName && input.technicalEmail),
@@ -26,7 +26,7 @@ export function reviewApiListing(input = {}) {
   // Static validation is not a live security test. SSRF, DNS rebinding, TLS, auth and runtime
   // behavior must be verified in an isolated network-controlled review environment.
   const manualEvidence = ['ssrfEgressTest', 'tlsVerification', 'upstreamAuthTest', 'healthCheckObserved'];
-  const outstanding = manualEvidence.filter(key => input.evidence?.[key] !== true);
+  const outstanding = manualEvidence.filter(key => verifiedReviewerEvidence[key] !== true);
   for (const key of outstanding) findings.push({
     code: `MANUAL_${key.toUpperCase()}`,
     severity: 'manual',
