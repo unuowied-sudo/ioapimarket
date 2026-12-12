@@ -46,3 +46,29 @@ CREATE TABLE IF NOT EXISTS marketplace_buyer_tool_usage (
 );
 CREATE INDEX IF NOT EXISTS marketplace_buyer_tool_usage_customer_idx
  ON marketplace_buyer_tool_usage(customer_id,occurred_at DESC);
+
+ALTER TABLE api_purchase_entitlements
+ ADD COLUMN IF NOT EXISTS call_limit bigint NOT NULL DEFAULT 0 CHECK(call_limit >= 0),
+ ADD COLUMN IF NOT EXISTS calls_used bigint NOT NULL DEFAULT 0 CHECK(calls_used >= 0 AND calls_used <= call_limit);
+
+CREATE OR REPLACE FUNCTION initialize_marketplace_entitlement_quota() RETURNS trigger AS $$
+DECLARE model text; included integer; free_count integer;
+BEGIN
+ SELECT p.model,p.included_calls,p.free_calls INTO model,included,free_count
+ FROM marketplace_order_items oi
+ JOIN LATERAL (SELECT model,included_calls,free_calls FROM api_listing_pricing
+  WHERE listing_id=oi.listing_id AND is_active=true ORDER BY created_at DESC LIMIT 1) p ON true
+ WHERE oi.id=NEW.order_item_id;
+ NEW.call_limit := CASE
+  WHEN model='freemium' THEN GREATEST(COALESCE(included,0),COALESCE(free_count,0))
+  WHEN model='subscription' THEN COALESCE(included,0)
+  ELSE 0
+ END;
+ RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS marketplace_entitlement_quota_init ON api_purchase_entitlements;
+CREATE TRIGGER marketplace_entitlement_quota_init
+BEFORE INSERT ON api_purchase_entitlements
+FOR EACH ROW EXECUTE FUNCTION initialize_marketplace_entitlement_quota();
