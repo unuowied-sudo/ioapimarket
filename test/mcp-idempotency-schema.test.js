@@ -7,7 +7,7 @@ const server = await readFile(new URL('../src/server.js', import.meta.url), 'utf
 
 test('buyer MCP idempotency is scoped across every API key owned by one buyer', () => {
   assert.match(migration, /customer_id uuid REFERENCES marketplace_customers\(id\) ON DELETE RESTRICT/);
-  assert.match(migration, /GROUP BY customer_id,key_hash\s+HAVING count\(\)>1/);
+  assert.match(migration, /GROUP BY customer_id,\s*key_hash\s+HAVING count\(\)>1/);
   assert.match(migration, /UNIQUE INDEX IF NOT EXISTS marketplace_mcp_call_idempotency_customer_key_uq\s+ON marketplace_mcp_call_idempotency\(customer_id,key_hash\)/);
   assert.match(server, /WHERE customer_id=\$1 AND key_hash=\$2 FOR UPDATE/, 'lookup must use buyer scope');
   assert.match(server, /mcp-idem:'\+idempotencyHash/, 'advisory lock must use the same buyer-scoped key');
