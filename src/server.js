@@ -27,6 +27,7 @@ import { openApiTools, callOpenApiTool, validateOpenApiToolArgs } from './market
 import { encryptBankAccount, bankAccountFingerprint, ensureBillingAccount, postBalancedTransaction, getBillingBalance, buildUsageLedgerPostings, verifyXenditCallbackToken, validateXenditPaymentSessionEvent } from './marketplace/billing.js';
 import { createPayPalOrder, capturePayPalOrder, verifyBep20Payment, verifySolanaPayment, uniqueStablecoinAmount } from './marketplace/alternative-payments.js';
 import { calculateRevenueSplit, subscriptionExpiry, decideUsageCharge } from './marketplace/purchases.js';
+import { processDueMarketplaceRefunds } from './marketplace/refunds.js';
 import { verifyLemonSqueezyWebhook, verifyWiseWebhook, providerWebhookPayloadHash, settlementEventIdentity } from './integrations/settlement-webhooks.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -569,10 +570,14 @@ app.post('/mcp/v1',async(req,reply)=>{
     const split=calculateRevenueSplit(charge,bps);
     const postings=buildUsageLedgerPostings({walletId,sellerId,platformId,amountMinor:charge.toString(),platformFeeMinor:split.platformFeeMinor,developerEarningMinor:split.developerEarningMinor,direction:'charge'});
     await postBalancedTransaction(reservation,{idempotencyKey:'marketplace-call:'+usageId,source:'marketplace_call_usage',description:'Marketplace paid Skill call '+tool.listingSlug,metadata:{listingId:tool.listingId,customerId:key.customer_id,toolName:name,chargeModel:ent.charge_model},postings});
-    chargeContext={amount:charge.toString(),walletId,sellerId,platformId,developerEarningMinor:split.developerEarningMinor,platformFeeMinor:split.platformFeeMinor,currency,usageId};
+    chargeContext={amount:charge.toString(),walletId,sellerId,platformId,developerEarningMinor:split.developerEarningMinor,platformFeeMinor:split.platformFeeMinor,currency,usageId,entitlementId};
    }
    await reservation.query("UPDATE api_purchase_entitlements SET calls_used=calls_used+1 WHERE id=$1",[entitlementId]);
    await reservation.query("INSERT INTO marketplace_buyer_tool_usage(id,buyer_api_key_id,customer_id,listing_id,tool_name,outcome,duration_ms) VALUES($1,$2,$3,$4,$5,'pending',0)",[usageId,key.id,key.customer_id,tool.listingId,name]);
+   if(chargeContext)await reservation.query(
+    "INSERT INTO marketplace_call_refund_jobs(usage_id,entitlement_id,wallet_account_id,seller_account_id,platform_account_id,amount_minor,platform_fee_minor,developer_earning_minor,currency,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'awaiting_result')",
+    [usageId,entitlementId,chargeContext.walletId,chargeContext.sellerId,chargeContext.platformId,chargeContext.amount,chargeContext.platformFeeMinor,chargeContext.developerEarningMinor,chargeContext.currency]
+   );
    await reservation.query('COMMIT');
   } catch(error){await reservation.query('ROLLBACK');throw error;} finally {reservation.release();}
   const started=Date.now();let outcome='success',result;
@@ -581,21 +586,21 @@ app.post('/mcp/v1',async(req,reply)=>{
    if(result?.isError)outcome='failure';
   } catch(error) {outcome='failure';result={isError:true,content:[{type:'text',text:'Upstream tool call failed: '+String(error.message||'unknown error').slice(0,300)}]};}
   const duration=Math.max(0,Date.now()-started);
-  await pool.query("UPDATE marketplace_buyer_tool_usage SET outcome=$1,duration_ms=$2 WHERE id=$3",[outcome,duration,usageId]);
-  const fingerprint='sha256:'+createHmac('sha256',process.env.MARKETPLACE_METERING_SECRET).update(key.customer_id).digest('hex');
-  if(outcome==='failure'){
-   await pool.query("UPDATE api_purchase_entitlements SET calls_used=GREATEST(calls_used-1,0) WHERE id=$1",[entitlementId]);
-   if(chargeContext){
-    const refund=await pool.connect();
-    try{
-     await refund.query('BEGIN');
-     const postings=buildUsageLedgerPostings({...chargeContext,amountMinor:chargeContext.amount,direction:'refund'});
-     await postBalancedTransaction(refund,{idempotencyKey:'marketplace-call-refund:'+chargeContext.usageId,source:'marketplace_call_refund',description:'Refund failed marketplace Skill call',metadata:{usageId:chargeContext.usageId},postings});
-     await refund.query('COMMIT');
-    }catch(error){await refund.query('ROLLBACK');req.log.error({err:error,usageId:chargeContext.usageId},'Marketplace call refund failed');}
-    finally{refund.release();}
+  const resultClient=await pool.connect();
+  try{
+   await resultClient.query('BEGIN');
+   const recorded=await resultClient.query("UPDATE marketplace_buyer_tool_usage SET outcome=$1,duration_ms=$2 WHERE id=$3 AND outcome='pending' RETURNING id",[outcome,duration,usageId]);
+   if(recorded.rowCount&&chargeContext){
+    await resultClient.query("UPDATE marketplace_call_refund_jobs SET status=$1,updated_at=now() WHERE usage_id=$2 AND status='awaiting_result'",[outcome==='failure'?'pending':'not_required',usageId]);
    }
+   if(recorded.rowCount&&outcome==='failure')await resultClient.query("UPDATE api_purchase_entitlements SET calls_used=GREATEST(calls_used-1,0) WHERE id=$1",[entitlementId]);
+   await resultClient.query('COMMIT');
+  }catch(error){await resultClient.query('ROLLBACK');throw error;}finally{resultClient.release();}
+  if(outcome==='failure'&&chargeContext){
+   try{await processDueMarketplaceRefunds(pool,req.log,{limit:1});}
+   catch(error){req.log.error({err:error,usageId},'Immediate marketplace refund attempt failed; durable retry remains queued');}
   }
+  const fingerprint='sha256:'+createHmac('sha256',process.env.MARKETPLACE_METERING_SECRET).update(key.customer_id).digest('hex');
   await pool.query("INSERT INTO api_usage_events(event_id,listing_id,outcome,buyer_fingerprint,occurred_at) VALUES($1,$2,$3,$4,now()) ON CONFLICT(event_id) DO NOTHING",[randomUUID(),tool.listingId,outcome,fingerprint]);
   await pool.query("INSERT INTO api_listing_usage_daily(listing_id,usage_date) VALUES($1,current_date) ON CONFLICT DO NOTHING",[tool.listingId]);
   const unique=outcome==='success'?await pool.query("INSERT INTO api_usage_daily_buyers(listing_id,usage_date,buyer_fingerprint) VALUES($1,current_date,$2) ON CONFLICT DO NOTHING RETURNING buyer_fingerprint",[tool.listingId,fingerprint]):{rowCount:0};
@@ -1631,6 +1636,11 @@ try {
     throw new Error('Production startup blocked: DATABASE_URL is required.');
   }
   await app.listen({ port, host });
+  if(pool){
+   const refundWorker=setInterval(()=>processDueMarketplaceRefunds(pool,app.log).catch(error=>app.log.error({err:error},'Marketplace refund worker failed')),15000);
+   refundWorker.unref();
+   processDueMarketplaceRefunds(pool,app.log).catch(error=>app.log.error({err:error},'Initial marketplace refund recovery failed'));
+  }
 } catch (error) { app.log.error(error); process.exit(1); }
 
 for (const signal of ['SIGINT','SIGTERM']) {
