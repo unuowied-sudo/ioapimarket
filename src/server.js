@@ -163,7 +163,7 @@ app.post('/api/v1/auth/login',{config:{rateLimit:{max:5,timeWindow:'15 minutes'}
 app.post('/api/v1/admin/sellers',async(req,reply)=>reply.code(410).send({error:'Password-based seller creation is disabled. Sellers must onboard through Google OAuth.'}));
 app.get('/api/v1/auth/me',async req=>({user:req.user}));
 app.get('/api/v1/customers/me',async(req,reply)=>{const customer=await getMarketplaceCustomer(req);if(!customer)return reply.code(401).send({error:'Authentication required'});return{customer};});
-app.post('/api/v1/auth/logout',async(req,reply)=>{const m=/^Bearer\\s+([A-Za-z0-9_-]{32,})$/i.exec(req.headers.authorization||'');const token=m?.[1]||parseCookies(req.headers.cookie)[sellerCookieName];if(token)await pool.query('DELETE FROM admin_sessions WHERE token_hash=$1',[hashToken(token)]);reply.header('Set-Cookie',[clearCookie(sellerCookieName),clearCookie(csrfCookieName,{httpOnly:false,sameSite:'Strict'})]);return{success:true};});
+app.post('/api/v1/auth/logout',async(req,reply)=>{const m=/^Bearer\s+([A-Za-z0-9_-]{32,})$/i.exec(req.headers.authorization||'');const token=m?.[1]||parseCookies(req.headers.cookie)[sellerCookieName];if(token)await pool.query('DELETE FROM admin_sessions WHERE token_hash=$1',[hashToken(token)]);reply.header('Set-Cookie',[clearCookie(sellerCookieName),clearCookie(csrfCookieName,{httpOnly:false,sameSite:'Strict'})]);return{success:true};});
 app.get('/health', async () => ({ status:'ok', service:'ioapimarket-api', timestamp:new Date().toISOString() }));
 app.get('/health/ready', async (req,reply) => {
  if (!pool) return reply.code(503).send({status:'not_ready',reason:'database_not_configured'});
