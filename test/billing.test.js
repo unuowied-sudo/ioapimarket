@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { encryptBankAccount, decryptBankAccount, bankAccountFingerprint, postBalancedTransaction, buildUsageLedgerPostings, verifyXenditCallbackToken, validateXenditPaymentSessionEvent } from '../src/marketplace/billing.js';
+import { calculatePayoutRequestAvailability, encryptBankAccount, decryptBankAccount, bankAccountFingerprint, postBalancedTransaction, buildUsageLedgerPostings, verifyXenditCallbackToken, validateXenditPaymentSessionEvent } from '../src/marketplace/billing.js';
 
 test('encrypts and decrypts a bank account using AES-256-GCM',()=>{
  process.env.MARKETPLACE_PAYOUT_ENCRYPTION_KEY=Buffer.alloc(32,7).toString('base64');
@@ -54,4 +54,11 @@ test('metered Skill ledger refuses an unbalanced split or unknown direction',()=
  const base={walletId:'wallet',sellerId:'seller',platformId:'platform',amountMinor:'100',platformFeeMinor:'15',developerEarningMinor:'85'};
  assert.throws(()=>buildUsageLedgerPostings({...base,developerEarningMinor:'84'}),/Invalid marketplace usage ledger split/);
  assert.throws(()=>buildUsageLedgerPostings({...base,direction:'reverse'}),/Invalid marketplace usage ledger direction/);
+});
+
+test('payout request availability excludes pending requests and never goes negative',()=>{
+ assert.equal(calculatePayoutRequestAvailability('100000','25000'),75000n);
+ assert.equal(calculatePayoutRequestAvailability('100000','100000'),0n);
+ assert.equal(calculatePayoutRequestAvailability('100000','125000'),0n);
+ assert.throws(()=>calculatePayoutRequestAvailability('-1','0'),/cannot be negative/);
 });
