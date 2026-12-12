@@ -20,5 +20,5 @@ export function settlementEventIdentity(provider,body,deliveryId,payloadHash) {
  const eventName=body?.meta?.event_name;
  const resourceId=body?.data?.id;
  if(typeof eventName!=='string'||typeof resourceId!=='string')return null;
- return eventName+':'+resourceId+':'+payloadHash;
+ return eventName+':'+resourceId;
 }
