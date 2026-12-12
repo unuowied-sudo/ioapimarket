@@ -138,6 +138,42 @@ html[data-theme="dark"] .app-header .inbox-menu>.inbox-trigger{background:transp
 html[data-theme="dark"] .plan-builder,html[data-theme="dark"] .plan-tier{background:#101014;border-color:#303036}
 @media(max-width:620px){.plan-grid{grid-template-columns:1fr}.plan-tier-head{align-items:flex-start;flex-direction:column}}
 
+
+/* Mobile header and inbox icon correction */
+@media(max-width:640px){
+  header.app-header{
+    display:flex!important;
+    flex-direction:row!important;
+    align-items:center!important;
+    justify-content:space-between!important;
+    min-height:64px!important;
+    height:auto!important;
+    padding:10px 16px!important;
+    gap:12px!important;
+  }
+  .app-header .header-left{align-items:center!important;gap:12px!important}
+  .app-header .header-actions{align-items:center!important;margin-left:auto!important}
+  .app-header .brand{font-size:17px!important;line-height:1.2!important}
+  .app-header .app-menu>.menu-trigger{width:42px!important;height:42px!important;min-width:42px!important;max-width:42px!important;flex:0 0 42px!important}
+  .app-header .inbox-menu>.inbox-trigger{
+    width:42px!important;min-width:42px!important;max-width:42px!important;
+    height:42px!important;min-height:42px!important;aspect-ratio:1!important;
+    display:flex!important;align-items:center!important;justify-content:center!important;
+    padding:0!important;border:0!important;background:transparent!important;
+  }
+  .app-header .inbox-menu>.inbox-trigger svg{
+    width:26px!important;height:26px!important;max-width:26px!important;
+    display:block!important;flex:none!important;
+  }
+  main{padding:24px 16px 40px!important}
+  main>h1{margin:8px 0 10px!important;font-size:clamp(28px,7vw,36px)!important}
+  main>p.muted{margin:0 0 18px!important;line-height:1.5!important}
+  .connect-overview{padding:16px!important}
+  .connect-overview>.row{align-items:flex-start!important}
+  .connect-overview h2{font-size:20px!important;line-height:1.25!important}
+  .connect-overview>.row>button{flex:none!important}
+}
+
 </style></head><body><header class="app-header">
  <div class="header-left">
   <details class="app-menu">
