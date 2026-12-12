@@ -35,7 +35,7 @@ await app.register(fastifyStatic, { root: path.resolve(here, '../public'), prefi
 const publicApiPaths = new Set(['/api/v1/auth/login','/api/v1/integrations/telegram/events','/api/v1/integrations/telegram/campaigns/claim','/api/v1/integrations/telegram/campaigns/result','/api/v1/storefront/categories','/api/v1/storefront/apis','/api/v1/storefront/apis/popular']);
 app.decorateRequest('user', null);
 app.addHook('onRequest', async (req,reply)=>{
- if(req.url==='/health'||!req.url.startsWith('/api/')||publicApiPaths.has(req.url.split('?')[0]))return;
+ if(req.url==='/health'||!req.url.startsWith('/api/')||publicApiPaths.has(req.url.split('?')[0])||(req.method==='GET'&&req.url.split('?')[0].startsWith('/api/v1/storefront/')))return;
  if(!pool)return reply.code(503).send({error:'Database-backed identity is required; configure DATABASE_URL'});
  const m=/^Bearer\s+([A-Za-z0-9_-]{32,})$/i.exec(req.headers.authorization||'');
  if(!m)return reply.code(401).send({error:'Authentication required'});
