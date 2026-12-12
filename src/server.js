@@ -106,16 +106,51 @@ app.post('/api/v1/campaigns', { schema: { body: {
   return reply.code(201).send(rows[0]);
 });
 
+app.patch('/api/v1/campaigns/:id', { schema: { body: {
+  type: 'object', additionalProperties: false,
+  properties: {
+    title: { type: 'string', minLength: 3, maxLength: 160 },
+    objective: { type: 'string', maxLength: 1000 },
+    platform: { type: 'string', enum: ['telegram','discord','x','reddit','other'] },
+    externalChannelId: { type: 'string', minLength: 1, maxLength: 180 },
+    content: { type: 'string', minLength: 1, maxLength: 12000 }
+  }
+}}}, async (req, reply) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const found = await client.query('SELECT id,status,created_by FROM campaigns WHERE id=$1 FOR UPDATE', [req.params.id]);
+    const campaign = found.rows[0];
+    if (!campaign) { await client.query('ROLLBACK'); return reply.code(404).send({ error: 'Campaign not found' }); }
+    if (!canEditCampaign(req.user.role, campaign.created_by, req.user.id, campaign.status)) {
+      await client.query('ROLLBACK');
+      return reply.code(403).send({ error: 'Only the creator or an admin may edit a draft or rejected campaign' });
+    }
+    const body = req.body;
+    const updated = await client.query(
+      'UPDATE campaigns SET title=COALESCE($2,title),objective=COALESCE($3,objective),platform=COALESCE($4,platform),external_channel_id=COALESCE($5,external_channel_id),channel=COALESCE($5,channel),content=COALESCE($6,content),updated_at=now() WHERE id=$1 RETURNING id,title,objective,platform,external_channel_id,content,status,updated_at',
+      [req.params.id, body.title ?? null, body.objective ?? null, body.platform ?? null, body.externalChannelId ?? null, body.content ?? null]
+    );
+    await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'campaign.updated','campaign',$2,'{}'::jsonb)", [req.user.id, req.params.id]);
+    await client.query('COMMIT');
+    return updated.rows[0];
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally { client.release(); }
+});
+
 app.post('/api/v1/campaigns/:id/submit', async (req, reply) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     const found = await client.query(
-      'SELECT c.id,c.status,c.platform,c.external_channel_id,cp.permission_status,cp.verified_at FROM campaigns c LEFT JOIN channel_permissions cp ON cp.platform=c.platform AND cp.external_channel_id=c.external_channel_id WHERE c.id=$1 FOR UPDATE OF c',
+      'SELECT c.id,c.status,c.platform,c.external_channel_id,c.created_by,cp.permission_status,cp.verified_at FROM campaigns c LEFT JOIN channel_permissions cp ON cp.platform=c.platform AND cp.external_channel_id=c.external_channel_id WHERE c.id=$1 FOR UPDATE OF c',
       [req.params.id]
     );
     const campaign = found.rows[0];
     if (!campaign) { await client.query('ROLLBACK'); return reply.code(404).send({ error: 'Campaign not found' }); }
+    if (campaign.created_by !== req.user.id && !['owner','admin'].includes(req.user.role)) { await client.query('ROLLBACK'); return reply.code(403).send({ error: 'Only the campaign creator or an admin may submit it' }); }
     if (!canSubmitCampaign(campaign.status, campaign.permission_status, campaign.verified_at)) {
       await client.query('ROLLBACK');
       return reply.code(409).send({ error: 'Campaign must be a draft and its channel must be admin-confirmed as authorized before review' });
@@ -146,12 +181,12 @@ app.post('/api/v1/campaigns/:id/review', { schema: { body: {
       return reply.code(409).send({ error: 'Campaign cannot be reviewed by this user in its current state' });
     }
     const nextStatus = req.body.decision;
-    const updated = await client.query('UPDATE campaigns SET status=$1,approved_by=$2,approved_at=CASE WHEN $1=\\'approved\\' THEN now() ELSE NULL END,updated_at=now() WHERE id=$3 RETURNING id,status,approved_by,approved_at,updated_at',
-      [nextStatus, req.user.id, req.params.id]);
+    const updated = await client.query("UPDATE campaigns SET status=$1,approved_by=$2,approved_at=CASE WHEN $4 THEN now() ELSE NULL END,updated_at=now() WHERE id=$3 RETURNING id,status,approved_by,approved_at,updated_at",
+      [nextStatus, req.user.id, req.params.id, nextStatus === 'approved']);
     await client.query('INSERT INTO approval_events(campaign_id,actor_id,action,note) VALUES($1,$2,$3,$4)',
       [req.params.id, req.user.id, nextStatus, req.body.note || null]);
-    await client.query('INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,$2,\\'campaign\\',$3,$4::jsonb)',
-      [req.user.id, 'campaign.' + nextStatus, req.params.id, JSON.stringify({ note: req.body.note || null })]);
+    await client.query('INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,$2,$3,$4,$5::jsonb)',
+      [req.user.id, 'campaign.' + nextStatus, 'campaign', req.params.id, JSON.stringify({ note: req.body.note || null })]);
     await client.query('COMMIT');
     return updated.rows[0];
   } catch (error) {

@@ -61,3 +61,14 @@ This is a security baseline, not a claim of OWASP ASVS compliance or a guarantee
 ## CI
 
 The workflow at `.github/workflows/security-baseline.yml` runs syntax checks across the server/security modules, tests, `npm audit --audit-level=high`, builds a source archive and generates a GitHub build-provenance attestation.
+
+
+## Campaign management (first feature module)
+
+Apply `sql/migrations/005_campaign_management.sql` after the existing security migrations.
+
+- `GET/POST /api/v1/campaigns`, `GET /api/v1/campaigns/:id`, `PATCH /api/v1/campaigns/:id`
+- `POST /api/v1/campaigns/:id/submit` moves a draft to the review queue only when its channel has a confirmed authorization record.
+- `POST /api/v1/campaigns/:id/review` allows a different owner/admin to approve or reject a submitted campaign.
+- `GET/POST /api/v1/marketing/channels` manages channel authorization. Marking a channel authorized is an explicit admin attestation and is audited; it is not an automatic Telegram API check.
+- Public publishing is intentionally not implemented in this module. The existing Telegram bot remains a separate integration target and should be connected through the MCP permission/approval layer.

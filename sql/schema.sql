@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS channel_permissions (
     CHECK (permission_status IN ('unknown', 'bot_admin', 'partner_authorized', 'not_authorized')),
   verified_at timestamptz,
   verification_method text CHECK (verification_method IN ('telegram_api','admin_attestation','partner_contract')),
+  updated_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (platform, external_channel_id)
 );
 

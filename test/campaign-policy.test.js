@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canReviewCampaign, canSubmitCampaign } from '../src/campaigns/policy.js';
+import { canEditCampaign, canReviewCampaign, canSubmitCampaign } from '../src/campaigns/policy.js';
 
 test('campaign submission requires draft and confirmed channel authorization', () => {
   assert.equal(canSubmitCampaign('draft','bot_admin','2026-12-12T00:00:00Z'), true);
@@ -16,4 +16,11 @@ test('only a different owner/admin may review a pending campaign', () => {
   assert.equal(canReviewCampaign('operator','creator','reviewer','pending_approval'), false);
   assert.equal(canReviewCampaign('admin','creator','creator','pending_approval'), false);
   assert.equal(canReviewCampaign('admin','creator','reviewer','draft'), false);
+});
+
+test('only creators or admins can edit draft and rejected campaigns', () => {
+  assert.equal(canEditCampaign('operator','creator','creator','draft'), true);
+  assert.equal(canEditCampaign('operator','creator','other','draft'), false);
+  assert.equal(canEditCampaign('admin','creator','reviewer','rejected'), true);
+  assert.equal(canEditCampaign('operator','creator','creator','approved'), false);
 });
