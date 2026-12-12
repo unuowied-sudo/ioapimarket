@@ -18,6 +18,7 @@
         api('/api/v1/overview'), api('/api/v1/campaigns'), api('/api/v1/marketing/channels'), api('/api/v1/content/drafts'), api('/api/v1/research/communities'), api('/api/v1/analytics/summary')
       ]);
       if (currentUser.role === 'viewer') $('mcp-skills-card').classList.add('hidden');
+      if (currentUser.role === 'admin') await loadRefundQueue();
       else { const mcpData = await api('/api/v1/mcp/connections'); await loadMcpWorkspace(mcpData.items); }
       $('mcps').textContent = overview.mcpConnections;
       $('drafts').textContent = overview.campaigns.drafts;
@@ -62,6 +63,23 @@
           (admin ? '<div class="actions">' + (connection.enabled ? '<button class="secondary" data-mcp-action="disconnect" data-connection="' + esc(connection.id) + '">Disconnect</button>' : '<button data-mcp-action="connect" data-connection="' + esc(connection.id) + '">Connect & discover tools</button>') + '<button class="danger" data-mcp-action="delete" data-connection="' + esc(connection.id) + '">Delete</button></div>' : '') +
           '<div class="stack">' + tools + '</div></article>';
       }).join('') : '<p class="muted small">No MCP connections registered yet.</p>';
+    }
+    async function loadRefundQueue() {
+      if (currentUser?.role !== 'admin') return;
+      const result = await api('/api/v1/admin/marketplace-refunds');
+      renderRefundQueue(result.jobs || []);
+    }
+    function renderRefundQueue(items) {
+      $('refund-review-items').innerHTML = items.length ? items.map(job => {
+        const amount = Number(job.amount_minor || 0) / 100;
+        const reviewable = job.status === 'manual_review';
+        return '<article class="item"><div class="row"><strong>' + esc(job.currency) + ' ' + esc(amount.toFixed(2)) + '</strong>' + statusPill(job.status) + '</div>' +
+          '<p class="muted small">Usage ' + esc(job.usage_id) + ' · Entitlement ' + esc(job.entitlement_id) + '</p>' +
+          '<p class="muted small">Attempts: ' + esc(job.attempts) + ' · Updated: ' + esc(job.updated_at) + '</p>' +
+          (job.last_error ? '<p class="muted small">Review context: ' + esc(job.last_error) + '</p>' : '') +
+          (reviewable ? '<label for="refund-note-' + esc(job.usage_id) + '">Evidence / decision note (minimum 8 characters)</label><textarea id="refund-note-' + esc(job.usage_id) + '" maxlength="500" rows="2" placeholder="Record provider verification and reason…"></textarea><div class="actions"><button data-refund-decision="refund" data-usage="' + esc(job.usage_id) + '">Approve refund</button><button class="danger" data-refund-decision="no_refund" data-usage="' + esc(job.usage_id) + '">Do not refund</button></div>' : '<p class="muted small">No manual decision available for this status.</p>') +
+          '</article>';
+      }).join('') : '<p class="muted small">No refund cases require attention.</p>';
     }
     async function loadMcpApprovals() {
       const status = $('mcp-approval-status').value;
@@ -124,6 +142,7 @@
       if (!['owner','admin'].includes(user.role)) $('channel-card').classList.add('hidden');
       if (!['owner','admin'].includes(user.role)) $('mcp-create-card').classList.add('hidden');
       if (!['owner','admin'].includes(user.role)) $('mcp-approvals-card').classList.add('hidden');
+      $('refund-review-card').classList.toggle('hidden', user.role !== 'admin');
       if (user.role === 'viewer') $('campaign-form-card').classList.add('hidden');
     }
     $('login').addEventListener('click', async () => {
@@ -175,6 +194,16 @@
       }catch(error){$('message').textContent=error.message;}
     });
     $('mcp-approval-refresh').addEventListener('click',async()=>{try{await loadMcpApprovals();}catch(error){$('message').textContent=error.message;}});
+    $('refund-refresh').addEventListener('click',async()=>{try{await loadRefundQueue();}catch(error){$('message').textContent=error.message;}});
+    $('refund-review-items').addEventListener('click',async event=>{
+      const button=event.target.closest('button[data-refund-decision]');if(!button)return;
+      const usageId=button.dataset.usage,decision=button.dataset.refundDecision,note=$('refund-note-'+usageId)?.value.trim()||'';
+      if(note.length<8){$('message').textContent='Add a meaningful evidence note (at least 8 characters).';return;}
+      if(!window.confirm(decision==='refund'?'Approve and process this refund?':'Confirm that no refund is required?'))return;
+      button.disabled=true;
+      try{await api('/api/v1/admin/marketplace-refunds/'+encodeURIComponent(usageId)+'/resolve',{method:'POST',body:JSON.stringify({decision,note})});await loadRefundQueue();$('message').textContent='Refund review decision recorded.';}
+      catch(error){$('message').textContent=error.message;button.disabled=false;}
+    });
     $('mcp-approval-status').addEventListener('change',async()=>{try{await loadMcpApprovals();}catch(error){$('message').textContent=error.message;}});
     $('mcp-approvals').addEventListener('click',async event=>{
       const button=event.target.closest('button[data-approval-action]');if(!button)return;
