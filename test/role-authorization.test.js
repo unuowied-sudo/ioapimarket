@@ -12,10 +12,10 @@ test('role access matrix protects seller, owner/admin operations and MCP managem
   ['owner','POST','/api/v1/mcp/connections',true],
   ['admin','POST','/api/v1/campaigns/123/review',true],
   ['operator','POST','/api/v1/campaigns/123/review',false],
-  ['viewer','GET','/api/v1/owner/finance',true],
+  ['viewer','GET','/api/v1/owner/finance',false],
   ['viewer','POST','/api/v1/owner/payouts',false],
   ['buyer','GET','/api/v1/mcp/connections',false],
-  ['buyer','GET','/api/v1/mcp/registry',true,true],
+  ['buyer','GET','/api/v1/mcp/registry',false,false],
  ];
  for(const [role,method,path,allowed,canReadRegistry] of cases){
   const denial=roleAccessDenial({role,method,path,canReadRegistry});

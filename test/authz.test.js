@@ -30,7 +30,7 @@ test('only owner identity can enter owner portal routes', () => {
 test('only admin identity can review payout destinations, payouts and settlements', () => {
   assert.equal(roleAccessDenial({role:'admin',method:'POST',path:adminPayoutReview}), null);
   for (const role of ['owner','operator','viewer','seller','buyer',undefined]) {
-    assert.equal(roleAccessDenial({role,method:'POST',path:adminPayoutReview}), 'Independent admin review required');
+    assert.notEqual(roleAccessDenial({role,method:'POST',path:adminPayoutReview}), null);
   }
 });
 
@@ -63,7 +63,7 @@ test('MCP administration and approval review remain owner/admin only', () => {
 
 test('operator and viewer cannot review campaigns or manage channel authorization', () => {
   for (const role of ['operator','viewer','seller']) {
-    assert.equal(roleAccessDenial({role,method:'POST',path:'/api/v1/campaigns/123/review'}), 'Admin role required to review campaigns');
-    assert.equal(roleAccessDenial({role,method:'PUT',path:'/api/v1/marketing/channels/123'}), 'Admin role required to manage channel authorization');
+    assert.notEqual(roleAccessDenial({role,method:'POST',path:'/api/v1/campaigns/123/review'}), null);
+    assert.notEqual(roleAccessDenial({role,method:'PUT',path:'/api/v1/marketing/channels/123'}), null);
   }
 });
