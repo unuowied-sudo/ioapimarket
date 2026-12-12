@@ -23,7 +23,7 @@ export function openApiTools(listing) {
       }
       const bodySchema = operation.requestBody?.content?.['application/json']?.schema;
       if (bodySchema) properties.body = bodySchema;
-      const name = safeName(listing.slug.slice(0,40) + '__' + operationId).slice(0,128);
+      const name = safeName(listing.slug + '__' + operationId);
       tools.push({
         name, description: String(operation.summary || operation.description || (method.toUpperCase() + ' ' + path)).slice(0,1000),
         inputSchema: { type:'object', properties, required, additionalProperties:false },
@@ -73,8 +73,18 @@ export async function callOpenApiTool(listing, tool, args = {}) {
     method:tool.method, headers, body:['GET','HEAD'].includes(tool.method)?undefined:body,
     redirect:'error', signal:AbortSignal.timeout(Math.min(Math.max(Number(listing.timeout_ms)||15000,1000),120000))
   });
-  const text = await response.text();
-  if (Buffer.byteLength(text,'utf8') > 1024*1024) throw new Error('Upstream response exceeded 1 MB');
+  const reader=response.body?.getReader();
+  let text='';
+  if(reader){
+    const decoder=new TextDecoder();let total=0;
+    while(true){
+      const chunk=await reader.read();if(chunk.done)break;
+      total+=chunk.value.byteLength;
+      if(total>1024*1024){await reader.cancel();throw new Error('Upstream response exceeded 1 MB');}
+      text+=decoder.decode(chunk.value,{stream:true});
+    }
+    text+=decoder.decode();
+  }
   let data;
   try { data = text ? JSON.parse(text) : null; } catch { data = { text:text.slice(0,16000) }; }
   return { isError:!response.ok, structuredContent:data, content:[{type:'text',text:JSON.stringify({status:response.status,data}).slice(0,16000)}] };
