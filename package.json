@@ -10,7 +10,7 @@
   "scripts": {
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
-    "check": "node --check src/server.js && node --check src/integrations/telegram-dispatch.js && node --check src/integrations/telegram-bridge.js && node --check src/analytics/performance.js && node --check src/ai/content-studio.js && node --check src/marketing/research.js && node --check src/marketplace/api-review.js && node --check src/marketplace/buyer-mcp.js && node --check src/auth.js && node --check src/db.js && node --check src/mcp/policy.js && node --check src/mcp/runtime.js && node --check src/mcp/permissions.js && node --check src/campaigns/policy.js && node --check public/app.js && node --check src/marketplace/billing.js",
+    "check": "node --check src/server.js && node --check src/integrations/telegram-dispatch.js && node --check src/integrations/telegram-bridge.js && node --check src/analytics/performance.js && node --check src/ai/content-studio.js && node --check src/marketing/research.js && node --check src/marketplace/api-review.js && node --check src/marketplace/buyer-mcp.js && node --check src/auth.js && node --check src/db.js && node --check src/mcp/policy.js && node --check src/mcp/runtime.js && node --check src/mcp/permissions.js && node --check src/campaigns/policy.js && node --check public/app.js && node --check src/marketplace/billing.js && node --check src/integrations/settlement-webhooks.js",
     "test": "node --test"
   },
   "dependencies": {
@@ -21,6 +21,7 @@
     "@modelcontextprotocol/client": "^2.5.0",
     "dotenv": "^16.4.7",
     "fastify": "^5.2.1",
-    "pg": "^8.13.1"
+    "pg": "^8.13.1",
+    "fastify-raw-body": "^5.0.0"
   }
 }

@@ -132,3 +132,23 @@ Migration `015_xendit_wallet_topups.sql` adds a unique merchant reference to eac
 - Webhook event IDs are idempotent; ledger top-ups are posted as balanced debit/credit entries. Expired sessions do not credit wallets.
 
 This integration uses Xendit's hosted Payment Sessions (`POST /sessions`), not the legacy Invoice endpoint. It currently funds buyer wallets only; it does not yet purchase API listings, split seller/platform revenue, or execute owner bank payouts automatically. Test Mode and webhook delivery must be validated before enabling Live Mode.
+
+## Lemon Squeezy and Wise settlement providers
+
+Owner settlement accounts are registered independently from buyer checkout providers and from seller payouts. Lemon Squeezy is represented as an external merchant payout source (bank transfer or PayPal); Wise Business is a separate treasury account/transfer rail. Neither provider credential is stored in the database.
+
+### Important current eligibility limits
+- Lemon Squeezy lists Indonesia for bank payouts and pays to a bank or verified PayPal account. However, its official documentation currently says it is no longer accepting new sign-ups and will shut down on 31 March 2027. Treat this as a legacy/temporary payout source only, not a new platform dependency.
+- Wise can send IDR to Indonesian individual and business bank accounts, but its current Indonesia business onboarding page says it only onboards freelancers/self-employed users and other company types are not yet accepted. Therefore the PT Perorangan Wise Business route stays pending/ineligible until Wise confirms PT onboarding in writing. Do not attempt automated Wise payouts for this PT until eligibility and API access are verified.
+- Wise Platform API access requires a direct Wise Platform onboarding/credentials; a standard Wise Business account does not automatically grant partner API access.
+
+### Settlement workflow
+1. Register provider account metadata at `POST /api/v1/owner/settlement-accounts`; credentials stay in the secret manager and are never accepted in the API body.
+2. Admin independently verifies provider account ownership and confirms the provider accepts this legal entity. Only then may it set eligibility to `eligible` and verification to `verified`.
+3. Record an external payout at `POST /api/v1/admin/settlement-records`. This record remains `reported`; it does not credit the ledger.
+4. Reconcile only after matching the bank statement using `POST /api/v1/admin/settlement-records/:id/reconcile`. Reconciliation transfers an already-recognized provider receivable into the PT bank-cash ledger. It cannot create new revenue or reconcile unrecognized amounts.
+
+### Provider webhook verification
+- Lemon Squeezy uses `X-Signature`: HMAC-SHA256 of the exact raw request body with the configured webhook signing secret.
+- Wise Platform uses `X-Signature-SHA256`: RSA-SHA256 of the exact raw request body, Base64 encoded, verified against Wise's published environment-specific public key. `X-Delivery-Id` is used for idempotency.
+- Verified events are stored as `manual_review` only. They do not automatically create revenue, mark bank settlement as paid, or change a payout status. Provider-specific payload semantics, merchant ownership and bank reconciliation must be validated before any accounting action.

@@ -78,10 +78,81 @@ CREATE TABLE IF NOT EXISTS marketplace_payout_destinations (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  beneficiary_type text NOT NULL CHECK(beneficiary_type IN ('owner','developer')),
  beneficiary_id uuid NOT NULL,
- provider text NOT NULL CHECK(provider IN ('xendit_bank')),
+ provider text NOT NULL CHECK(provider IN ('bank_transfer','wise_business')),
  bank_code text NOT NULL CHECK(bank_code ~ '^[A-Z0-9_-]{2,32}$'),
  account_name text NOT NULL CHECK(length(trim(account_name)) BETWEEN 2 AND 160),
- account_last4 char(4) NOT NULL CHECK(account_last4 ~ '^[0-9]{4}
+ account_last4 char(4) NOT NULL CHECK(account_last4 ~ '^[0-9]{4}$'),
+ account_number_ciphertext text NOT NULL,
+ account_fingerprint text NOT NULL,
+ status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','verified','disabled')),
+ is_default boolean NOT NULL DEFAULT false,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS marketplace_payout_destination_fingerprint_uq ON marketplace_payout_destinations(beneficiary_type,beneficiary_id,account_fingerprint);
+CREATE UNIQUE INDEX IF NOT EXISTS marketplace_payout_destination_default_uq
+ ON marketplace_payout_destinations(beneficiary_type,beneficiary_id) WHERE is_default=true AND status='verified';
+CREATE TABLE IF NOT EXISTS marketplace_payout_requests (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ beneficiary_type text NOT NULL CHECK(beneficiary_type IN ('owner','developer')),
+ beneficiary_id uuid NOT NULL,
+ destination_id uuid NOT NULL REFERENCES marketplace_payout_destinations(id) ON DELETE RESTRICT,
+ amount_minor bigint NOT NULL CHECK(amount_minor>=10000),
+ currency text NOT NULL CHECK(currency='IDR'),
+ status text NOT NULL DEFAULT 'requested' CHECK(status IN ('requested','approved','processing','paid','failed','cancelled')),
+ idempotency_key text NOT NULL UNIQUE,
+ provider_reference text UNIQUE,
+ failure_code text,
+ requested_at timestamptz NOT NULL DEFAULT now(),
+ processed_at timestamptz,
+ reviewed_by uuid REFERENCES admin_users(id),
+ review_note text
+);
+CREATE INDEX IF NOT EXISTS marketplace_payout_requests_beneficiary_idx ON marketplace_payout_requests(beneficiary_type,beneficiary_id,requested_at DESC);
+CREATE TABLE IF NOT EXISTS marketplace_owner_profiles (
+ owner_user_id uuid PRIMARY KEY REFERENCES admin_users(id) ON DELETE RESTRICT,
+ legal_name text NOT NULL CHECK(length(trim(legal_name)) BETWEEN 2 AND 200),
+ email text NOT NULL,
+ payout_kyc_status text NOT NULL DEFAULT 'pending' CHECK(payout_kyc_status IN ('pending','verified','rejected')),
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+),
+ account_number_ciphertext text NOT NULL,
+ account_fingerprint text NOT NULL,
+ status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','verified','disabled')),
+ is_default boolean NOT NULL DEFAULT false,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS marketplace_payout_destination_default_uq
+ ON marketplace_payout_destinations(beneficiary_type,beneficiary_id) WHERE is_default=true AND status='verified';
+CREATE TABLE IF NOT EXISTS marketplace_payout_requests (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ beneficiary_type text NOT NULL CHECK(beneficiary_type IN ('owner','developer')),
+ beneficiary_id uuid NOT NULL,
+ destination_id uuid NOT NULL REFERENCES marketplace_payout_destinations(id) ON DELETE RESTRICT,
+ amount_minor bigint NOT NULL CHECK(amount_minor>=10000),
+ currency text NOT NULL CHECK(currency='IDR'),
+ status text NOT NULL DEFAULT 'requested' CHECK(status IN ('requested','approved','processing','paid','failed','cancelled')),
+ idempotency_key text NOT NULL UNIQUE,
+ provider_reference text UNIQUE,
+ failure_code text,
+ requested_at timestamptz NOT NULL DEFAULT now(),
+ processed_at timestamptz,
+ reviewed_by uuid REFERENCES admin_users(id),
+ review_note text
+);
+CREATE INDEX IF NOT EXISTS marketplace_payout_requests_beneficiary_idx ON marketplace_payout_requests(beneficiary_type,beneficiary_id,requested_at DESC);
+CREATE TABLE IF NOT EXISTS marketplace_owner_profiles (
+ owner_user_id uuid PRIMARY KEY REFERENCES admin_users(id) ON DELETE RESTRICT,
+ legal_name text NOT NULL CHECK(length(trim(legal_name)) BETWEEN 2 AND 200),
+ email text NOT NULL,
+ payout_kyc_status text NOT NULL DEFAULT 'pending' CHECK(payout_kyc_status IN ('pending','verified','rejected')),
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+),
  account_number_ciphertext text NOT NULL,
  account_fingerprint text NOT NULL,
  status text NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','verified','disabled')),
