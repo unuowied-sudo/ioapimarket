@@ -23,7 +23,7 @@ psql "$DATABASE_URL" -f sql/schema.sql
 psql "$DATABASE_URL" -f sql/migrations/002_mcp_registry_indexes.sql
 psql "$DATABASE_URL" -f sql/migrations/003_admin_sessions.sql
 psql "$DATABASE_URL" -f sql/migrations/004_mcp_tool_approvals.sql
-# Continue with migrations 005 through 010 in numeric order.
+# Continue with migrations 005 through 011 in numeric order.
 npm run check
 npm test
 npm run dev
@@ -153,3 +153,9 @@ The dashboard now exposes the existing MCP connection and permission APIs. Owner
 The Publisher Portal data model and API review helper are documented in [`docs/PUBLISHER-PORTAL.md`](docs/PUBLISHER-PORTAL.md). Migration `010_publisher_marketplace_foundation.sql` adds developer onboarding, payout destination records, API listings, pricing models, sandbox examples, review evidence, an append-only financial ledger and payout requests. It does not yet execute provider payments or expose the complete Publisher Portal API/UI.
 
 Run the listing review unit tests with `npm test`. Static review can return PASS only when the required manual evidence (SSRF/egress, TLS, upstream authentication and health check) is explicitly recorded; a conditional or failed listing must not be published.
+
+## Storefront discovery
+
+Public browse endpoints expose approved APIs, categories, search, popularity and listing reviews. See [`docs/PUBLISHER-PORTAL.md`](docs/PUBLISHER-PORTAL.md) for endpoint contracts and the important note that popularity depends on gateway usage ingestion and buyer review eligibility needs dedicated customer identity plus verified purchases.
+
+Migrations `011_storefront_discovery_reviews.sql` and `012_purchase_entitlement_integrity.sql` add marketplace customer accounts, verified-purchase review entitlements, signed API gateway usage metering, database-enforced entitlement integrity and refund revocation. Configure `MARKETPLACE_METERING_SECRET` on the platform and trusted gateway before sending usage events. See `docs/PUBLISHER-PORTAL.md` for the signature contract and payment-verification boundary.
