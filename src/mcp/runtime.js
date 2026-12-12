@@ -32,7 +32,11 @@ export class McpRuntime {
     await this.disconnect(id);
 
     const headers = new Headers();
-    if (item.secretEnv) headers.set('Authorization', `Bearer ${process.env[item.secretEnv]}`);
+    if (item.secretEnv) {
+      const secret = process.env[item.secretEnv];
+      if (typeof secret !== 'string' || !secret.length) throw new Error('MCP server secret reference is not configured');
+      headers.set('Authorization', `Bearer ${secret}`);
+    }
     const transport = new StreamableHTTPClientTransport(safeEndpoint, {
       requestInit: { headers },
       redirect: 'error'
