@@ -941,7 +941,7 @@ app.post('/api/v1/owner/payout-destinations',{schema:{body:{type:'object',additi
  if(profile.legal_name.trim().toLowerCase()!==req.body.accountName.trim().toLowerCase())return reply.code(400).send({error:'Bank account holder name must match verified owner legal name'});
  let encrypted;try{encrypted=encryptBankAccount(req.body.accountNumber);}catch(error){return reply.code(503).send({error:error.message});}
  const fingerprint=bankAccountFingerprint(req.body.accountNumber);
- const {rows}=await pool.query("INSERT INTO marketplace_payout_destinations(beneficiary_type,beneficiary_id,provider,bank_code,account_name,account_number_ciphertext,account_fingerprint,status) VALUES('owner',$1,'xendit_bank',$2,$3,$4,$5,'pending') ON CONFLICT DO NOTHING RETURNING id,bank_code,account_name,right($6,4) AS account_last4,status,created_at",[req.user.id,req.body.bankCode,req.body.accountName.trim(),encrypted,fingerprint,req.body.accountNumber]);
+ const {rows}=await pool.query("INSERT INTO marketplace_payout_destinations(beneficiary_type,beneficiary_id,provider,bank_code,account_name,account_last4,account_number_ciphertext,account_fingerprint,status) VALUES('owner',$1,'xendit_bank',$2,$3,$4,$5,$6,'pending') ON CONFLICT DO NOTHING RETURNING id,bank_code,account_name,account_last4,status,created_at",[req.user.id,req.body.bankCode,req.body.accountName.trim(),req.body.accountNumber.slice(-4),encrypted,fingerprint]);
  if(!rows[0])return reply.code(409).send({error:'Payout destination already exists or could not be registered'});
  return reply.code(201).send(rows[0]);
 });
@@ -949,7 +949,7 @@ app.get('/api/v1/owner/finance',async(req,reply)=>{
  if(req.user.role!=='owner')return reply.code(403).send({error:'Owner role required'});
  const profile=(await pool.query("SELECT legal_name,email,payout_kyc_status FROM marketplace_owner_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0]||null;
  const balance=await getBillingBalance(pool,{type:'owner_payable',ownerRef:req.user.id});
- const destinations=(await pool.query("SELECT id,bank_code,account_name,right(account_fingerprint,4) AS account_last4,status,is_default,created_at FROM marketplace_payout_destinations WHERE beneficiary_type='owner' AND beneficiary_id=$1 ORDER BY created_at DESC",[req.user.id])).rows;
+ const destinations=(await pool.query("SELECT id,bank_code,account_name,account_last4,status,is_default,created_at FROM marketplace_payout_destinations WHERE beneficiary_type='owner' AND beneficiary_id=$1 ORDER BY created_at DESC",[req.user.id])).rows;
  const payouts=(await pool.query("SELECT id,amount_minor,currency,status,provider_reference,requested_at,processed_at,failure_code FROM marketplace_payout_requests WHERE beneficiary_type='owner' AND beneficiary_id=$1 ORDER BY requested_at DESC LIMIT 50",[req.user.id])).rows;
  return {profile,availableBalanceMinor:balance,currency:'IDR',destinations,payouts};
 });
@@ -969,21 +969,21 @@ app.post('/api/v1/owner/payouts',{schema:{body:{type:'object',additionalProperti
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
 app.post('/api/v1/admin/owner-profiles/:id/review',{schema:{body:{type:'object',additionalProperties:false,required:['decision'],properties:{decision:{type:'string',enum:['verified','rejected']},note:{type:'string',maxLength:500}}}}},async(req,reply)=>{
- if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin role required'});
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
  const result=await pool.query("UPDATE marketplace_owner_profiles SET payout_kyc_status=$1,updated_at=now() WHERE owner_user_id=$2 RETURNING owner_user_id,payout_kyc_status",[req.body.decision,req.params.id]);
  if(!result.rowCount)return reply.code(404).send({error:'Owner profile not found'});
  await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.owner_kyc_reviewed','owner_profile',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({decision:req.body.decision,note:req.body.note||null})]);
  return result.rows[0];
 });
 app.post('/api/v1/admin/payout-destinations/:id/review',{schema:{body:{type:'object',additionalProperties:false,required:['decision'],properties:{decision:{type:'string',enum:['verified','disabled']},note:{type:'string',maxLength:500}}}}},async(req,reply)=>{
- if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin role required'});
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
  const result=await pool.query("UPDATE marketplace_payout_destinations SET status=$1,updated_at=now() WHERE id=$2 AND beneficiary_type='owner' RETURNING id,status",[req.body.decision,req.params.id]);
  if(!result.rowCount)return reply.code(404).send({error:'Owner payout destination not found'});
  await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_destination_reviewed','payout_destination',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({decision:req.body.decision,note:req.body.note||null})]);
  return result.rows[0];
 });
 app.post('/api/v1/admin/payouts/:id/review',{schema:{body:{type:'object',additionalProperties:false,required:['decision'],properties:{decision:{type:'string',enum:['approve','cancel']},note:{type:'string',maxLength:500}}}}},async(req,reply)=>{
- if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin role required'});
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
  const client=await pool.connect();
  try{
   await client.query('BEGIN');
@@ -1004,7 +1004,7 @@ app.post('/api/v1/admin/payouts/:id/review',{schema:{body:{type:'object',additio
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
 app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additionalProperties:false,required:['status','providerReference'],properties:{status:{type:'string',enum:['paid','failed']},providerReference:{type:'string',minLength:3,maxLength:200},failureCode:{type:'string',maxLength:80}}}}},async(req,reply)=>{
- if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin role required'});
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
  const client=await pool.connect();
  try{
   await client.query('BEGIN');
