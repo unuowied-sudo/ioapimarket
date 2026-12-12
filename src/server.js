@@ -226,7 +226,7 @@ app.get('/api/v1/customers/entitlements',async(req,reply)=>{
  const {rows}=await pool.query("SELECT e.id,e.status,e.call_limit,e.calls_used,e.granted_at,e.expires_at,l.id AS listing_id,l.slug,l.name,l.category,o.currency,oi.pricing_model,oi.billing_interval FROM api_purchase_entitlements e JOIN marketplace_order_items oi ON oi.id=e.order_item_id JOIN marketplace_orders o ON o.id=oi.order_id JOIN api_listings l ON l.id=e.listing_id WHERE e.customer_id=$1 AND o.status='paid' ORDER BY e.granted_at DESC",[customer.id]);
  return {items:rows};
 });
-app.post('/api/v1/customers/orders',{schema:{body:{type:'object',additionalProperties:false,required:['listingId','idempotencyKey'],properties:{listingId:{type:'string',format:'uuid'},idempotencyKey:{type:'string',minLength:8,maxLength:160}}}}},async(req,reply)=>{
+app.post('/api/v1/customers/orders',{schema:{body:{type:'object',additionalProperties:false,required:['listingId','idempotencyKey'],properties:{listingId:{type:'string',format:'uuid'},planId:{type:'string',format:'uuid'},idempotencyKey:{type:'string',minLength:8,maxLength:160}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  const customer=await getMarketplaceCustomer(req);if(!customer)return reply.code(401).send({error:'Customer authentication required'});
  const client=await pool.connect();
@@ -235,15 +235,19 @@ app.post('/api/v1/customers/orders',{schema:{body:{type:'object',additionalPrope
   await client.query("SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))",[customer.id,req.body.listingId]);
   const listing=(await client.query("SELECT l.id,l.slug,l.name,l.developer_id FROM api_listings l JOIN developer_profiles d ON d.id=l.developer_id WHERE l.id=$1 AND l.status='approved' AND d.verification_status='verified' FOR SHARE OF l,d",[req.body.listingId])).rows[0];
   if(!listing){await client.query('ROLLBACK');return reply.code(404).send({error:'Approved API listing not found'});}
-  const pricing=(await client.query("SELECT model,currency,unit_amount_minor,billing_interval,included_calls,free_calls,price_per_call_minor FROM api_listing_pricing WHERE listing_id=$1 AND is_active=true ORDER BY created_at DESC LIMIT 1 FOR SHARE",[listing.id])).rows[0];
+  const pricing=req.body.planId
+   ? (await client.query("SELECT id AS plan_id,tier AS plan_tier,charge_model,currency,CASE WHEN charge_model='per_skill' THEN 'subscription' ELSE 'pay_as_you_go' END AS model,price_minor AS unit_amount_minor,billing_interval,included_calls,0::bigint AS free_calls,per_call_price_minor AS price_per_call_minor,max_calls,overage_enabled,overage_price_minor FROM api_listing_plans WHERE id=$1 AND listing_id=$2 AND is_active=true FOR SHARE",[req.body.planId,listing.id])).rows[0]
+   : (await client.query("SELECT NULL::uuid AS plan_id,NULL::text AS plan_tier,NULL::text AS charge_model,model,currency,unit_amount_minor,billing_interval,included_calls,free_calls,price_per_call_minor,NULL::bigint AS max_calls,false AS overage_enabled,0::bigint AS overage_price_minor FROM api_listing_pricing WHERE listing_id=$1 AND is_active=true ORDER BY created_at DESC LIMIT 1 FOR SHARE",[listing.id])).rows[0];
   if(!pricing){await client.query('ROLLBACK');return reply.code(409).send({error:'API listing has no active pricing'});}
-  if(pricing.model==='pay_as_you_go'){await client.query('ROLLBACK');return reply.code(409).send({error:'Pay-as-you-go checkout is not enabled yet; use a freemium or subscription plan'});}
+  if(pricing.model==='pay_as_you_go'&&!pricing.plan_id){await client.query('ROLLBACK');return reply.code(409).send({error:'Per-call pricing requires an active seller plan'});}
   if(pricing.model==='freemium'&&Math.max(pricing.included_calls||0,pricing.free_calls||0)<=0){await client.query('ROLLBACK');return reply.code(409).send({error:'Freemium plan has no usable call quota'});}
-  if(pricing.model==='subscription'&&(!pricing.billing_interval||Number(pricing.included_calls||0)<=0||BigInt(pricing.unit_amount_minor)<=0n||!['IDR','USD'].includes(pricing.currency))){await client.query('ROLLBACK');return reply.code(409).send({error:'Subscription pricing must include a positive price and call quota'});}
-  const amount=pricing.model==='freemium'?0n:BigInt(pricing.unit_amount_minor);
+  if(pricing.model==='subscription'&&(!pricing.billing_interval||Number(pricing.included_calls||0)<=0||BigInt(pricing.unit_amount_minor)<=0n||!['IDR','USD'].includes(pricing.currency))){await client.query('ROLLBACK');return reply.code(409).send({error:'Per-skill subscription must include a positive price and call quota'});}
+  if(pricing.plan_id&&(!pricing.billing_interval||!['month','year'].includes(pricing.billing_interval)||!['IDR','USD'].includes(pricing.currency))){await client.query('ROLLBACK');return reply.code(409).send({error:'Plan interval or currency is invalid'});}
+  if(pricing.model==='pay_as_you_go'&&BigInt(pricing.price_per_call_minor||0)<=0n){await client.query('ROLLBACK');return reply.code(409).send({error:'Per-call price must be positive'});}
+  const amount=(pricing.model==='freemium'||pricing.model==='pay_as_you_go')?0n:BigInt(pricing.unit_amount_minor);
   const bps=Number.parseInt(process.env.MARKETPLACE_COMMISSION_BPS||'1500',10);
   let split;try{split=calculateRevenueSplit(amount,bps);}catch{await client.query('ROLLBACK');return reply.code(503).send({error:'Marketplace commission configuration is invalid'});}
-  const requestHash=createHash('sha256').update([customer.id,listing.id,pricing.model,pricing.currency,String(amount),pricing.billing_interval||''].join('|')).digest('hex');
+  const requestHash=createHash('sha256').update([customer.id,listing.id,pricing.plan_id||'',pricing.model,pricing.currency,String(amount),pricing.billing_interval||''].join('|')).digest('hex');
   await client.query("SELECT pg_advisory_xact_lock(hashtext('order-idempotency'),hashtext($1))",[req.body.idempotencyKey]);
   const duplicate=(await client.query("SELECT id,request_hash,status,currency,total_minor FROM marketplace_orders WHERE idempotency_key=$1 FOR UPDATE",[req.body.idempotencyKey])).rows[0];
   if(duplicate){
@@ -260,7 +264,7 @@ app.post('/api/v1/customers/orders',{schema:{body:{type:'object',additionalPrope
   }
   const orderId=randomUUID(),provider=amount===0n?'freemium':'wallet',providerReference='order-'+orderId;
   await client.query("INSERT INTO marketplace_orders(id,customer_id,status,currency,total_minor,provider,provider_reference,idempotency_key,request_hash,paid_at) VALUES($1,$2,'paid',$3,$4,$5,$6,$7,$8,now())",[orderId,customer.id,pricing.currency,amount.toString(),provider,providerReference,req.body.idempotencyKey,requestHash]);
-  const item=(await client.query("INSERT INTO marketplace_order_items(order_id,listing_id,quantity,pricing_model,billing_interval,unit_amount_minor,platform_fee_minor,developer_earning_minor,currency) VALUES($1,$2,1,$3,$4,$5,$6,$7,$8) RETURNING id",[orderId,listing.id,pricing.model,pricing.billing_interval||null,amount.toString(),split.platformFeeMinor,split.developerEarningMinor,pricing.currency])).rows[0];
+  const item=(await client.query("INSERT INTO marketplace_order_items(order_id,listing_id,quantity,pricing_model,billing_interval,unit_amount_minor,platform_fee_minor,developer_earning_minor,currency,plan_id,plan_tier,charge_model,included_calls,max_calls,overage_enabled,overage_price_minor,per_call_price_minor) VALUES($1,$2,1,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id",[orderId,listing.id,pricing.model,pricing.billing_interval||null,amount.toString(),split.platformFeeMinor,split.developerEarningMinor,pricing.currency,pricing.plan_id||null,pricing.plan_tier||null,pricing.charge_model||null,Number(pricing.included_calls||0),pricing.max_calls,Boolean(pricing.overage_enabled),String(pricing.overage_price_minor||0),String(pricing.price_per_call_minor||0)])).rows[0];
   if(amount>0){
    const walletId=await ensureBillingAccount(client,{type:'buyer_wallet',ownerRef:customer.id,currency:pricing.currency,normalBalance:'credit'});
    const sellerId=await ensureBillingAccount(client,{type:'seller_payable',ownerRef:listing.developer_id,currency:pricing.currency,normalBalance:'credit'});
@@ -281,13 +285,15 @@ app.post('/api/v1/customers/orders',{schema:{body:{type:'object',additionalPrope
    await client.query("INSERT INTO marketplace_ledger_entries(listing_id,developer_id,entry_type,currency,amount_minor,external_reference,idempotency_key,metadata) VALUES($1,$2,'buyer_charge',$3,$4,$5,$6,$7::jsonb),($1,$2,'developer_earning',$3,$8,$5,$9,$7::jsonb)",[listing.id,listing.developer_id,pricing.currency,amount.toString(),orderId,'purchase-buyer:'+orderId,JSON.stringify({orderId}),split.developerEarningMinor,'purchase-developer:'+orderId]);
    if(BigInt(split.platformFeeMinor)>0n)await client.query("INSERT INTO marketplace_ledger_entries(listing_id,developer_id,entry_type,currency,amount_minor,external_reference,idempotency_key,metadata) VALUES($1,$2,'platform_fee',$3,$4,$5,$6,$7::jsonb)",[listing.id,listing.developer_id,pricing.currency,split.platformFeeMinor,orderId,'purchase-platform:'+orderId,JSON.stringify({orderId})]);
   }
-  const entitlement=(await client.query("INSERT INTO api_purchase_entitlements(customer_id,listing_id,order_item_id) VALUES($1,$2,$3) RETURNING id,call_limit,calls_used,granted_at,expires_at",[customer.id,listing.id,item.id])).rows[0];
-  if(pricing.model==='subscription'){
+  let entitlement=(await client.query("INSERT INTO api_purchase_entitlements(customer_id,listing_id,order_item_id) VALUES($1,$2,$3) RETURNING id,call_limit,calls_used,granted_at,expires_at",[customer.id,listing.id,item.id])).rows[0];
+  if(pricing.plan_id){
    const expiresAt=subscriptionExpiry(new Date(),pricing.billing_interval);
-   const updated=(await client.query("UPDATE api_purchase_entitlements SET expires_at=$1 WHERE id=$2 RETURNING id,call_limit,calls_used,granted_at,expires_at",[expiresAt,entitlement.id])).rows[0];
-   Object.assign(entitlement,updated);
+   entitlement=(await client.query("UPDATE api_purchase_entitlements SET plan_id=$1,plan_tier=$2,charge_model=$3,included_calls=$4,max_calls=$5,call_limit=COALESCE($5,$4),overage_enabled=$6,overage_price_minor=$7,per_call_price_minor=$8,currency=$9,billing_interval=$10,expires_at=$11,subscription_renews_at=$11 WHERE id=$12 RETURNING id,call_limit,calls_used,granted_at,expires_at,plan_id,plan_tier,charge_model,included_calls,max_calls,overage_enabled,overage_price_minor,per_call_price_minor,currency,billing_interval,subscription_renews_at",[pricing.plan_id,pricing.plan_tier,pricing.charge_model,Number(pricing.included_calls||0),pricing.max_calls,Boolean(pricing.overage_enabled),String(pricing.overage_price_minor||0),String(pricing.price_per_call_minor||0),pricing.currency,pricing.billing_interval,expiresAt,entitlement.id])).rows[0];
+  }else if(pricing.model==='subscription'){
+   const expiresAt=subscriptionExpiry(new Date(),pricing.billing_interval);
+   const updated=(await client.query("UPDATE api_purchase_entitlements SET expires_at=$1 WHERE id=$2 RETURNING id,call_limit,calls_used,granted_at,expires_at",[expiresAt,entitlement.id])).rows[0];Object.assign(entitlement,updated);
   }
-  if(!entitlement.call_limit||entitlement.call_limit<=0){await client.query('ROLLBACK');return reply.code(409).send({error:'Entitlement quota could not be initialized'});}
+  if(!entitlement.call_limit||entitlement.call_limit<=0){if(pricing.model!=='pay_as_you_go'){await client.query('ROLLBACK');return reply.code(409).send({error:'Entitlement quota could not be initialized'});}}
   await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES(NULL,'marketplace.api_purchased','marketplace_order',$1::uuid,$2::jsonb)",[orderId,JSON.stringify({customerId:customer.id,listingId:listing.id,pricingModel:pricing.model,currency:pricing.currency,amountMinor:amount.toString(),platformFeeMinor:split.platformFeeMinor,developerEarningMinor:split.developerEarningMinor})]);
   await client.query('COMMIT');
   return reply.code(201).send({orderId,status:'paid',listing:{id:listing.id,slug:listing.slug,name:listing.name},currency:pricing.currency,totalMinor:amount.toString(),platformFeeMinor:split.platformFeeMinor,developerEarningMinor:split.developerEarningMinor,entitlement});
