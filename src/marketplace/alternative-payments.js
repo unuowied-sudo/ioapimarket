@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomUUID, randomInt } from 'node:crypto';
 
 async function rpc(url,method,params) {
  if(!url||!/^https:\/\//i.test(url))throw new Error('A public HTTPS RPC URL must be configured');
@@ -79,4 +79,12 @@ export async function capturePayPalOrder(orderId) {
  if(!response.ok)throw new Error('PayPal capture failed');
  const unit=body?.purchase_units?.[0],capture=unit?.payments?.captures?.[0];
  return {status:capture?.status,amountMinor:Math.round(Number(capture?.amount?.value)*100),currency:capture?.amount?.currency_code,referenceId:unit?.custom_id||unit?.reference_id,captureId:capture?.id,orderStatus:body?.status};
+}
+
+export function uniqueStablecoinAmount(amountMinor,decimals) {
+ if(!Number.isSafeInteger(amountMinor)||amountMinor<1||!Number.isInteger(decimals)||decimals<6||decimals>18)throw new Error('Stablecoin must support at least six decimals');
+ const dust=randomInt(1,10000);
+ const units=BigInt(amountMinor)*10n**BigInt(decimals-2)+BigInt(dust)*10n**BigInt(decimals-6);
+ const whole=units/10n**BigInt(decimals),fraction=(units%10n**BigInt(decimals)).toString().padStart(decimals,'0');
+ return {units:units.toString(),display:whole.toString()+'.'+fraction};
 }
