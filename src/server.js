@@ -1360,6 +1360,12 @@ app.post('/api/v1/integrations/settlements/lemon-squeezy/webhook',{config:{rawBo
  const hash=providerWebhookPayloadHash(req.rawBody),eventId=settlementEventIdentity('lemon_squeezy',body,null,hash);
  if(!eventId)return reply.code(400).send({error:'Missing Lemon Squeezy event identity'});
  const result=await pool.query("INSERT INTO marketplace_provider_webhook_events(provider,external_event_id,event_type,payload_hash,signature_scheme,signature_valid,processing_status) VALUES('lemon_squeezy',$1,$2,$3,'hmac_sha256',true,'manual_review') ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[eventId,body.meta.event_name,hash]);
+ if(!result.rowCount){
+  const prior=(await pool.query("SELECT payload_hash FROM marketplace_provider_webhook_events WHERE provider='lemon_squeezy' AND external_event_id=$1",[eventId])).rows[0];
+  if(!prior)return reply.code(409).send({error:'Settlement event conflict'});
+  const incoming=Buffer.from(hash,'hex'),stored=Buffer.from(prior.payload_hash,'hex');
+  if(incoming.length!==stored.length||!timingSafeEqual(incoming,stored))return reply.code(409).send({error:'Lemon Squeezy event identity was reused with a different payload'});
+ }
  return {accepted:true,duplicate:!result.rowCount,processing:'manual_review'};
 });
 app.post('/api/v1/integrations/settlements/wise-business/webhook',{config:{rawBody:true}},async(req,reply)=>{
@@ -1368,8 +1374,15 @@ app.post('/api/v1/integrations/settlements/wise-business/webhook',{config:{rawBo
  let body;try{body=JSON.parse(req.rawBody);}catch{return reply.code(400).send({error:'Invalid webhook JSON'});}
  const deliveryId=String(req.headers['x-delivery-id']||'');
  if(!/^[0-9a-f-]{36}$/i.test(deliveryId))return reply.code(400).send({error:'Missing Wise delivery ID'});
- const eventId=settlementEventIdentity('wise_business',body,deliveryId,providerWebhookPayloadHash(req.rawBody));
- const result=await pool.query("INSERT INTO marketplace_provider_webhook_events(provider,external_event_id,event_type,payload_hash,signature_scheme,signature_valid,processing_status) VALUES('wise_business',$1,$2,$3,'rsa_sha256',true,'manual_review') ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[eventId,body.event_type||'unknown',providerWebhookPayloadHash(req.rawBody)]);
+ const hash=providerWebhookPayloadHash(req.rawBody);
+ const eventId=settlementEventIdentity('wise_business',body,deliveryId,hash);
+ const result=await pool.query("INSERT INTO marketplace_provider_webhook_events(provider,external_event_id,event_type,payload_hash,signature_scheme,signature_valid,processing_status) VALUES('wise_business',$1,$2,$3,'rsa_sha256',true,'manual_review') ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[eventId,body.event_type||'unknown',hash]);
+ if(!result.rowCount){
+  const prior=(await pool.query("SELECT payload_hash FROM marketplace_provider_webhook_events WHERE provider='wise_business' AND external_event_id=$1",[eventId])).rows[0];
+  if(!prior)return reply.code(409).send({error:'Settlement event conflict'});
+  const incoming=Buffer.from(hash,'hex'),stored=Buffer.from(prior.payload_hash,'hex');
+  if(incoming.length!==stored.length||!timingSafeEqual(incoming,stored))return reply.code(409).send({error:'Wise delivery identity was reused with a different payload'});
+ }
  return {accepted:true,duplicate:!result.rowCount,processing:'manual_review'};
 });
 app.setNotFoundHandler((req,reply)=>req.url.startsWith('/api/')?reply.code(404).send({error:'Not found'}):reply.code(404).type('text/plain').send('Not found'));
