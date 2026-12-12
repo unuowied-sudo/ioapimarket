@@ -404,7 +404,7 @@ app.post('/api/v1/integrations/gateway/usage',async(req,reply)=>{
  const secret=process.env.MARKETPLACE_METERING_SECRET;
  if(!secret)return reply.code(503).send({error:'Metering integration is not configured'});
  const ts=String(req.headers['x-marketplace-timestamp']||''),sig=String(req.headers['x-marketplace-signature']||''),seconds=Number(ts);
- if(!/^\\d{10}$/.test(ts)||!Number.isSafeInteger(seconds)||Math.abs(Date.now()/1000-seconds)>300)return reply.code(401).send({error:'Invalid or expired event timestamp'});
+ if(!/^\d{10}$/.test(ts)||!Number.isSafeInteger(seconds)||Math.abs(Date.now()/1000-seconds)>300)return reply.code(401).send({error:'Invalid or expired event timestamp'});
  const expected=createHmac('sha256',secret).update(ts+'.'+JSON.stringify(req.body)).digest('hex');
  const supplied=Buffer.from(sig,'hex'),wanted=Buffer.from(expected,'hex');
  if(supplied.length!==wanted.length||!timingSafeEqual(supplied,wanted))return reply.code(401).send({error:'Invalid event signature'});
