@@ -163,3 +163,5 @@ Migrations `011_storefront_discovery_reviews.sql` and `012_purchase_entitlement_
 Migration `013_buyer_seller_mcp_gateway.sql` enables buyer API keys, a marketplace MCP endpoint, seller REST/OpenAPI onboarding and Remote MCP registration. Configure `MARKETPLACE_UPSTREAM_ALLOWED_HOSTS` and `MCP_ALLOWED_HOSTS`; see `docs/PUBLISHER-PORTAL.md` for client setup and security limits.
 
 Migration `014_billing_wallet_owner_payout.sql` adds the double-entry ledger and owner personal-bank payout workflow. Configure `MARKETPLACE_PAYOUT_ENCRYPTION_KEY`; see `docs/PUBLISHER-PORTAL.md` for owner onboarding and withdrawal steps.
+
+Migration `015_xendit_wallet_topups.sql` and the Xendit Payment Sessions adapter enable hosted IDR wallet top-ups. Configure `XENDIT_SECRET_KEY`, `XENDIT_CALLBACK_TOKEN` and `APP_PUBLIC_URL`; see `docs/PUBLISHER-PORTAL.md`.
