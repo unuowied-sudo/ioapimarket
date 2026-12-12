@@ -541,7 +541,7 @@ app.post('/mcp/v1',async(req,reply)=>{
   const tools=await buyerTools(key.customer_id,req),tool=tools.find(item=>item.name===name);
   const safeArgs=validateToolRequest(name,args);
   if(!safeArgs.ok)return {jsonrpc:'2.0',id,error:{code:-32602,message:safeArgs.error}};
-  if(tool&&!tool.remoteConnectionId){const valid=validateOpenApiToolArgs(tool,args);if(!valid.ok)return {jsonrpc:'2.0',id,error:{code:-32602,message:valid.error}};}
+  if(tool){const valid=validateOpenApiToolArgs(tool,args);if(!valid.ok)return {jsonrpc:'2.0',id,error:{code:-32602,message:valid.error}};}
   if(!tool)return {jsonrpc:'2.0',id,error:{code:-32602,message:'Tool is unavailable or not purchased'}};
   const listingForLimits=tool.listing|| (await getBuyerEntitledListings(key.customer_id)).find(item=>item.id===tool.listingId);
   const limit=Number(listingForLimits?.rate_limit_per_minute||60);
