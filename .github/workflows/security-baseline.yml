@@ -1,14 +1,45 @@
 name: Security baseline and SLSA provenance
+
 on:
   push:
-    branches: [main, "feat/**"]
+    branches: [main, "feature/**"]
   pull_request:
     branches: [main]
   workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
   verify:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Generate lockfile and install dependencies
+        run: |
+          npm install --package-lock-only --ignore-scripts
+          npm ci --ignore-scripts
+      - name: Syntax and unit tests
+        run: |
+          npm run check
+          npm test
+      - name: Install Chromium for browser smoke tests
+        run: npx playwright install --with-deps chromium
+      - name: Browser smoke tests
+        run: npm run test:browser
+      - name: Build production container
+        run: docker build --pull -t ioapimarket:ci .
+      - name: Dependency vulnerability audit
+        run: npm audit --audit-level=high
+
+  provenance:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: verify
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -16,21 +47,6 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Install dependencies
-        run: |
-          npm install --package-lock-only --ignore-scripts
-          npm ci --ignore-scripts
-      - name: Syntax and tests
-        run: |
-          npm run check
-          npm test
-      - name: Build production container
-        run: docker build --pull -t ioapimarket:ci .
-      - name: Dependency vulnerability audit
-        run: npm audit --audit-level=high
       - name: Build source release artifact
         run: |
           mkdir -p dist
