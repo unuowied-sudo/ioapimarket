@@ -19,6 +19,7 @@ import { calculatePerformance, validateMetricInput } from './analytics/performan
 import { verifyBridgeSignature, validateTelegramBridgeEvent, payloadHash } from './integrations/telegram-bridge.js';
 import { validateClaimRequest, validatePublishResult, deriveClaimToken } from './integrations/telegram-dispatch.js';
 import { openApiTools, callOpenApiTool, validateOpenApiToolArgs } from './marketplace/buyer-mcp.js';
+import { encryptBankAccount, bankAccountFingerprint, ensureBillingAccount, postBalancedTransaction, getBillingBalance } from './marketplace/billing.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const app = Fastify({ logger: { level: process.env.LOG_LEVEL || 'info' }, bodyLimit: 256 * 1024, trustProxy: process.env.TRUST_PROXY === 'true' });
@@ -925,6 +926,96 @@ app.delete('/api/v1/mcp/connections/:id', async (req, reply) => {
   await runtime.disconnect(req.params.id);
   if (pool) await pool.query('DELETE FROM mcp_connections WHERE id=$1',[req.params.id]);
   return { success:true };
+});
+
+app.put('/api/v1/owner/profile',{schema:{body:{type:'object',additionalProperties:false,required:['legalName','email'],properties:{legalName:{type:'string',minLength:2,maxLength:200},email:{type:'string',format:'email',maxLength:254}}}}},async(req,reply)=>{
+ if(req.user.role!=='owner')return reply.code(403).send({error:'Owner role required'});
+ const {rows}=await pool.query("INSERT INTO marketplace_owner_profiles(owner_user_id,legal_name,email) VALUES($1,$2,lower($3)) ON CONFLICT(owner_user_id) DO UPDATE SET legal_name=EXCLUDED.legal_name,email=EXCLUDED.email,updated_at=now() RETURNING owner_user_id,legal_name,email,payout_kyc_status,created_at,updated_at",[req.user.id,req.body.legalName.trim(),req.body.email]);
+ return rows[0];
+});
+app.post('/api/v1/owner/payout-destinations',{schema:{body:{type:'object',additionalProperties:false,required:['bankCode','accountName','accountNumber'],properties:{bankCode:{type:'string',pattern:'^[A-Z0-9_-]{2,32}$'},accountName:{type:'string',minLength:2,maxLength:160},accountNumber:{type:'string',pattern:'^[0-9]{6,30}$'}}}}},async(req,reply)=>{
+ if(req.user.role!=='owner')return reply.code(403).send({error:'Owner role required'});
+ const profile=(await pool.query("SELECT legal_name,payout_kyc_status FROM marketplace_owner_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
+ if(!profile)return reply.code(409).send({error:'Complete owner payout profile first'});
+ if(profile.payout_kyc_status!=='verified')return reply.code(409).send({error:'Owner identity must be verified before adding an active payout destination'});
+ if(profile.legal_name.trim().toLowerCase()!==req.body.accountName.trim().toLowerCase())return reply.code(400).send({error:'Bank account holder name must match verified owner legal name'});
+ let encrypted;try{encrypted=encryptBankAccount(req.body.accountNumber);}catch(error){return reply.code(503).send({error:error.message});}
+ const fingerprint=bankAccountFingerprint(req.body.accountNumber);
+ const {rows}=await pool.query("INSERT INTO marketplace_payout_destinations(beneficiary_type,beneficiary_id,provider,bank_code,account_name,account_number_ciphertext,account_fingerprint,status) VALUES('owner',$1,'xendit_bank',$2,$3,$4,$5,'pending') ON CONFLICT DO NOTHING RETURNING id,bank_code,account_name,right($6,4) AS account_last4,status,created_at",[req.user.id,req.body.bankCode,req.body.accountName.trim(),encrypted,fingerprint,req.body.accountNumber]);
+ if(!rows[0])return reply.code(409).send({error:'Payout destination already exists or could not be registered'});
+ return reply.code(201).send(rows[0]);
+});
+app.get('/api/v1/owner/finance',async(req,reply)=>{
+ if(req.user.role!=='owner')return reply.code(403).send({error:'Owner role required'});
+ const profile=(await pool.query("SELECT legal_name,email,payout_kyc_status FROM marketplace_owner_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0]||null;
+ const balance=await getBillingBalance(pool,{type:'owner_payable',ownerRef:req.user.id});
+ const destinations=(await pool.query("SELECT id,bank_code,account_name,right(account_fingerprint,4) AS account_last4,status,is_default,created_at FROM marketplace_payout_destinations WHERE beneficiary_type='owner' AND beneficiary_id=$1 ORDER BY created_at DESC",[req.user.id])).rows;
+ const payouts=(await pool.query("SELECT id,amount_minor,currency,status,provider_reference,requested_at,processed_at,failure_code FROM marketplace_payout_requests WHERE beneficiary_type='owner' AND beneficiary_id=$1 ORDER BY requested_at DESC LIMIT 50",[req.user.id])).rows;
+ return {profile,availableBalanceMinor:balance,currency:'IDR',destinations,payouts};
+});
+app.post('/api/v1/owner/payouts',{schema:{body:{type:'object',additionalProperties:false,required:['destinationId','amountIdr'],properties:{destinationId:{type:'string',format:'uuid'},amountIdr:{type:'integer',minimum:10000,maximum:1000000000}}}}},async(req,reply)=>{
+ if(req.user.role!=='owner')return reply.code(403).send({error:'Owner role required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const profile=(await client.query("SELECT payout_kyc_status FROM marketplace_owner_profiles WHERE owner_user_id=$1 FOR UPDATE",[req.user.id])).rows[0];
+  if(!profile||profile.payout_kyc_status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Owner KYC is not verified'});}
+  const destination=(await client.query("SELECT id FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='owner' AND beneficiary_id=$2 AND status='verified'",[req.body.destinationId,req.user.id])).rows[0];
+  if(!destination){await client.query('ROLLBACK');return reply.code(400).send({error:'Verified owner bank destination required'});}
+  const balance=BigInt(await getBillingBalance(client,{type:'owner_payable',ownerRef:req.user.id}));
+  if(balance<BigInt(req.body.amountIdr)){await client.query('ROLLBACK');return reply.code(409).send({error:'Insufficient owner earnings balance'});}
+  const {rows}=await client.query("INSERT INTO marketplace_payout_requests(beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,idempotency_key) VALUES('owner',$1,$2,$3,'IDR',$4) RETURNING id,amount_minor,currency,status,requested_at",[req.user.id,destination.id,req.body.amountIdr,randomUUID()]);
+  await client.query('COMMIT');return reply.code(201).send(rows[0]);
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+});
+app.post('/api/v1/admin/payout-destinations/:id/review',{schema:{body:{type:'object',additionalProperties:false,required:['decision'],properties:{decision:{type:'string',enum:['verified','disabled']},note:{type:'string',maxLength:500}}}}},async(req,reply)=>{
+ if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin role required'});
+ const result=await pool.query("UPDATE marketplace_payout_destinations SET status=$1,updated_at=now() WHERE id=$2 AND beneficiary_type='owner' RETURNING id,status",[req.body.decision,req.params.id]);
+ if(!result.rowCount)return reply.code(404).send({error:'Owner payout destination not found'});
+ await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_destination_reviewed','payout_destination',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({decision:req.body.decision,note:req.body.note||null})]);
+ return result.rows[0];
+});
+app.post('/api/v1/admin/payouts/:id/review',{schema:{body:{type:'object',additionalProperties:false,required:['decision'],properties:{decision:{type:'string',enum:['approve','cancel']},note:{type:'string',maxLength:500}}}}},async(req,reply)=>{
+ if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin role required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const payout=(await client.query("SELECT * FROM marketplace_payout_requests WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  if(!payout||payout.status!=='requested'){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout request is unavailable'});}
+  if(req.body.decision==='cancel'){
+   await client.query("UPDATE marketplace_payout_requests SET status='cancelled',reviewed_by=$1,review_note=$2,processed_at=now() WHERE id=$3",[req.user.id,req.body.note||null,payout.id]);
+  } else {
+   const accountId=await ensureBillingAccount(client,{type:payout.beneficiary_type==='owner'?'owner_payable':'seller_payable',ownerRef:payout.beneficiary_id,currency:payout.currency,normalBalance:'credit'});
+   const clearingId=await ensureBillingAccount(client,{type:'payout_clearing',currency:payout.currency,normalBalance:'credit'});
+   const balance=BigInt(await getBillingBalance(client,{type:payout.beneficiary_type==='owner'?'owner_payable':'seller_payable',ownerRef:payout.beneficiary_id,currency:payout.currency}));
+   if(balance<BigInt(payout.amount_minor)){await client.query('ROLLBACK');return reply.code(409).send({error:'Insufficient available balance at approval time'});}
+   await postBalancedTransaction(client,{idempotencyKey:'payout-reserve:'+payout.id,source:payout.beneficiary_type==='owner'?'owner_payout':'seller_payout',description:'Reserve payout '+payout.id,createdBy:req.user.id,postings:[{accountId,debit:payout.amount_minor},{accountId:clearingId,credit:payout.amount_minor}]});
+   await client.query("UPDATE marketplace_payout_requests SET status='approved',reviewed_by=$1,review_note=$2 WHERE id=$3",[req.user.id,req.body.note||null,payout.id]);
+  }
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_reviewed','payout_request',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({decision:req.body.decision,note:req.body.note||null})]);
+  await client.query('COMMIT');return {id:payout.id,status:req.body.decision==='approve'?'approved':'cancelled'};
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+});
+app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additionalProperties:false,required:['status','providerReference'],properties:{status:{type:'string',enum:['paid','failed']},providerReference:{type:'string',minLength:3,maxLength:200},failureCode:{type:'string',maxLength:80}}}}},async(req,reply)=>{
+ if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin role required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const payout=(await client.query("SELECT * FROM marketplace_payout_requests WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  if(!payout||payout.status!=='approved'){await client.query('ROLLBACK');return reply.code(409).send({error:'Only approved payouts can be settled'});}
+  const clearingId=await ensureBillingAccount(client,{type:'payout_clearing',currency:payout.currency,normalBalance:'credit'});
+  if(req.body.status==='paid'){
+   const cashId=await ensureBillingAccount(client,{type:'psp_clearing',currency:payout.currency,normalBalance:'debit'});
+   await postBalancedTransaction(client,{idempotencyKey:'payout-paid:'+payout.id,source:payout.beneficiary_type==='owner'?'owner_payout':'seller_payout',description:'Payout settled '+payout.id,metadata:{providerReference:req.body.providerReference},createdBy:req.user.id,postings:[{accountId:clearingId,debit:payout.amount_minor},{accountId:cashId,credit:payout.amount_minor}]});
+   await client.query("UPDATE marketplace_payout_requests SET status='paid',provider_reference=$1,processed_at=now() WHERE id=$2",[req.body.providerReference,payout.id]);
+  }else{
+   const accountId=await ensureBillingAccount(client,{type:payout.beneficiary_type==='owner'?'owner_payable':'seller_payable',ownerRef:payout.beneficiary_id,currency:payout.currency,normalBalance:'credit'});
+   await postBalancedTransaction(client,{idempotencyKey:'payout-failed:'+payout.id,source:payout.beneficiary_type==='owner'?'owner_payout':'seller_payout',description:'Release failed payout '+payout.id,metadata:{failureCode:req.body.failureCode||'PAYOUT_FAILED'},createdBy:req.user.id,postings:[{accountId:clearingId,debit:payout.amount_minor},{accountId,credit:payout.amount_minor}]});
+   await client.query("UPDATE marketplace_payout_requests SET status='failed',failure_code=$1,processed_at=now() WHERE id=$2",[req.body.failureCode||'PAYOUT_FAILED',payout.id]);
+  }
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_settled','payout_request',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({status:req.body.status,providerReference:req.body.providerReference})]);
+  await client.query('COMMIT');return {id:payout.id,status:req.body.status};
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
 app.setNotFoundHandler((req,reply)=>req.url.startsWith('/api/')?reply.code(404).send({error:'Not found'}):reply.code(404).type('text/plain').send('Not found'));
 app.addHook('onClose', async()=>{ await runtime.closeAll(); if(pool) await pool.end(); });
