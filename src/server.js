@@ -137,9 +137,10 @@ app.get('/mcp/v1',async(req,reply)=>reply.code(405).header('Allow','POST').send(
 app.get('/api/v1/customers/wallet',async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  const customer=await getMarketplaceCustomer(req);if(!customer)return reply.code(401).send({error:'Customer authentication required'});
- const balance=await getBillingBalance(pool,{type:'buyer_wallet',ownerRef:customer.id});
+ const balance=await getBillingBalance(pool,{type:'buyer_wallet',ownerRef:customer.id,currency:'IDR'});
+ const usdBalance=await getBillingBalance(pool,{type:'buyer_wallet',ownerRef:customer.id,currency:'USD'});
  const topups=(await pool.query("SELECT id,amount_minor,currency,status,provider_reference,checkout_url,expires_at,paid_at,created_at FROM marketplace_payment_intents WHERE customer_id=$1 ORDER BY created_at DESC LIMIT 50",[customer.id])).rows;
- return {availableBalanceMinor:balance,currency:'IDR',topups};
+ return {availableBalanceMinor:balance,currency:'IDR',balances:{IDR:balance,USD:usdBalance},topups};
 });
 app.post('/api/v1/customers/wallet/topups',{schema:{body:{type:'object',additionalProperties:false,required:['amountIdr'],properties:{amountIdr:{type:'integer',minimum:10000,maximum:50000000}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
