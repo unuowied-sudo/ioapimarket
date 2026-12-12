@@ -141,3 +141,8 @@ Apply `sql/migrations/009_telegram_campaign_dispatch.sql` after migration 008. T
 Claims have a five-minute lease. Claim tokens are derived from the shared secret and request ID, while only their hashes are stored with the campaign. Claim/result event IDs are idempotent; reusing an ID with a different payload is rejected. The bot should persist its own send state and avoid repeating a Telegram send if it already received a successful Telegram response but has not yet received the platform callback: external delivery and callback cannot be made exactly-once as a single transaction.
 
 The bridge only dispatches approved campaigns to explicitly authorized channels. The bot remains responsible for Telegram API delivery, retries and its own token security.
+
+
+## MCP Skills Hub
+
+The dashboard now exposes the existing MCP connection and permission APIs. Owners/admins can register allowlisted Streamable HTTP servers, connect and discover tools, set per-tool permission classes, and review/execute approvals. Operators can request tool execution where their role and configured permission allow it. Viewers remain read-only. Tool calls are always routed through the backend permission and approval checks; the dashboard never connects to MCP servers directly. Store credentials as server-side `MCP_SECRET_*` environment variables and configure the endpoint hostname in `MCP_ALLOWED_HOSTS`.

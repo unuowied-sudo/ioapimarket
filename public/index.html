@@ -117,6 +117,28 @@
         </form>
         <div class="row"><strong>Daily metric history</strong></div><div id="metric-history" class="stack"></div>
       </section>
+      <section class="card" id="mcp-skills-card">
+        <div class="row"><strong>MCP Skills Hub</strong><span class="status">Modular integrations</span></div>
+        <p class="muted small">Connect remote MCP servers, discover tools, and apply explicit permissions. Credentials stay on the server as environment-variable references; tool execution follows the approval policy.</p>
+        <section class="item" id="mcp-create-card">
+          <strong>Register MCP connection</strong>
+          <form id="mcp-create-form" class="form-grid">
+            <div><label for="mcp-name">Connection name</label><input id="mcp-name" required minlength="2" maxlength="80" placeholder="Telegram Marketing Skill"></div>
+            <div><label for="mcp-transport">Transport</label><select id="mcp-transport"><option value="streamable-http">Streamable HTTP</option></select></div>
+            <div class="span2"><label for="mcp-endpoint">HTTPS endpoint</label><input id="mcp-endpoint" type="url" required maxlength="500" placeholder="https://mcp.example.com/mcp"></div>
+            <div class="span2"><label for="mcp-secret">Secret environment variable name (optional)</label><input id="mcp-secret" maxlength="80" placeholder="MCP_SECRET_TELEGRAM"></div>
+            <div class="span2 actions"><button type="submit">Register connection</button></div>
+          </form>
+          <p class="muted small">The host must be included in server-side MCP_ALLOWED_HOSTS. Never enter a raw API key here.</p>
+        </section>
+        <div class="row"><strong>Connected skills & discovered tools</strong><button id="mcp-refresh" class="secondary">Refresh MCP</button></div>
+        <div id="mcp-connections" class="stack"><p class="muted small">No MCP connections loaded.</p></div>
+      </section>
+      <section class="card" id="mcp-approvals-card">
+        <div class="row"><strong>MCP Tool Approvals</strong><span class="status">Human review</span></div>
+        <div class="row"><select id="mcp-approval-status"><option value="pending">Pending</option><option value="approved">Approved / ready</option><option value="executed">Executed</option><option value="rejected">Rejected</option><option value="failed">Failed</option></select><button id="mcp-approval-refresh" class="secondary">Refresh queue</button></div>
+        <div id="mcp-approvals" class="stack"><p class="muted small">Approval queue not loaded.</p></div>
+      </section>
       <section class="card">
         <div class="row"><strong>Campaigns</strong><button id="refresh" class="secondary">Refresh</button></div>
         <div id="campaigns" class="stack"><p class="muted">No campaigns loaded.</p></div>
