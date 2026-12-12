@@ -10,7 +10,7 @@ test('MCP endpoint allowlist and HTTPS policy', () => {
 });
 test('MCP endpoint rejects credentials and non-public literal addresses', () => {
   assert.equal(validateRemoteEndpoint('https://u:p@mcp.example.com', 'mcp.example.com').ok, false);
-  for (const address of ['10.0.0.2', '192.0.2.10', '198.18.0.1', '203.0.113.8', '::1', 'fc00::1', 'fe80::1', '2001:db8::1', '::ffff:127.0.0.1', '64:ff9b:1::1']) {
+  for (const address of ['10.0.0.2', '192.0.0.8', '192.0.0.9', '192.0.0.170', '192.0.2.10', '198.18.0.1', '203.0.113.8', '::1', 'fc00::1', 'fe80::1', '2001:db8::1', '::ffff:127.0.0.1', '64:ff9b:1::1']) {
     const host = address.includes(':') ? `[${address}]` : address;
     assert.equal(validateRemoteEndpoint(`https://${host}/mcp`, host).ok, false, address);
   }
