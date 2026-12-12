@@ -140,7 +140,7 @@
       try { await api('/api/v1/auth/logout',{method:'POST',body:'{}'}); } catch {}
       sessionToken = null; currentUser = null;
       $('workspace').classList.add('hidden'); $('login-card').classList.remove('hidden');
-      $('logout').classList.add('hidden'); $('session-state').textContent = 'Not connected';
+      $('logout').classList.add('hidden'); $('current-account').classList.add('hidden'); $('current-account-email').textContent = ''; $('session-state').textContent = 'Not connected';
       $('password').value = '';
     });
     $('mcp-create-form').addEventListener('submit',async event=>{
