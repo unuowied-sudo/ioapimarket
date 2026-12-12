@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS developer_profiles (
 CREATE TABLE IF NOT EXISTS developer_payout_methods (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   developer_id uuid NOT NULL REFERENCES developer_profiles(id) ON DELETE CASCADE,
-  provider text NOT NULL CHECK (provider IN ('paypal','wise','crypto')),
+  provider text NOT NULL CHECK (provider IN ('paypal','wise','usdt_bep20','usdc_solana')),
   network text CHECK (network IN ('bep20','solana')),
   asset text CHECK (asset IN ('USDT','USDC')),
   -- Destination must be encrypted by the application using a managed key before insert.
@@ -33,7 +33,8 @@ CREATE TABLE IF NOT EXISTS developer_payout_methods (
   CHECK (
     (provider='paypal' AND network IS NULL AND asset IS NULL) OR
     (provider='wise' AND network IS NULL AND asset IS NULL) OR
-    (provider='crypto' AND ((network='bep20' AND asset='USDT') OR (network='solana' AND asset='USDC')))
+    (provider='usdt_bep20' AND network='bep20' AND asset='USDT') OR
+    (provider='usdc_solana' AND network='solana' AND asset='USDC')
   )
 );
 CREATE UNIQUE INDEX IF NOT EXISTS developer_payout_default_idx
