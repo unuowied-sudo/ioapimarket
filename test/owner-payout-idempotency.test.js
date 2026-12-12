@@ -28,3 +28,11 @@ test('owner payout browser keeps the same key for retries and blocks duplicate c
   assert.match(owner, /submit\.disabled=true/);
   assert.match(owner, /sessionStorage\.removeItem\('ioam-payout-retry'\)/);
 });
+
+test('a successful payout is not treated as failed when the balance refresh fails', () => {
+  const submit = owner.slice(owner.indexOf("$('payout-form').onsubmit="));
+  assert.match(submit, /created=true/);
+  assert.match(submit, /if\(created\)\s*\{\s*try\{await load\(\)\}/);
+  assert.match(submit, /Balance refresh failed; reload the page to update the status\. Do not submit the payout again\./);
+  assert.ok(submit.indexOf('if(created)') > submit.indexOf('finally{if(submit)submit.disabled=false}'));
+});
