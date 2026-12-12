@@ -254,3 +254,27 @@
       } catch (error) { $('message').textContent = error.message; }
     });
     $('refresh').addEventListener('click', async () => { try { await loadWorkspace(); $('message').textContent = 'Updated.'; } catch (error) { $('message').textContent = error.message; } });
+
+
+/* Shared theme preference: Pure Daylight by default, Obsidian optional. */
+(function initTheme(){
+ const root=document.documentElement;
+ let saved='light';
+ try{saved=localStorage.getItem('ioapimarket-theme')||'light';}catch{}
+ const apply=theme=>{
+  const dark=theme==='dark';
+  root.dataset.theme=dark?'dark':'light';
+  const toggle=document.getElementById('theme-toggle');
+  if(toggle){toggle.textContent=dark?'☀ Light mode':'☾ Dark mode';toggle.setAttribute('aria-pressed',String(dark));}
+ };
+ apply(saved);
+ document.addEventListener('DOMContentLoaded',()=>{
+  const toggle=document.getElementById('theme-toggle');
+  if(!toggle)return;
+  toggle.addEventListener('click',()=>{
+   const next=root.dataset.theme==='dark'?'light':'dark';
+   apply(next);
+   try{localStorage.setItem('ioapimarket-theme',next);}catch{}
+  });
+ });
+})();
