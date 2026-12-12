@@ -40,6 +40,21 @@
         <article class="card"><div class="muted">Pending review</div><div class="metric" id="approvals">—</div></article>
         <article class="card"><div class="muted">Published</div><div class="metric" id="published">—</div></article>
       </section>
+      <section class="card" id="mcp-card">
+        <div class="row"><strong>MCP Skills & Integrations</strong><span class="status">Modular connectors</span></div>
+        <p class="muted small">Register remote MCP servers, connect to discover tools, then assign permissions per tool. Server secrets stay in environment variables; this dashboard only stores the variable reference.</p>
+        <form id="mcp-form" class="form-grid">
+          <div><label for="mcp-name">Skill / server name</label><input id="mcp-name" required minlength="2" maxlength="80" placeholder="Telegram Marketing Research"></div>
+          <div><label for="mcp-endpoint">Remote MCP endpoint (HTTPS)</label><input id="mcp-endpoint" type="url" required maxlength="500" placeholder="https://mcp.example.com/mcp"></div>
+          <div class="span2"><label for="mcp-secret-env">Secret environment variable name (optional)</label><input id="mcp-secret-env" maxlength="80" placeholder="MCP_SECRET_TELEGRAM"></div>
+          <div class="span2 actions"><button type="submit">Register MCP skill</button></div>
+        </form>
+        <p class="muted small">The endpoint hostname must be included in server-side <code>MCP_ALLOWED_HOSTS</code>. Configure any referenced <code>MCP_SECRET_*</code> value on the server before connecting.</p>
+        <div id="mcp-connections" class="stack"><p class="muted small">No MCP connections loaded.</p></div>
+        <div class="divider"></div>
+        <div class="row"><strong>Tool approval queue</strong><span class="status">Human review</span></div>
+        <div id="mcp-approvals" class="stack"><p class="muted small">No pending tool approvals.</p></div>
+      </section>
       <section class="card" id="campaign-form-card">
         <div class="row"><strong>Create campaign draft</strong><span class="status">Draft only</span></div>
         <form id="campaign-form" class="form-grid">
