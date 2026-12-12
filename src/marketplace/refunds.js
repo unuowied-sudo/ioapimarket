@@ -7,6 +7,14 @@ export async function processDueMarketplaceRefunds(pool, logger, { limit = 20 } 
   localRun = true;
   let processed = 0, failed = 0;
   try {
+    // A process can die after charging but before recording the upstream result.
+    // Only an idempotency record already classified as unknown may be escalated;
+    // never auto-refund an outcome that could still have succeeded upstream.
+    await pool.query(
+      "UPDATE marketplace_call_refund_jobs j SET status='manual_review',last_error='Upstream outcome is unknown; reconcile before deciding refund',updated_at=now() " +
+      "WHERE j.status='awaiting_result' AND j.created_at<now()-interval '3 minutes' " +
+      "AND EXISTS (SELECT 1 FROM marketplace_mcp_call_idempotency i WHERE i.usage_id=j.usage_id AND i.status='unknown')"
+    );
     for (let i = 0; i < Math.min(Math.max(Number(limit) || 20, 1), 100); i++) {
       const client = await pool.connect();
       let usageId = null;
