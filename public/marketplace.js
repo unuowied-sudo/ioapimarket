@@ -90,7 +90,9 @@ $('close-detail').addEventListener('click',()=>{$('detail-panel').classList.add(
 async function restoreBuyer(){try{const data=await api('/api/v1/customers/me');setCustomer(data);}catch{customerToken=null;customer=null;}}
 $('logout').addEventListener('click',async()=>{
  try{await api('/api/v1/customers/logout',{method:'POST',body:'{}'});}catch{}
- customerToken=null;customer=null;$('auth-panel').classList.remove('hidden');$('buyer-panel').classList.add('hidden');$('logout').classList.add('hidden');$('review-form').classList.add('hidden');if(currentListing)$('buy-note').textContent='Sign in to purchase or activate an API.';
+ customerToken=null;customer=null;
+ // Return to the public entry page where Buyer and Seller sign-in choices are presented.
+ window.location.assign('/');
 });
 $('refresh-buyer').addEventListener('click',()=>loadBuyer().then(()=>notice('Wallet and purchases refreshed.')).catch(e=>notice(e.message)));
 $('buy-api').addEventListener('click',async()=>{
