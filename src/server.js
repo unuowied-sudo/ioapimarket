@@ -629,7 +629,39 @@ app.post('/api/v1/admin/seller-mcp-servers/:id/review',{schema:{body:{type:'obje
  await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'seller_mcp.reviewed','seller_mcp_server',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({decision:req.body.decision,notes:req.body.notes||null})]);
  return result.rows[0];
 });
-app.post('/api/v1/publisher/mcp-servers',{schema:{body:{type:'object',additionalProperties:false,required:['name','endpoint'],properties:{name:{type:'string',minLength:2,maxLength:120},endpoint:{type:'string',format:'uri',maxLength:2048},authType:{type:'string',enum:['none','bearer']},bearerToken:{type:'string',minLength:1,maxLength:8192},secretRef:{type:'string',pattern:'^MCP_SECRET_[A-Z0-9_]{1,64}
+app.post('/api/v1/publisher/mcp-servers',{
+ schema:{body:{type:'object',additionalProperties:false,required:['name','endpoint'],properties:{
+  name:{type:'string',minLength:2,maxLength:120},
+  endpoint:{type:'string',format:'uri',maxLength:2048},
+  authType:{type:'string',enum:['none','bearer']},
+  bearerToken:{type:'string',minLength:1,maxLength:8192},
+  secretRef:{type:'string',maxLength:80}
+ }}}
+},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const profile=(await pool.query("SELECT id FROM developer_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
+ if(!profile)return reply.code(409).send({error:'Create a seller profile first'});
+ const endpoint=validateRemoteEndpoint(req.body.endpoint,process.env.MCP_ALLOWED_HOSTS||'');
+ if(!endpoint.ok)return reply.code(400).send({error:endpoint.error});
+ const authType=req.body.authType||(req.body.secretRef?'bearer':'none');
+ if(!['none','bearer'].includes(authType))return reply.code(400).send({error:'Unsupported MCP authentication type'});
+ if(authType==='bearer'&&!req.body.bearerToken&&!req.body.secretRef)return reply.code(400).send({error:'Bearer token is required for bearer authentication'});
+ if(authType==='none'&&(req.body.bearerToken||req.body.secretRef))return reply.code(400).send({error:'Credentials are not accepted when authentication is disabled'});
+ if(req.body.secretRef&&!validateSecretEnvName(req.body.secretRef))return reply.code(400).send({error:'Invalid seller secret reference'});
+ let encrypted=null;
+ if(req.body.bearerToken){
+  try{encrypted=encryptMcpCredential(req.body.bearerToken);}
+  catch(error){req.log.error({err:error},'MCP credential encryption is unavailable');return reply.code(503).send({error:'Secure credential storage is not configured on this environment'});}
+ }
+ const {rows}=await pool.query(`INSERT INTO seller_mcp_servers(developer_id,name,endpoint,secret_ref,auth_type,credential_ciphertext,credential_nonce,credential_tag,credential_version)
+  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+  ON CONFLICT(developer_id,endpoint) DO UPDATE SET name=EXCLUDED.name,secret_ref=EXCLUDED.secret_ref,auth_type=EXCLUDED.auth_type,
+  credential_ciphertext=EXCLUDED.credential_ciphertext,credential_nonce=EXCLUDED.credential_nonce,credential_tag=EXCLUDED.credential_tag,
+  credential_version=EXCLUDED.credential_version,updated_at=now()
+  RETURNING id,name,endpoint,status,auth_type,discovered_tools,created_at`,
+  [profile.id,req.body.name.trim(),req.body.endpoint,req.body.secretRef||null,authType,encrypted?.ciphertext||null,encrypted?.nonce||null,encrypted?.tag||null,encrypted?.version||null]);
+ return reply.code(201).send({...rows[0],hasCredential:Boolean(encrypted||req.body.secretRef),note:'Credentials are encrypted at rest. Connections remain private until platform security review approves them.'});
+});
 app.get('/api/v1/publisher/mcp-servers',async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  const {rows}=await pool.query("SELECT s.id,s.name,s.endpoint,s.status,s.auth_type,(s.credential_ciphertext IS NOT NULL OR s.secret_ref IS NOT NULL) AS has_credential,s.discovered_tools,s.last_connected_at,s.last_error_code,s.created_at FROM seller_mcp_servers s JOIN developer_profiles d ON d.id=s.developer_id WHERE d.owner_user_id=$1 ORDER BY s.created_at DESC",[req.user.id]);
