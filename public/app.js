@@ -258,31 +258,28 @@
     $('refresh').addEventListener('click', async () => { try { await loadWorkspace(); $('message').textContent = 'Updated.'; } catch (error) { $('message').textContent = error.message; } });
 
 
-/* Shared theme preference: Pure Daylight by default, Obsidian optional. */
+/* Single theme controller: one click handler, persistent preference, preserve switch markup. */
 (function initTheme(){
  const root=document.documentElement;
+ const button=document.getElementById('theme-toggle');
+ if(!button)return;
  let saved='light';
  try{saved=localStorage.getItem('ioapimarket-theme')||'light';}catch{}
- const apply=theme=>{
-  const dark=theme==='dark';
+ const apply=value=>{
+  const dark=value==='dark';
   root.dataset.theme=dark?'dark':'light';
-  /* Keep mobile browser chrome synchronized with the active theme. */
-const themeColorMeta=document.querySelector('meta[name="theme-color"]');
-if(themeColorMeta)themeColorMeta.setAttribute('content',dark?'#09090b':'#fafafa');
-  const toggle=document.getElementById('theme-toggle');
-  if(toggle){toggle.innerHTML=dark?'<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>':'<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.2 15.2A8.5 8.5 0 0 1 8.8 3.8 8.7 8.7 0 1 0 20.2 15.2Z"/></svg>';toggle.setAttribute('aria-pressed',String(dark));toggle.setAttribute('aria-label',dark?'Switch to light mode':'Switch to dark mode');toggle.title=dark?'Switch to light mode':'Switch to dark mode';}
+  button.classList.toggle('is-dark',dark);
+  button.setAttribute('aria-checked',String(dark));
+  button.setAttribute('aria-pressed',String(dark));
+  button.setAttribute('aria-label',dark?'Switch to light mode':'Switch to dark mode');
+  button.title=dark?'Switch to light mode':'Switch to dark mode';
+  const meta=document.querySelector('meta[name="theme-color"]');
+  if(meta)meta.setAttribute('content',dark?'#09090b':'#fafafa');
  };
  apply(saved);
- document.addEventListener('DOMContentLoaded',()=>{
-  const toggle=document.getElementById('theme-toggle');
-  if(!toggle)return;
-  toggle.addEventListener('click',()=>{
-   const next=root.dataset.theme==='dark'?'light':'dark';
-   apply(next);
-   try{localStorage.setItem('ioapimarket-theme',next);}catch{}
-  });
+ button.addEventListener('click',()=>{
+  const next=root.dataset.theme==='dark'?'light':'dark';
+  apply(next);
+  try{localStorage.setItem('ioapimarket-theme',next);}catch{}
  });
 })();
-
-// Public homepage theme settings (kept in the external bundle to comply with CSP).
-(()=>{const root=document.documentElement,button=document.getElementById('theme-toggle');if(!button)return;let theme='light';try{theme=localStorage.getItem('ioapimarket-theme')||'light'}catch{}const apply=value=>{const dark=value==='dark';root.dataset.theme=dark?'dark':'light';button.classList.toggle('is-dark',dark);button.setAttribute('aria-checked',String(dark));button.setAttribute('aria-label',dark?'Switch to light mode':'Switch to dark mode');button.title=dark?'Switch to light mode':'Switch to dark mode';const meta=document.querySelector('meta[name="theme-color"]');if(meta)meta.content=dark?'#09090b':'#fafafa'};apply(theme);button.addEventListener('click',()=>{theme=root.dataset.theme==='dark'?'light':'dark';apply(theme);try{localStorage.setItem('ioapimarket-theme',theme)}catch{}})})();
