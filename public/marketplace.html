@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#080d19">
+<meta name="theme-color" content="#09090b">
 <title>IO API Market — API Storefront</title>
 <style>
 :root{color-scheme:dark;--bg:#080d19;--panel:#111a2b;--panel2:#0d1626;--line:#26344b;--muted:#91a2bc;--text:#eef4ff;--accent:#79adff;--good:#77d9ad;--warn:#f0c878}
@@ -35,6 +35,51 @@ label{color:#566276;font-size:11px;margin:7px 0 4px}
 footer{border-color:var(--line);padding:20px 4vw}
 @media(max-width:760px){main{padding:18px 14px 36px}.hero,.detail,.auth{grid-template-columns:1fr}.filters{grid-template-columns:1fr 1fr}.filters input{grid-column:1/-1}.form-grid{grid-template-columns:1fr}.form-grid .wide{grid-column:auto}.grid{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}}
  
+
+/* Obsidian Developer storefront — shared Geist-inspired design system */
+:root{color-scheme:dark;--bg:#09090b;--panel:#121215;--panel2:#17171b;--line:#27272a;--muted:#a1a1aa;--text:#fafafa;--accent:#10b981;--good:#10b981;--warn:#fbbf24}
+html{background:var(--bg);scroll-behavior:smooth}
+body{background:radial-gradient(ellipse at 50% -25%,rgba(16,185,129,.10),transparent 50%),var(--bg);color:var(--text);font-family:"Geist","Inter",ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:14px;line-height:1.55;letter-spacing:-.01em}
+header{background:rgba(9,9,11,.88);backdrop-filter:blur(18px);border-color:rgba(63,63,70,.7);padding:14px clamp(15px,4vw,56px)}
+.brand{font-size:14px;font-weight:780;letter-spacing:-.035em}.brand span{color:var(--accent)}
+a{color:#6ee7b7;text-decoration:none}a:hover{color:#a7f3d0}
+main{max-width:1360px;padding:34px clamp(14px,3vw,42px) 64px}
+.eyebrow{color:#6ee7b7;font-size:10px;font-weight:700;letter-spacing:.16em}
+h1{font-size:clamp(32px,4.5vw,54px);line-height:1.02;letter-spacing:-.065em;font-weight:690;margin:9px 0 15px}
+h2{font-size:22px;letter-spacing:-.045em}h3{letter-spacing:-.03em}
+.muted{color:var(--muted)}.small{font-size:12px;color:#a1a1aa}
+.hero{grid-template-columns:minmax(0,1.6fr) minmax(260px,.8fr);gap:28px;padding:36px 0 34px}
+.panel{background:linear-gradient(145deg,rgba(24,24,27,.96),rgba(18,18,21,.98));border:1px solid var(--line);border-radius:15px;box-shadow:0 8px 32px rgba(0,0,0,.16);padding:19px;margin:14px 0}
+.filters{grid-template-columns:minmax(220px,1.8fr) minmax(140px,.8fr) minmax(140px,.8fr) auto;gap:9px;margin:16px 0 18px}
+.grid{gap:14px}
+.api-card{background:linear-gradient(155deg,#17171b,#111114);border:1px solid #2c2c32;border-radius:14px;padding:18px;min-height:225px;transition:border-color .18s,transform .18s,box-shadow .18s}
+.api-card:hover{border-color:rgba(16,185,129,.55);transform:translateY(-2px);box-shadow:0 14px 36px rgba(0,0,0,.24)}
+.api-card h3{font-size:17px;line-height:1.25;color:#fafafa;margin:11px 0 6px}
+.tag{background:rgba(16,185,129,.08);border:1px solid rgba(16,185,129,.25);color:#6ee7b7;border-radius:999px;padding:4px 9px;font-size:11px;font-weight:600}
+.meta{color:#a1a1aa;font-size:12px;gap:12px}
+.card-bottom{padding-top:15px;border-top:1px solid #29292f;margin-top:auto}
+.price{font-family:"Geist Mono","SFMono-Regular",Consolas,monospace;font-size:13px;font-weight:700;color:#f4f4f5;letter-spacing:-.035em}
+button,input,select,textarea{font:inherit;font-size:13px;color:#fafafa;background:#0c0c0f;border:1px solid #303036;border-radius:9px;padding:10px 12px;transition:border-color .16s,box-shadow .16s}
+input::placeholder,textarea::placeholder{color:#71717a}
+input:focus,select:focus,textarea:focus{outline:none;border-color:#10b981;box-shadow:0 0 0 3px rgba(16,185,129,.12)}
+button{background:#10b981;border-color:#10b981;color:#04130e;font-weight:700;cursor:pointer}
+button:hover{background:#34d399;border-color:#34d399}
+button.secondary,.tabs button.secondary{background:#1b1b20;color:#e4e4e7;border-color:#35353b}
+button.secondary:hover,.tabs button.secondary:hover{background:#27272a}
+.tabs{gap:8px}.tabs button{border-radius:9px;padding:8px 13px}.tabs button.active{background:#10b981;color:#04130e;border-color:#10b981}
+.section-title{margin:30px 0 13px}
+.detail{gap:18px}.detail>.panel{align-self:start}
+label{color:#a1a1aa;font-size:11px;font-weight:600;letter-spacing:.02em;margin:9px 0 5px}
+.form-grid{gap:12px}
+.review{background:#101014;border:1px solid #2c2c32;border-radius:11px;padding:14px}
+.stars{color:#fbbf24}
+.empty{border:1px dashed #3f3f46;border-radius:14px;color:#a1a1aa;padding:34px}
+#notice{background:#17171b;color:#f4f4f5;border:1px solid #3f3f46;border-radius:12px;box-shadow:0 12px 35px rgba(0,0,0,.35)}
+footer{border-color:#27272a;color:#71717a;padding:22px clamp(15px,4vw,56px)}
+.hidden{display:none!important}
+@media(max-width:760px){header{padding:12px 15px}main{padding:18px 14px 42px}.hero,.detail,.auth{grid-template-columns:1fr}.hero{padding:22px 0 24px;gap:10px}.filters{grid-template-columns:1fr 1fr}.filters input{grid-column:1/-1}.filters button{grid-column:1/-1}.form-grid{grid-template-columns:1fr}.form-grid .wide{grid-column:auto}.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.api-card{padding:14px;min-height:215px}.panel{padding:15px}.section-title{margin:23px 0 10px}}
+@media(max-width:420px){.grid{grid-template-columns:1fr}.api-card{min-height:unset}.card-bottom{margin-top:16px}}
+
 </style>
 </head>
 <body>
