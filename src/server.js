@@ -118,10 +118,16 @@ async function finishGoogleOAuth(type,req,reply) {
    if(prior&&type==='seller')account=(await db.query("SELECT id,email,role FROM admin_users WHERE id=$1 AND is_active=true AND role='seller'",[prior.seller_user_id])).rows[0];
    if(prior&&!account)throw new Error('Linked account is inactive');
    if(!prior&&type==='buyer'){
-    const exists=(await db.query("SELECT id FROM marketplace_customers WHERE lower(email)=lower($1)",[identity.email])).rows[0];
-    if(exists)throw new Error('An account with this email already exists; contact support for secure linking');
-    const display=(identity.name||identity.email.split('@')[0]).slice(0,80).padEnd(2,'_');
-    account=(await db.query("INSERT INTO marketplace_customers(email,password_hash,display_name,email_verified_at) VALUES($1,$2,$3,now()) RETURNING id,email,display_name",[identity.email,await hashPassword(randomSecret(48)),display])).rows[0];
+    const existing=(await db.query("SELECT id,email,display_name,is_active FROM marketplace_customers WHERE lower(email)=lower($1) FOR UPDATE",[identity.email])).rows[0];
+    if(existing){
+     if(!existing.is_active)throw new Error('The existing Buyer account is inactive; contact support');
+     const linked=(await db.query("SELECT id FROM marketplace_auth_identities WHERE buyer_customer_id=$1",[existing.id])).rows[0];
+     if(linked)throw new Error('This Buyer account is already linked to a different Google identity; contact support');
+     account=existing;
+    }else{
+     const display=(identity.name||identity.email.split('@')[0]).slice(0,80).padEnd(2,'_');
+     account=(await db.query("INSERT INTO marketplace_customers(email,password_hash,display_name,email_verified_at) VALUES($1,$2,$3,now()) RETURNING id,email,display_name",[identity.email,await hashPassword(randomSecret(48)),display])).rows[0];
+    }
     await db.query("INSERT INTO marketplace_auth_identities(provider,subject,account_type,buyer_customer_id,email) VALUES('google',$1,'buyer',$2,$3)",[identity.subject,account.id,identity.email]);
    }
    if(!prior&&type==='seller'){
