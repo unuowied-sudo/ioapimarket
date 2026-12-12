@@ -55,19 +55,20 @@ Roles are `owner`, `admin`, `operator`, and `viewer`. Viewers are read-only. MCP
 
 ## Seller Skill packages and usage pricing
 
-Apply `sql/migrations/025_skill_plan_pricing.sql` after migration 024.
+Apply migrations `025_skill_plan_pricing.sql` and `026_metered_skill_ledger_sources.sql` after migration 024.
 
 Each API listing must have six active package options before it can pass owner/admin review: Basic, Plus and Pro, each with monthly and yearly terms. Each tier uses one currency and one charge model across both terms.
 
-- **Per skill:** fixed monthly or yearly subscription price, with an included call allowance.
+- **Per skill:** fixed monthly or yearly subscription price, with a positive included call allowance.
 - **Per call:** each successful tool call is charged from the buyer wallet at the configured unit price; monthly/yearly term controls entitlement expiry.
 - **Over-limit:** per-skill plans may permit additional calls at a configured per-call price, or block calls after the included quota.
 - **Maximum calls:** optional hard cap applies even when paid over-limit usage is enabled.
-- **Metering:** paid calls are debited from the buyer wallet and split between the seller payable and platform revenue using the configured marketplace commission. Failed upstream calls are credited back through a compensating ledger transaction.
+- **Metering:** paid calls are debited from the buyer wallet and split between the seller payable and platform revenue using the configured marketplace commission. Failed upstream calls are credited back through a compensating, idempotent ledger transaction.
+- **Renewal and tier changes:** a Buyer can hold one active package per API at a time. Renewal or tier changes are accepted after the current package expires; no automatic proration or duplicate active subscription is created.
 - **Renewal:** terms expire monthly or yearly. Renewal is currently initiated manually by the buyer; automatic recurring wallet charging is not enabled.
 - **Currency:** prices are entered in minor units (IDR uses whole rupiah; USD uses cents).
 
-Plan settings are snapshotted into the order item and entitlement so changing a seller's future package prices does not rewrite existing buyer access. Buyers see the plan options and quota policy in API details before purchasing.
+Plan settings are snapshotted into the order item and entitlement so changing a seller's future package prices does not rewrite existing buyer access. Buyers see the plan options and quota policy in API details before purchasing. The ledger source allowlist includes the metered call charge and refund transaction types.
 
 ## Buyer AI Agent / MCP client access
 
