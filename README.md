@@ -82,3 +82,15 @@ Apply `sql/migrations/006_ai_content_community_research.sql` after migration 005
 - `GET/POST /api/v1/research/communities`, `PATCH /api/v1/research/communities/:id/status`.
 - Generated copy is saved as a draft; it never publishes. Unsupported claims are omitted and flagged for verification.
 - Community fit is a transparent heuristic using topic relevance, estimated audience, engagement, language and region. Candidate data is manually supplied; the module does not scrape communities or send unsolicited messages.
+
+
+## Campaign Performance Analytics
+
+Apply `sql/migrations/007_campaign_analytics.sql` after migration 006.
+
+- `GET /api/v1/analytics/summary` returns a rolling 30-day summary grouped by currency.
+- `GET /api/v1/campaigns/:id/metrics` lists daily performance records.
+- `POST /api/v1/campaigns/:id/metrics` inserts or updates a campaign/day/source metric record.
+- Metrics include impressions, clicks, reactions, comments, leads, conversions, spend and revenue. CTR, lead rate, conversion rate and ROI are calculated from the recorded values.
+- The campaign creator or an owner/admin may record metrics. Updates are audited.
+- Source labels identify where an operator says the numbers came from; they do not prove an API connection. Until a platform connector is implemented, metrics are operator-entered and must be treated as unverified.

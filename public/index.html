@@ -95,6 +95,28 @@
           <div class="span2 actions"><button type="submit" class="secondary">Add research candidate</button></div>
         </form><div id="research-items" class="stack"></div>
       </section>
+      <section class="card" id="analytics-card">
+        <div class="row"><strong>Campaign Performance</strong><span class="status">Last 30 days</span></div>
+        <p class="muted small">Record metrics reported by the platform or your partner. Manually entered figures are not independently verified.</p>
+        <div id="analytics-summary" class="grid"></div>
+        <form id="metric-form" class="form-grid">
+          <div class="span2"><label for="metric-campaign">Campaign</label><select id="metric-campaign" required></select></div>
+          <div><label for="metric-date">Metric date</label><input id="metric-date" type="date" required></div>
+          <div><label for="metric-source">Data source</label><select id="metric-source"><option value="manual">Manual entry</option><option value="telegram">Telegram report</option><option value="discord">Discord report</option><option value="x">X report</option><option value="mcp">Connected MCP</option></select></div>
+          <div><label for="metric-impressions">Impressions / views</label><input id="metric-impressions" type="number" min="0" max="1000000000" value="0"></div>
+          <div><label for="metric-clicks">Clicks</label><input id="metric-clicks" type="number" min="0" max="1000000000" value="0"></div>
+          <div><label for="metric-reactions">Reactions</label><input id="metric-reactions" type="number" min="0" max="1000000000" value="0"></div>
+          <div><label for="metric-comments">Comments</label><input id="metric-comments" type="number" min="0" max="1000000000" value="0"></div>
+          <div><label for="metric-leads">Leads</label><input id="metric-leads" type="number" min="0" max="1000000000" value="0"></div>
+          <div><label for="metric-conversions">Conversions</label><input id="metric-conversions" type="number" min="0" max="1000000000" value="0"></div>
+          <div><label for="metric-spend">Spend</label><input id="metric-spend" type="number" min="0" step="0.01" value="0"></div>
+          <div><label for="metric-revenue">Revenue</label><input id="metric-revenue" type="number" min="0" step="0.01" value="0"></div>
+          <div><label for="metric-currency">Currency</label><select id="metric-currency"><option>USD</option><option>IDR</option><option>SGD</option><option>EUR</option><option>GBP</option></select></div>
+          <div class="span2"><label for="metric-notes">Notes / source reference</label><textarea id="metric-notes" maxlength="2000"></textarea></div>
+          <div class="span2 actions"><button type="submit" class="secondary">Save performance metrics</button></div>
+        </form>
+        <div class="row"><strong>Daily metric history</strong></div><div id="metric-history" class="stack"></div>
+      </section>
       <section class="card">
         <div class="row"><strong>Campaigns</strong><button id="refresh" class="secondary">Refresh</button></div>
         <div id="campaigns" class="stack"><p class="muted">No campaigns loaded.</p></div>
@@ -108,6 +130,7 @@
     let sessionToken = null;
     let editingCampaignId = null;
     let currentUser = null;
+    let metricCampaignId = null;
     const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
     async function api(path, options = {}) {
       const headers = {'Content-Type':'application/json', ...(options.headers || {})};
@@ -119,8 +142,8 @@
     }
     function statusPill(status) { return '<span class="status">' + esc(String(status).replaceAll('_',' ')) + '</span>'; }
     async function loadWorkspace() {
-      const [overview, campaigns, channels, contentDrafts, researchItems] = await Promise.all([
-        api('/api/v1/overview'), api('/api/v1/campaigns'), api('/api/v1/marketing/channels'), api('/api/v1/content/drafts'), api('/api/v1/research/communities')
+      const [overview, campaigns, channels, contentDrafts, researchItems, analytics] = await Promise.all([
+        api('/api/v1/overview'), api('/api/v1/campaigns'), api('/api/v1/marketing/channels'), api('/api/v1/content/drafts'), api('/api/v1/research/communities'), api('/api/v1/analytics/summary')
       ]);
       $('mcps').textContent = overview.mcpConnections;
       $('drafts').textContent = overview.campaigns.drafts;
@@ -130,6 +153,22 @@
       renderChannels(channels.items);
       renderContentDrafts(contentDrafts.items);
       renderResearchItems(researchItems.items);
+      renderAnalytics(analytics.byCurrency, campaigns.items);
+      const selectedCampaign = $('metric-campaign').value;
+      if (selectedCampaign) { const history = await api('/api/v1/campaigns/' + encodeURIComponent(selectedCampaign) + '/metrics'); renderMetricHistory(history.items); } else { $('metric-history').innerHTML = '<p class="muted small">Create a campaign to start tracking performance.</p>'; }
+    }
+    function renderAnalytics(rows, campaigns) {
+      const allowed = campaigns.filter(x => x.created_by === currentUser.id || ['owner','admin'].includes(currentUser.role));
+      const select = $('metric-campaign'), previous = metricCampaignId || select.value;
+      select.innerHTML = allowed.map(x => '<option value="' + esc(x.id) + '">' + esc(x.title) + '</option>').join('');
+      if (previous && allowed.some(x => x.id === previous)) select.value = previous;
+      metricCampaignId = select.value || null;
+      $('metric-form').classList.toggle('hidden', currentUser.role === 'viewer');
+      $('analytics-summary').innerHTML = rows.length ? rows.map(row => '<article class="card"><div class="muted small">' + esc(row.currency) + ' · ' + esc(row.campaigns) + ' campaigns</div><div class="metric">' + esc(Number(row.impressions).toLocaleString()) + '</div><div class="muted small">Impressions · ' + esc(row.clicks) + ' clicks · CTR ' + esc(row.ctr ?? '—') + '%</div><p class="muted small">Conversions: ' + esc(row.conversions) + ' · Spend: ' + esc(row.spend) + ' · Revenue: ' + esc(row.revenue) + ' · ROI: ' + esc(row.roi ?? '—') + '%</p></article>').join('') : '<p class="muted small">No performance data recorded in the last 30 days.</p>';
+      $('metric-form').querySelector('button[type=submit]').disabled = !campaigns.length;
+    }
+    function renderMetricHistory(items) {
+      $('metric-history').innerHTML = items.length ? items.map(row => '<article class="item"><div class="row"><strong>' + esc(String(row.metric_date).slice(0,10)) + '</strong>' + statusPill(row.source) + '</div><p class="muted small">' + esc(row.impressions) + ' views · ' + esc(row.clicks) + ' clicks · CTR ' + esc(row.ctr ?? '—') + '% · ' + esc(row.conversions) + ' conversions</p><p class="muted small">' + esc(row.currency) + ' ' + esc(row.spend) + ' spend · ' + esc(row.revenue) + ' revenue · ROI ' + esc(row.roi ?? '—') + '%</p>' + (row.notes ? '<p>' + esc(row.notes) + '</p>' : '') + '</article>').join('') : '<p class="muted small">No daily metrics for this campaign yet.</p>';
     }
     function renderCampaigns(items) {
       $('campaigns').innerHTML = items.length ? items.map(item => {
@@ -203,6 +242,23 @@
           confirmed:$('channel-confirmed').checked
         })});
         $('channel-form').reset(); await loadWorkspace(); $('message').textContent = 'Channel permission saved.';
+      } catch (error) { $('message').textContent = error.message; }
+    });
+    $('metric-campaign').addEventListener('change', async () => {
+      metricCampaignId = $('metric-campaign').value;
+      try { const history = await api('/api/v1/campaigns/' + encodeURIComponent(metricCampaignId) + '/metrics'); renderMetricHistory(history.items); } catch (error) { $('message').textContent = error.message; }
+    });
+    $('metric-form').addEventListener('submit', async event => {
+      event.preventDefault();
+      const number = id => Number($(id).value || 0);
+      const campaignId = $('metric-campaign').value;
+      try {
+        await api('/api/v1/campaigns/' + encodeURIComponent(campaignId) + '/metrics',{method:'POST',body:JSON.stringify({
+          metricDate:$('metric-date').value,source:$('metric-source').value,impressions:number('metric-impressions'),clicks:number('metric-clicks'),
+          reactions:number('metric-reactions'),comments:number('metric-comments'),leads:number('metric-leads'),conversions:number('metric-conversions'),
+          spend:number('metric-spend'),revenue:number('metric-revenue'),currency:$('metric-currency').value,notes:$('metric-notes').value
+        })});
+        await loadWorkspace(); $('message').textContent = 'Performance metrics saved.';
       } catch (error) { $('message').textContent = error.message; }
     });
     $('content-form').addEventListener('submit', async event => {
