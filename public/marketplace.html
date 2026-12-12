@@ -248,6 +248,26 @@ html[data-theme="dark"] .menu-account-dot{background:#60a5fa}
 .app-header .inbox-menu>.inbox-trigger svg{width:34px!important;height:17px!important;display:block!important;flex:none!important}
 html[data-theme="dark"] .app-header .inbox-menu>.inbox-trigger{background:transparent!important;border:0!important;color:inherit!important}
 
+
+.mcp-client-panel{margin-top:12px;padding:12px;border:1px solid #e4e4e7;border-radius:10px;background:#fafafa}
+.mcp-client-panel h3{font-size:15px;margin:5px 0}
+.mcp-key-form{display:flex;gap:8px;margin:10px 0;align-items:center}
+.mcp-key-form input{flex:1;min-width:0}
+.mcp-key-created{margin:10px 0;padding:11px;border:1px solid #bfdbfe;border-radius:9px;background:#eff6ff;color:#172554}
+.mcp-key-created.hidden{display:none}
+.mcp-secret-row{display:flex;align-items:center;gap:8px;margin:8px 0 12px}
+.mcp-secret-row code{flex:1;min-width:0;overflow-wrap:anywhere;padding:8px;border:1px solid #dbeafe;border-radius:7px;background:#fff;color:#111827}
+.mcp-config{max-width:100%;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:9px;border-radius:8px;background:#111827;color:#f8fafc;font-size:10px}
+.mcp-key-list-head{display:flex;justify-content:space-between;align-items:center;margin:12px 0 5px}
+.mcp-key-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid #e5e7eb}
+.mcp-key-item code{font-size:10px}
+.mcp-key-item button{padding:5px 8px;font-size:10px}
+html[data-theme="dark"] .mcp-client-panel{background:#101014;border-color:#303036}
+html[data-theme="dark"] .mcp-key-created{background:#172554;border-color:#1d4ed8;color:#dbeafe}
+html[data-theme="dark"] .mcp-secret-row code{background:#09090b;border-color:#1e3a8a;color:#f8fafc}
+html[data-theme="dark"] .mcp-key-item{border-color:#303036}
+@media(max-width:560px){.mcp-key-form{align-items:stretch;flex-direction:column}.mcp-key-form button{width:100%}.mcp-secret-row{align-items:stretch;flex-direction:column}.mcp-secret-row button{width:100%}}
+
 </style>
 </head>
 <body>
@@ -291,6 +311,26 @@ html[data-theme="dark"] .app-header .inbox-menu>.inbox-trigger{background:transp
     <div><strong>Recent purchases</strong><div id="orders" class="stack compact-stack"></div></div>
     <div><strong>Your API access</strong><div id="entitlements" class="stack compact-stack"></div></div>
    </div>
+   <section class="mcp-client-panel">
+    <div class="eyebrow">AI agent connection</div>
+    <h3>Connect your APIs to an AI agent</h3>
+    <p class="muted small">Create a private MCP key to let Claude Desktop and compatible MCP clients use only the APIs you have purchased and activated.</p>
+    <form id="mcp-key-form" class="mcp-key-form">
+     <input id="mcp-key-name" type="text" minlength="2" maxlength="80" required placeholder="Connection name (e.g. Claude Desktop)">
+     <button type="submit" id="mcp-key-create">Create MCP key</button>
+    </form>
+    <div id="mcp-key-created" class="mcp-key-created hidden" aria-live="polite">
+     <strong>Copy your new key now</strong>
+     <p class="muted small">This secret is shown only once. Store it securely. You can revoke it at any time.</p>
+     <div class="mcp-secret-row"><code id="mcp-key-value"></code><button type="button" class="secondary" id="mcp-key-copy">Copy key</button></div>
+     <strong>Claude Desktop configuration</strong>
+     <pre class="mcp-config"><code id="mcp-config-json"></code></pre>
+     <button type="button" class="secondary" id="mcp-config-copy">Copy configuration</button>
+    </div>
+    <div class="mcp-key-list-head"><strong>Your MCP keys</strong><span class="muted small">Manage access</span></div>
+    <div id="mcp-key-list" class="stack compact-stack"><div class="muted small">Loading MCP keys…</div></div>
+    <div class="muted small">MCP endpoint: <code id="mcp-endpoint"></code></div>
+   </section>
   </div>
  </section>
 </section>
