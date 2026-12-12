@@ -118,6 +118,8 @@
       $('login-card').classList.add('hidden');
       $('workspace').classList.remove('hidden');
       $('logout').classList.remove('hidden');
+      $('current-account').classList.remove('hidden');
+      $('current-account-email').textContent = user.email;
       $('session-state').textContent = user.email + ' · ' + user.role;
       if (!['owner','admin'].includes(user.role)) $('channel-card').classList.add('hidden');
       if (!['owner','admin'].includes(user.role)) $('mcp-create-card').classList.add('hidden');
