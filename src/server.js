@@ -223,7 +223,7 @@ app.get('/api/v1/customers/orders',async(req,reply)=>{
 app.get('/api/v1/customers/entitlements',async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  const customer=await getMarketplaceCustomer(req);if(!customer)return reply.code(401).send({error:'Customer authentication required'});
- const {rows}=await pool.query("SELECT e.id,e.status,e.call_limit,e.calls_used,e.granted_at,e.expires_at,l.id AS listing_id,l.slug,l.name,l.category,o.currency,oi.pricing_model,oi.billing_interval FROM api_purchase_entitlements e JOIN marketplace_order_items oi ON oi.id=e.order_item_id JOIN marketplace_orders o ON o.id=oi.order_id JOIN api_listings l ON l.id=e.listing_id WHERE e.customer_id=$1 AND o.status='paid' ORDER BY e.granted_at DESC",[customer.id]);
+ const {rows}=await pool.query("SELECT e.id,e.status,e.call_limit,e.calls_used,e.included_calls,e.max_calls,e.overage_enabled,e.overage_price_minor,e.per_call_price_minor,e.plan_id,e.plan_tier,e.charge_model,e.subscription_renews_at,e.granted_at,e.expires_at,l.id AS listing_id,l.slug,l.name,l.category,o.currency,oi.pricing_model,oi.billing_interval FROM api_purchase_entitlements e JOIN marketplace_order_items oi ON oi.id=e.order_item_id JOIN marketplace_orders o ON o.id=oi.order_id JOIN api_listings l ON l.id=e.listing_id WHERE e.customer_id=$1 AND o.status='paid' ORDER BY e.granted_at DESC",[customer.id]);
  return {items:rows};
 });
 app.post('/api/v1/customers/orders',{schema:{body:{type:'object',additionalProperties:false,required:['listingId','idempotencyKey'],properties:{listingId:{type:'string',format:'uuid'},planId:{type:'string',format:'uuid'},idempotencyKey:{type:'string',minLength:8,maxLength:160}}}}},async(req,reply)=>{
@@ -255,14 +255,14 @@ app.post('/api/v1/customers/orders',{schema:{body:{type:'object',additionalPrope
    const ent=(await client.query("SELECT e.id,e.call_limit,e.calls_used,e.expires_at FROM api_purchase_entitlements e JOIN marketplace_order_items oi ON oi.id=e.order_item_id WHERE oi.order_id=$1",[duplicate.id])).rows[0]||null;
    await client.query('COMMIT');return {orderId:duplicate.id,status:duplicate.status,currency:duplicate.currency,totalMinor:duplicate.total_minor,entitlement:ent,duplicate:true};
   }
-  const existing=(await client.query("SELECT e.id,o.id AS order_id FROM api_purchase_entitlements e JOIN marketplace_orders o ON o.id=(SELECT oi.order_id FROM marketplace_order_items oi WHERE oi.id=e.order_item_id) WHERE e.customer_id=$1 AND e.listing_id=$2 AND e.status='active' AND o.status='paid' AND (e.expires_at IS NULL OR e.expires_at>now()) ORDER BY e.granted_at DESC LIMIT 1 FOR UPDATE OF e",[customer.id,listing.id])).rows[0];
-  if(existing){await client.query('ROLLBACK');return reply.code(409).send({error:'You already have an active entitlement for this API',entitlementId:existing.id,orderId:existing.order_id});}
+  const existing=(await client.query("SELECT e.id,e.plan_tier,e.charge_model,e.expires_at,o.id AS order_id FROM api_purchase_entitlements e JOIN marketplace_orders o ON o.id=(SELECT oi.order_id FROM marketplace_order_items oi WHERE oi.id=e.order_item_id) WHERE e.customer_id=$1 AND e.listing_id=$2 AND e.status='active' AND o.status='paid' AND (e.expires_at IS NULL OR e.expires_at>now()) ORDER BY e.granted_at DESC LIMIT 1 FOR UPDATE OF e",[customer.id,listing.id])).rows[0];
+  if(existing){await client.query('ROLLBACK');return reply.code(409).send({error:'An active package already exists for this API. Tier changes and renewals are available after the current term expires.',entitlementId:existing.id,activeTier:existing.plan_tier,chargeModel:existing.charge_model,expiresAt:existing.expires_at,orderId:existing.order_id});}
   if(amount>0){
    await client.query("SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))",[customer.id,pricing.currency]);
    const balance=BigInt(await getBillingBalance(client,{type:'buyer_wallet',ownerRef:customer.id,currency:pricing.currency}));
    if(balance<BigInt(amount)){await client.query('ROLLBACK');return reply.code(409).send({error:'Insufficient wallet balance',requiredMinor:amount.toString(),availableMinor:balance.toString(),currency:pricing.currency});}
   }
-  const orderId=randomUUID(),provider=amount===0n?'freemium':'wallet',providerReference='order-'+orderId;
+  const orderId=randomUUID(),provider=pricing.model==='pay_as_you_go'?'metered':amount===0n?'freemium':'wallet',providerReference='order-'+orderId;
   await client.query("INSERT INTO marketplace_orders(id,customer_id,status,currency,total_minor,provider,provider_reference,idempotency_key,request_hash,paid_at) VALUES($1,$2,'paid',$3,$4,$5,$6,$7,$8,now())",[orderId,customer.id,pricing.currency,amount.toString(),provider,providerReference,req.body.idempotencyKey,requestHash]);
   const item=(await client.query("INSERT INTO marketplace_order_items(order_id,listing_id,quantity,pricing_model,billing_interval,unit_amount_minor,platform_fee_minor,developer_earning_minor,currency,plan_id,plan_tier,charge_model,included_calls,max_calls,overage_enabled,overage_price_minor,per_call_price_minor) VALUES($1,$2,1,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id",[orderId,listing.id,pricing.model,pricing.billing_interval||null,amount.toString(),split.platformFeeMinor,split.developerEarningMinor,pricing.currency,pricing.plan_id||null,pricing.plan_tier||null,pricing.charge_model||null,Number(pricing.included_calls||0),pricing.max_calls,Boolean(pricing.overage_enabled),String(pricing.overage_price_minor||0),String(pricing.price_per_call_minor||0)])).rows[0];
   if(amount>0){
@@ -647,10 +647,10 @@ app.post('/api/v1/publisher/apis/:id/plans',{schema:{body:{type:'object',additio
   const prior=tierModels.get(p.tier);
   if(prior&&(prior.model!==p.chargeModel||prior.currency!==p.currency))return reply.code(400).send({error:'Monthly and yearly plans in each tier must use the same charge model and currency.'});
   tierModels.set(p.tier,{model:p.chargeModel,currency:p.currency});
-  if(p.chargeModel==='per_skill'&&p.priceMinor<=0)return reply.code(400).send({error:'Per-skill plans require a positive subscription price'});
+  if(p.chargeModel==='per_skill'&&(p.priceMinor<=0||p.includedCalls<=0))return reply.code(400).send({error:'Per-skill plans require a positive subscription price and included call quota'});
   if(p.chargeModel==='per_call'&&p.perCallPriceMinor<=0)return reply.code(400).send({error:'Per-call plans require a positive per-call price'});
   if(p.maxCalls!==null&&p.maxCalls<p.includedCalls)return reply.code(400).send({error:'Maximum calls cannot be lower than included calls'});
-  if(p.overageEnabled&&p.overagePriceMinor<=0)return reply.code(400).send({error:'Over-limit pricing must be positive when enabled'});
+  if(p.overageEnabled&&(p.chargeModel!=='per_skill'||p.overagePriceMinor<=0))return reply.code(400).send({error:'Paid over-limit is available only for per-skill plans and requires a positive price'});
  }
  if(!['basic','plus','pro'].every(t=>tierModels.has(t))||!['basic','plus','pro'].every(t=>['month','year'].every(interval=>plans.some(p=>p.tier===t&&p.billingInterval===interval))))return reply.code(400).send({error:'Each Basic, Plus and Pro tier must include monthly and yearly plans.'});
  const client=await pool.connect();
