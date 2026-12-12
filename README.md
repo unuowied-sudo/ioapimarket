@@ -18,11 +18,17 @@ MCP-first marketing operations platform for API products.
 cp .env.example .env
 npm install
 # Configure DATABASE_URL, BOOTSTRAP_ADMIN_EMAIL and BOOTSTRAP_ADMIN_PASSWORD.
+# Optional integrations: OPENAI_API_KEY, MCP_ALLOWED_HOSTS, TELEGRAM_BRIDGE_SECRET and MCP_SECRET_* values.
 # Apply the base schema and migrations in order before starting the service.
 psql "$DATABASE_URL" -f sql/schema.sql
 psql "$DATABASE_URL" -f sql/migrations/002_mcp_registry_indexes.sql
 psql "$DATABASE_URL" -f sql/migrations/003_admin_sessions.sql
 psql "$DATABASE_URL" -f sql/migrations/004_mcp_tool_approvals.sql
+psql "$DATABASE_URL" -f sql/migrations/005_campaign_management.sql
+psql "$DATABASE_URL" -f sql/migrations/006_ai_content_community_research.sql
+psql "$DATABASE_URL" -f sql/migrations/007_campaign_analytics.sql
+psql "$DATABASE_URL" -f sql/migrations/008_telegram_bridge_events.sql
+psql "$DATABASE_URL" -f sql/migrations/009_telegram_campaign_dispatch.sql
 npm run check
 npm test
 npm run dev
@@ -48,6 +54,11 @@ Roles are `owner`, `admin`, `operator`, and `viewer`. Viewers are read-only. MCP
 
 A tool with no configured permission is denied. Publish/admin permission always queues an approval; approving and executing are separate operations. The requester cannot review their own request.
 
+
+## MCP Skills Dashboard
+
+The owner/admin dashboard includes an MCP Skills & Integrations panel to register remote Streamable HTTP servers, connect/disconnect, discover tools, assign per-tool `read`, `draft`, `publish` or `admin` permissions, and submit tool calls. A tool remains denied until a permission is explicitly saved. Publish/admin permissions always require human approval, and approval and execution are separate steps. The actual secret is never entered into the dashboard: configure its `MCP_SECRET_*` environment variable on the server and enter only that variable name.
+
 ## Security limitations and production gate
 
 This is a security baseline, not a claim of OWASP ASVS compliance or a guarantee that the system is vulnerability-free.
@@ -57,8 +68,6 @@ This is a security baseline, not a claim of OWASP ASVS compliance or a guarantee
 - The dashboard script is served as a same-origin external asset so the CSP can block inline JavaScript. Inline styles remain allowed for the current static stylesheet.
 
 - DNS resolution checks are defense in depth. The HTTP transport performs its own resolution, so DNS rebinding is still possible unless production egress is pinned/filtered by a controlled proxy or firewall. Restrict outbound traffic to approved destinations and ports.
-- Login is rate-limited to 5 attempts per 15 minutes per client IP; AI draft generation is limited to 10 requests per 10 minutes per authenticated user. Configure `TRUST_PROXY=true` only behind a trusted reverse proxy that overwrites forwarded client-IP headers.
-- The dashboard script is served as a same-origin external asset so the CSP can block inline JavaScript. Inline styles remain allowed for the current static stylesheet.
 - The ASVS 5.0.0 L1/L2 register is in `security/ASVS-5.0.0-L2.csv`; every requirement remains NOT_ASSESSED until an owner records applicability, implementation evidence and repeatable test evidence. Independent review is required before claiming L2 verification.
 - Production still requires TLS termination/HSTS verification, managed secret storage, least-privilege database credentials, encrypted backups and a tested restore, monitoring/alerting, log retention/protection, deployment hardening and an independent security assessment.
 - Configure protected branches and require the security workflow to pass before merge. The repository's branch protection must be enabled in GitHub settings.
