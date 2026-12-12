@@ -779,7 +779,8 @@ app.get('/api/v1/storefront/apis/:slug', async (req, reply) => {
    FROM api_customer_reviews WHERE status='published' GROUP BY listing_id) r ON r.listing_id=l.id
   WHERE l.slug=$1 AND l.status='approved'`,[req.params.slug]);
  if(!rows[0])return reply.code(404).send({error:'API listing not found'});
- return rows[0];
+ const plans=(await pool.query("SELECT id,tier,charge_model,currency,billing_interval,price_minor,included_calls,max_calls,per_call_price_minor,overage_enabled,overage_price_minor FROM api_listing_plans WHERE listing_id=$1 AND is_active=true ORDER BY CASE tier WHEN 'basic' THEN 1 WHEN 'plus' THEN 2 ELSE 3 END,billing_interval",[rows[0].id])).rows;
+ return {...rows[0],plans};
 });
 app.get('/api/v1/storefront/apis/:slug/reviews', async (req, reply) => {
  if(!pool)return reply.code(503).send({error:'Database is required'});
