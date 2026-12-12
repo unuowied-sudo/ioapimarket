@@ -19,7 +19,7 @@ import { calculatePerformance, validateMetricInput } from './analytics/performan
 import { verifyBridgeSignature, validateTelegramBridgeEvent, payloadHash } from './integrations/telegram-bridge.js';
 import { validateClaimRequest, validatePublishResult, deriveClaimToken } from './integrations/telegram-dispatch.js';
 import { openApiTools, callOpenApiTool, validateOpenApiToolArgs } from './marketplace/buyer-mcp.js';
-import { encryptBankAccount, bankAccountFingerprint, ensureBillingAccount, postBalancedTransaction, getBillingBalance } from './marketplace/billing.js';
+import { encryptBankAccount, bankAccountFingerprint, ensureBillingAccount, postBalancedTransaction, getBillingBalance, verifyXenditCallbackToken, validateXenditPaymentSessionEvent } from './marketplace/billing.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const app = Fastify({ logger: { level: process.env.LOG_LEVEL || 'info' }, bodyLimit: 256 * 1024, trustProxy: process.env.TRUST_PROXY === 'true' });
@@ -165,7 +165,7 @@ app.post('/api/v1/integrations/xendit/payment-sessions',async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  const expected=process.env.XENDIT_CALLBACK_TOKEN||'';
  const supplied=String(req.headers['x-callback-token']||'');
- if(expected.length<16||supplied.length!==expected.length||!timingSafeEqual(Buffer.from(supplied),Buffer.from(expected)))return reply.code(401).send({error:'Invalid payment provider callback'});
+ if(!verifyXenditCallbackToken(supplied,expected))return reply.code(401).send({error:'Invalid payment provider callback'});
  const body=req.body||{},data=body.data||{};
  if(!['payment_session.completed','payment_session.expired'].includes(body.event)||typeof data.payment_session_id!=='string'||data.payment_session_id.length>80)return reply.code(400).send({error:'Unsupported payment session event'});
  const eventId=body.event+':'+data.payment_session_id;
@@ -175,8 +175,8 @@ app.post('/api/v1/integrations/xendit/payment-sessions',async(req,reply)=>{
   await client.query('BEGIN');
   const intent=(await client.query("SELECT * FROM marketplace_payment_intents WHERE provider='xendit' AND provider_reference=$1 FOR UPDATE",[data.payment_session_id])).rows[0];
   if(!intent){await client.query('ROLLBACK');return reply.code(404).send({error:'Payment session not found'});}
-  if(data.reference_id!==intent.merchant_reference){await client.query('ROLLBACK');return reply.code(400).send({error:'Payment reference mismatch'});}
-  if(data.amount!==Number(intent.amount_minor)||data.currency!==intent.currency||data.session_type!=='PAY'){await client.query('ROLLBACK');return reply.code(400).send({error:'Payment amount or currency mismatch'});}
+  const validation=validateXenditPaymentSessionEvent(body,intent);
+  if(!validation.ok){await client.query('ROLLBACK');return reply.code(400).send({error:validation.error});}
   const event=await client.query("INSERT INTO marketplace_payment_webhook_events(provider,provider_event_id,payload_hash) VALUES('xendit',$1,$2) ON CONFLICT(provider,provider_event_id) DO NOTHING RETURNING id",[eventId,payloadHash]);
   if(!event.rowCount){
    const existing=(await client.query("SELECT payload_hash FROM marketplace_payment_webhook_events WHERE provider='xendit' AND provider_event_id=$1",[eventId])).rows[0];
@@ -186,7 +186,6 @@ app.post('/api/v1/integrations/xendit/payment-sessions',async(req,reply)=>{
   if(body.event==='payment_session.expired'){
    await client.query("UPDATE marketplace_payment_intents SET status='expired',updated_at=now() WHERE id=$1 AND status='pending'",[intent.id]);
   }else{
-   if(data.status!=='COMPLETED'||!data.payment_id){await client.query('ROLLBACK');return reply.code(400).send({error:'Payment session is not completed'});}
    if(intent.status==='paid'){await client.query('COMMIT');return {success:true,duplicate:true};}
    if(intent.status!=='pending'){await client.query('ROLLBACK');return reply.code(409).send({error:'Payment intent is no longer payable'});}
    const walletId=await ensureBillingAccount(client,{type:'buyer_wallet',ownerRef:intent.customer_id,currency:'IDR',normalBalance:'credit'});
