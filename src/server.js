@@ -92,6 +92,7 @@ app.addHook('preHandler',async(req,reply)=>{
 async function startGoogleOAuth(type,reply) {
  if(!pool)return reply.code(503).send({error:'Database is required'});
  if(!googleClientId||!googleClientSecret||!publicUrl.startsWith('https://'))return reply.code(503).send({error:'Google OAuth is not configured'});
+ await pool.query('DELETE FROM marketplace_oauth_transactions WHERE expires_at<=now()');
  const state=randomSecret(),nonce=randomSecret(),codeVerifier=randomSecret(48);
  await pool.query("INSERT INTO marketplace_oauth_transactions(state_hash,account_type,nonce,code_verifier,expires_at) VALUES($1,$2,$3,$4,now()+interval '10 minutes')",[sha256(state),type,nonce,codeVerifier]);
  const stateCookie='iom_oauth_'+type+'_state';
@@ -140,8 +141,8 @@ async function finishGoogleOAuth(type,req,reply) {
   return reply.redirect(type==='buyer'?'/marketplace.html?login=success':'/seller.html?login=success');
  }catch(e){req.log.warn({err:e,accountType:type},'Google OAuth callback rejected');return fail(e.message.includes('already')?e.message:'Unable to complete Google sign-in');}
 }
-app.get('/api/v1/auth/google/buyer/start',async(req,reply)=>startGoogleOAuth('buyer',reply));
-app.get('/api/v1/auth/google/seller/start',async(req,reply)=>startGoogleOAuth('seller',reply));
+app.get('/api/v1/auth/google/buyer/start',{config:{rateLimit:{max:10,timeWindow:'15 minutes'}}},async(req,reply)=>startGoogleOAuth('buyer',reply));
+app.get('/api/v1/auth/google/seller/start',{config:{rateLimit:{max:10,timeWindow:'15 minutes'}}},async(req,reply)=>startGoogleOAuth('seller',reply));
 app.get('/api/v1/auth/google/buyer/callback',async(req,reply)=>finishGoogleOAuth('buyer',req,reply));
 app.get('/api/v1/auth/google/seller/callback',async(req,reply)=>finishGoogleOAuth('seller',req,reply));
 
