@@ -139,28 +139,29 @@ html[data-theme="dark"] .portal-nav a:hover{background:#10231d;color:#6ee7b7}
 .google-mark{display:block;flex:0 0 19px}
 
 /* Compact combined marketplace and buyer overview */
-.marketplace-overview{padding:16px;margin:12px 0 18px}
-.snapshot-metrics{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-top:12px}
-.snapshot-metrics>div{min-width:0;padding:10px 12px;background:#fafafa;border:1px solid #ececf0;border-radius:9px}
-.snapshot-value{font-size:clamp(18px,2.4vw,27px);font-weight:750;letter-spacing:-.045em;overflow-wrap:anywhere;margin-top:3px}
-.snapshot-note{margin:12px 0 0}
-.buyer-summary{border-top:1px solid #e4e4e7;margin-top:14px;padding-top:13px}
-.buyer-summary-head{margin-bottom:10px}
-.buyer-summary-head button{padding:7px 10px}
-.buyer-history{display:grid;grid-template-columns:1fr 1fr;gap:14px}
-.buyer-history>div>strong{font-size:12px}
-.compact-stack{margin-top:7px;gap:6px}
-.compact-stack .review{padding:8px 10px;font-size:11px}
-.browse-heading{margin-top:18px}
+.marketplace-overview{padding:12px;margin:10px 0 14px}
+.snapshot-metrics{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:9px;margin-top:9px}
+.snapshot-metrics>div{min-width:0;padding:7px 9px;background:#fafafa;border:1px solid #ececf0;border-radius:8px}
+.snapshot-metrics .small{font-size:10px}
+.snapshot-value{font-size:clamp(14px,1.8vw,20px);font-weight:750;letter-spacing:-.045em;overflow-wrap:anywhere;margin-top:2px}
+.snapshot-note{margin:9px 0 0;font-size:10px}
+.buyer-summary{border-top:1px solid #e4e4e7;margin-top:10px;padding-top:10px}
+.buyer-summary-head{margin-bottom:8px}
+.buyer-summary-head button{padding:6px 9px;font-size:11px}
+.buyer-history{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.buyer-history>div>strong{font-size:11px}
+.compact-stack{margin-top:6px;gap:5px}
+.compact-stack .review{padding:6px 8px;font-size:10px}
+.browse-heading{margin-top:14px}
 html[data-theme="dark"] .snapshot-metrics>div{background:#101014;border-color:#303036}
 html[data-theme="dark"] .buyer-summary{border-color:#303036}
 @media(max-width:760px){
- .snapshot-metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
- .snapshot-metrics>div{padding:9px 10px}
+ .snapshot-metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+ .snapshot-metrics>div{padding:7px 8px}
  .snapshot-metrics>.buyer-metric:last-child{grid-column:1/-1}
- .buyer-history{grid-template-columns:1fr;gap:10px}
- .marketplace-overview{padding:13px;margin:10px 0 15px}
- .browse-heading{margin-top:15px}
+ .buyer-history{grid-template-columns:1fr;gap:8px}
+ .marketplace-overview{padding:10px;margin:8px 0 12px}
+ .browse-heading{margin-top:12px}
 }
 
 </style>
