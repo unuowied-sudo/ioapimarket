@@ -1468,8 +1468,11 @@ app.post('/api/v1/owner/payouts',{schema:{body:{type:'object',additionalProperti
   if(!profile||profile.payout_kyc_status!=='verified'||profile.merchant_verification_status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'PT Perorangan merchant KYC is not verified'});}
   const destination=(await client.query("SELECT id FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='owner' AND beneficiary_id=$2 AND status='verified'",[req.body.destinationId,req.user.id])).rows[0];
   if(!destination){await client.query('ROLLBACK');return reply.code(400).send({error:'Verified owner bank destination required'});}
-  const balance=BigInt(await getBillingBalance(client,{type:'owner_payable',ownerRef:req.user.id}));
-  if(balance<BigInt(req.body.amountIdr)){await client.query('ROLLBACK');return reply.code(409).send({error:'Insufficient owner earnings balance'});}
+  const balance=BigInt(await getBillingBalance(client,{type:'owner_payable',ownerRef:req.user.id,currency:'IDR'}));
+  const pending=(await client.query("SELECT COALESCE(sum(amount_minor),0)::text AS amount FROM marketplace_payout_requests WHERE beneficiary_type='owner' AND beneficiary_id=$1 AND currency='IDR' AND status='requested'",[req.user.id])).rows[0];
+  const pendingAmount=BigInt(pending?.amount||'0');
+  const available=balance-pendingAmount;
+  if(available<BigInt(req.body.amountIdr)){await client.query('ROLLBACK');return reply.code(409).send({error:'Insufficient unreserved owner earnings balance',availableMinor:(available>0n?available:0n).toString(),pendingPayoutMinor:pendingAmount.toString()});}
   const {rows}=await client.query("INSERT INTO marketplace_payout_requests(beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,idempotency_key) VALUES('owner',$1,$2,$3,'IDR',$4) RETURNING id,amount_minor,currency,status,requested_at",[req.user.id,destination.id,req.body.amountIdr,randomUUID()]);
   await client.query('COMMIT');return reply.code(201).send(rows[0]);
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
