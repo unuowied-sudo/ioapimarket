@@ -78,6 +78,20 @@ async function loadBuyer(){
  $('entitlement-count').textContent=active.length;
  $('orders').innerHTML=orders.items.length?orders.items.map(o=>'<div class="review row"><div><strong>'+escapeHtml(o.name)+'</strong><div class="muted small">'+new Date(o.created_at).toLocaleDateString()+' · '+escapeHtml(o.status)+'</div></div><strong>'+money(o.total_minor,o.currency)+'</strong></div>').join(''):'<div class="empty">No purchases yet.</div>';
  $('entitlements').innerHTML=active.length?active.map(e=>'<div class="review row"><div><strong>'+escapeHtml(e.name)+'</strong><div class="muted small">'+Number(e.calls_used).toLocaleString()+' / '+Number(e.call_limit).toLocaleString()+' calls · '+(e.expires_at?'Expires '+new Date(e.expires_at).toLocaleDateString():'No expiry')+'</div></div><span class="tag">Active</span></div>').join(''):'<div class="empty">No active API access.</div>';
+ $('mcp-endpoint').textContent=location.origin+'/mcp/v1';
+ await loadMcpKeys();
+}
+async function loadMcpKeys(){
+ if(!customerToken)return;
+ const data=await api('/api/v1/customers/api-keys');
+ $('mcp-key-list').innerHTML=data.items.length?data.items.map(k=>'<div class="mcp-key-item"><div><strong>'+escapeHtml(k.name)+'</strong><div class="muted small"><code>'+escapeHtml(k.key_prefix)+'…</code> · '+escapeHtml(k.status)+(k.expires_at?' · expires '+new Date(k.expires_at).toLocaleDateString():'')+'</div></div>'+(k.status==='active'?'<button type="button" class="secondary" data-revoke-mcp-key="'+escapeHtml(k.id)+'">Revoke</button>':'<span class="muted small">Revoked</span>')+'</div>').join(''):'<div class="muted small">No MCP keys yet. Create one to connect an AI agent.</div>';
+}
+function claudeConfig(apiKey){
+ return JSON.stringify({mcpServers:{'io-api-market':{command:'npx',args:['-y','mcp-remote',location.origin+'/mcp/v1','--header','Authorization: Bearer '+apiKey]}}},null,2);
+}
+async function copyText(value,label){
+ try{await navigator.clipboard.writeText(value);notice(label+' copied.');}
+ catch{notice('Clipboard access is unavailable in this browser. Select and copy the text manually.');}
 }
 $('search-btn').addEventListener('click',()=>loadListings().catch(e=>notice(e.message)));
 $('search').addEventListener('keydown',e=>{if(e.key==='Enter')loadListings().catch(err=>notice(err.message));});
@@ -95,6 +109,29 @@ $('logout').addEventListener('click',async()=>{
  window.location.assign('/');
 });
 $('refresh-buyer').addEventListener('click',()=>loadBuyer().then(()=>notice('Wallet and purchases refreshed.')).catch(e=>notice(e.message)));
+$('mcp-key-form').addEventListener('submit',async e=>{
+ e.preventDefault();if(!customerToken)return;
+ const button=$('mcp-key-create');button.disabled=true;
+ try{
+  const result=await api('/api/v1/customers/api-keys',{method:'POST',body:JSON.stringify({name:$('mcp-key-name').value.trim()})});
+  $('mcp-key-value').textContent=result.apiKey;
+  $('mcp-config-json').textContent=claudeConfig(result.apiKey);
+  $('mcp-key-created').classList.remove('hidden');
+  $('mcp-key-name').value='';
+  await loadMcpKeys();
+  notice('MCP key created. Copy and store it securely; it will not be shown again.');
+ }catch(error){notice(error.message);}finally{button.disabled=false;}
+});
+$('mcp-key-copy').addEventListener('click',()=>copyText($('mcp-key-value').textContent,'MCP key'));
+$('mcp-config-copy').addEventListener('click',()=>copyText($('mcp-config-json').textContent,'Claude Desktop configuration'));
+$('mcp-key-list').addEventListener('click',async e=>{
+ const button=e.target.closest('[data-revoke-mcp-key]');if(!button)return;
+ if(!confirm('Revoke this MCP key? AI clients using it will lose access.'))return;
+ button.disabled=true;
+ try{await api('/api/v1/customers/api-keys/revoke',{method:'POST',body:JSON.stringify({id:button.dataset.revokeMcpKey})});await loadMcpKeys();notice('MCP key revoked.');}
+ catch(error){notice(error.message);button.disabled=false;}
+});
+
 $('buy-api').addEventListener('click',async()=>{
  if(!customerToken){$('auth-panel').scrollIntoView({behavior:'smooth'});notice('Sign in first to purchase or activate an API.');return;}
  if(!currentListing)return;
