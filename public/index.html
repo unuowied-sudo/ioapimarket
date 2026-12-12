@@ -75,6 +75,7 @@
   <script>
     const $ = id => document.getElementById(id);
     let sessionToken = null;
+    let editingCampaignId = null;
     let currentUser = null;
     const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
     async function api(path, options = {}) {
@@ -101,10 +102,12 @@
       $('campaigns').innerHTML = items.length ? items.map(item => {
         const canReview = ['owner','admin'].includes(currentUser.role) && item.status === 'pending_approval' && item.created_by !== currentUser.id;
         const canSubmit = ['owner','admin','operator'].includes(currentUser.role) && item.status === 'draft';
+        const canEdit = ['draft','rejected'].includes(item.status) && (item.created_by === currentUser.id || ['owner','admin'].includes(currentUser.role));
         return '<article class="item"><div class="row"><h3>' + esc(item.title) + '</h3>' + statusPill(item.status) + '</div>' +
           '<p class="muted small">' + esc(item.platform) + ' · ' + esc(item.external_channel_id) + ' · ' + esc(item.created_by_email || '') + '</p>' +
           '<p>' + esc(item.objective || '') + '</p><p>' + esc(item.content) + '</p>' +
-          '<div class="actions">' + (canSubmit ? '<button data-action="submit" data-id="' + esc(item.id) + '">Submit for review</button>' : '') +
+          '<div class="actions">' + (canEdit ? '<button class="secondary" data-action="edit" data-id="' + esc(item.id) + '">Edit draft</button>' : '') +
+          (canSubmit ? '<button data-action="submit" data-id="' + esc(item.id) + '">Submit for review</button>' : '') +
           (canReview ? '<button data-action="approve" data-id="' + esc(item.id) + '">Approve</button><button class="danger" data-action="reject" data-id="' + esc(item.id) + '">Reject</button>' : '') +
           '</div></article>';
       }).join('') : '<p class="muted">No campaigns yet. Create a draft above.</p>';
@@ -145,11 +148,11 @@
     $('campaign-form').addEventListener('submit', async event => {
       event.preventDefault();
       try {
-        await api('/api/v1/campaigns',{method:'POST',body:JSON.stringify({
+        await api(editingCampaignId ? '/api/v1/campaigns/' + encodeURIComponent(editingCampaignId) : '/api/v1/campaigns',{method:editingCampaignId ? 'PATCH' : 'POST',body:JSON.stringify({
           title:$('campaign-title').value, objective:$('objective').value, platform:$('platform').value,
           externalChannelId:$('channel-id').value, content:$('content').value
         })});
-        $('campaign-form').reset(); await loadWorkspace(); $('message').textContent = 'Draft saved.';
+        editingCampaignId = null; $('campaign-form').querySelector('button[type=submit]').textContent = 'Save draft'; $('campaign-form').reset(); await loadWorkspace(); $('message').textContent = 'Draft saved.';
       } catch (error) { $('message').textContent = error.message; }
     });
     $('channel-form').addEventListener('submit', async event => {
@@ -168,6 +171,13 @@
       if (!button) return;
       const action = button.dataset.action, id = button.dataset.id;
       try {
+        if (action === 'edit') {
+          const item = await api('/api/v1/campaigns/' + encodeURIComponent(id));
+          editingCampaignId = id; $('campaign-title').value = item.title; $('objective').value = item.objective || '';
+          $('platform').value = item.platform; $('channel-id').value = item.external_channel_id; $('content').value = item.content;
+          $('campaign-form').querySelector('button[type=submit]').textContent = 'Update draft';
+          $('campaign-form-card').scrollIntoView({behavior:'smooth'}); return;
+        }
         if (action === 'submit') await api('/api/v1/campaigns/' + encodeURIComponent(id) + '/submit',{method:'POST',body:'{}'});
         else await api('/api/v1/campaigns/' + encodeURIComponent(id) + '/review',{method:'POST',body:JSON.stringify({decision:action === 'approve' ? 'approved' : 'rejected'})});
         await loadWorkspace(); $('message').textContent = 'Campaign workflow updated.';
