@@ -166,4 +166,4 @@ Migration `014_billing_wallet_owner_payout.sql` adds the double-entry ledger and
 
 Migration `015_xendit_wallet_topups.sql` and the Xendit Payment Sessions adapter enable hosted IDR wallet top-ups. Configure `XENDIT_SECRET_KEY`, `XENDIT_CALLBACK_TOKEN` and `APP_PUBLIC_URL`; see `docs/PUBLISHER-PORTAL.md`.
 
-Migrations `015_pt_perorangan_merchant_identity.sql` and `016_owner_settlement_providers.sql` add PT merchant identity and provider settlement reconciliation. See `docs/PUBLISHER-PORTAL.md`.
+Migration `016_pt_perorangan_merchant_identity.sql` adds PT merchant identity. Migration `017_owner_settlement_providers.sql` adds provider settlement reconciliation. Apply after `015_xendit_wallet_topups.sql` and in numeric order. See `docs/PUBLISHER-PORTAL.md`.
