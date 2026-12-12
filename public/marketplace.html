@@ -231,10 +231,7 @@ html[data-theme="dark"] .app-menu .menu-divider{background:#3f3f46!important}
 @media(max-width:520px){.app-header{padding:9px 13px!important}.app-header .brand{font-size:16px!important}.app-menu>.menu-trigger,.inbox-menu>.inbox-trigger{width:38px!important;height:38px!important;min-width:38px!important}}
 
 
-/* Inbox control is intentionally a 2:1 horizontal button, unlike the square menu trigger. */
-.app-header .inbox-menu>.inbox-trigger{width:76px!important;min-width:76px!important;height:38px!important;min-height:38px!important;aspect-ratio:2/1!important;border-radius:11px!important}
-.app-header .inbox-menu>.inbox-trigger svg{width:23px!important;height:23px!important}
-@media(max-width:520px){.app-header .inbox-menu>.inbox-trigger{width:76px!important;min-width:76px!important;height:38px!important;min-height:38px!important}}
+
 
 
 .menu-account-type{display:flex;align-items:center;gap:9px;min-height:38px;padding:8px 11px;margin:0 0 4px;border-radius:9px;background:#eff6ff;color:#1d4ed8;font-size:13px;font-weight:650}
@@ -243,11 +240,12 @@ html[data-theme="dark"] .menu-account-type{background:#172554;color:#bfdbfe}
 html[data-theme="dark"] .menu-account-dot{background:#60a5fa}
 
 
-/* Inbox is a standalone envelope icon; remove the pill/capsule button chrome. */
-.app-header .inbox-menu>.inbox-trigger{width:33px!important;min-width:33px!important;max-width:33px!important;height:38px!important;min-height:38px!important;aspect-ratio:auto!important;padding:0!important;border:0!important;border-radius:0!important;background:transparent!important;box-shadow:none!important;color:inherit!important}
-.app-header .inbox-menu>.inbox-trigger:hover,.app-header .inbox-menu[open]>.inbox-trigger{background:transparent!important;opacity:.72}
-.app-header .inbox-menu>.inbox-trigger svg{width:25.5px!important;height:12.75px!important;display:block!important;flex:none!important}
+/* Inbox icon: compact control with a proportional, non-flattened envelope. */
+.app-header .inbox-menu>.inbox-trigger{width:38px!important;min-width:38px!important;max-width:38px!important;height:38px!important;min-height:38px!important;aspect-ratio:1!important;padding:0!important;border:0!important;border-radius:9px!important;background:transparent!important;box-shadow:none!important;color:inherit!important}
+.app-header .inbox-menu>.inbox-trigger:hover,.app-header .inbox-menu[open]>.inbox-trigger{background:#f4f4f5!important;opacity:1}
+.app-header .inbox-menu>.inbox-trigger svg{width:22px!important;height:22px!important;display:block!important;flex:none!important}
 html[data-theme="dark"] .app-header .inbox-menu>.inbox-trigger{background:transparent!important;border:0!important;color:inherit!important}
+html[data-theme="dark"] .app-header .inbox-menu>.inbox-trigger:hover,html[data-theme="dark"] .app-header .inbox-menu[open]>.inbox-trigger{background:#27272a!important}
 
 
 .mcp-client-panel{margin-top:12px;padding:12px;border:1px solid #e4e4e7;border-radius:10px;background:#fafafa}
@@ -333,7 +331,7 @@ html[data-theme="dark"] .app-menu #logout:hover{background:#27272a!important}
  </div>
  <div class="header-actions">
   <details class="inbox-menu">
-   <summary class="inbox-trigger" aria-label="Open notifications" title="Notifications"><svg viewBox="0 0 24 12" aria-hidden="true" preserveAspectRatio="xMidYMid meet"><rect x="1" y="1" width="22" height="10" rx="1.8"/><path d="m1.8 2 10.2 6.8L22.2 2"/></svg></summary>
+   <summary class="inbox-trigger" aria-label="Open notifications" title="Notifications"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="m3 7 9 7 9-7"/></svg></summary>
    <div class="inbox-panel"><strong>Notifications</strong><p class="muted small">You’re all caught up. New account and marketplace updates will appear here.</p></div>
   </details>
  </div>
