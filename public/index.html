@@ -87,6 +87,9 @@
     @media(max-width:390px){.grid{grid-template-columns:1fr 1fr}.status{font-size:10px;padding:3px 7px}}
 
 
+.portal-login-links{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 18px}
+.portal-login-link{display:inline-flex;align-items:center;justify-content:center;min-height:38px;padding:8px 13px;border:1px solid var(--line);border-radius:9px;background:var(--panel2);color:var(--text);font-size:12px;font-weight:600;text-decoration:none}
+.portal-login-link:hover{border-color:var(--accent);color:var(--accent)}
 /* PRIMARY PRESET: Pure Daylight. Obsidian remains available as the alternate theme. */
 :root{color-scheme:light;--bg:#fafafa;--panel:#fff;--panel2:#f7f7f8;--line:#e4e4e7;--muted:#71717a;--text:#09090b;--accent:#315fcb;--good:#0b9870;--radius:12px}
 html,body{background:#fafafa;color:#09090b}
@@ -149,6 +152,10 @@ html[data-theme="dark"] .portal-nav a:hover{background:#10231d;color:#6ee7b7}
   <main>
     <div class="row"><div><div class="eyebrow">Marketing operations</div><h1>Campaign control center</h1><p class="muted">Create campaign drafts, confirm channel authorization and route content through human review.</p></div><span class="status">Campaigns · Module 02</span></div>
     <section class="card" id="login-card">
+      <div class="portal-login-links" aria-label="Other account sign-in options">
+        <a href="/marketplace.html" class="portal-login-link">Login as Buyer</a>
+        <a href="/seller.html" class="portal-login-link">Login as Seller</a>
+      </div>
       <strong>Admin sign in</strong><p class="muted small">Sessions are held in memory for this browser tab and expire server-side after 12 hours.</p>
       <div class="form-grid"><div><label for="email">Email</label><input id="email" type="email" autocomplete="username" placeholder="admin@example.com"></div><div><label for="password">Password</label><input id="password" type="password" autocomplete="current-password" placeholder="Your password"></div></div>
       <div class="actions"><button id="login">Sign in</button></div><div id="login-message" role="status" class="muted small"></div>
