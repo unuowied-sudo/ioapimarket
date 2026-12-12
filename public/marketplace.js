@@ -63,7 +63,7 @@ async function openDetail(slug){
 function setCustomer(data){
  customerToken='cookie';customer=data.customer;
 
- $('auth-panel').classList.add('hidden');$('buyer-panel').classList.remove('hidden');$('logout').classList.remove('hidden');
+ $('auth-panel').classList.add('hidden');$('buyer-panel').classList.remove('hidden');$('logout').classList.remove('hidden');$('current-account').classList.remove('hidden');$('current-account-email').textContent=customer.email;
  if(currentListing){$('buy-note').textContent='Signed in as '+customer.email+'.';$('review-form').classList.remove('hidden');}
  loadBuyer().catch(e=>notice(e.message));
 }
