@@ -158,10 +158,12 @@
       if (selectedCampaign) { const history = await api('/api/v1/campaigns/' + encodeURIComponent(selectedCampaign) + '/metrics'); renderMetricHistory(history.items); } else { $('metric-history').innerHTML = '<p class="muted small">Create a campaign to start tracking performance.</p>'; }
     }
     function renderAnalytics(rows, campaigns) {
+      const allowed = campaigns.filter(x => x.created_by === currentUser.id || ['owner','admin'].includes(currentUser.role));
       const select = $('metric-campaign'), previous = metricCampaignId || select.value;
-      select.innerHTML = campaigns.map(x => '<option value="' + esc(x.id) + '">' + esc(x.title) + '</option>').join('');
-      if (previous && campaigns.some(x => x.id === previous)) select.value = previous;
+      select.innerHTML = allowed.map(x => '<option value="' + esc(x.id) + '">' + esc(x.title) + '</option>').join('');
+      if (previous && allowed.some(x => x.id === previous)) select.value = previous;
       metricCampaignId = select.value || null;
+      $('metric-form').classList.toggle('hidden', currentUser.role === 'viewer');
       $('analytics-summary').innerHTML = rows.length ? rows.map(row => '<article class="card"><div class="muted small">' + esc(row.currency) + ' · ' + esc(row.campaigns) + ' campaigns</div><div class="metric">' + esc(Number(row.impressions).toLocaleString()) + '</div><div class="muted small">Impressions · ' + esc(row.clicks) + ' clicks · CTR ' + esc(row.ctr ?? '—') + '%</div><p class="muted small">Conversions: ' + esc(row.conversions) + ' · Spend: ' + esc(row.spend) + ' · Revenue: ' + esc(row.revenue) + ' · ROI: ' + esc(row.roi ?? '—') + '%</p></article>').join('') : '<p class="muted small">No performance data recorded in the last 30 days.</p>';
       $('metric-form').querySelector('button[type=submit]').disabled = !campaigns.length;
     }
