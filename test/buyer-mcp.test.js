@@ -52,3 +52,9 @@ test('buyer MCP schema validation fails closed on unsupported validation keyword
  const tool={inputSchema:{type:'object',properties:{value:{type:'string',pattern:'^(a+)+$'}}}};
  assert.equal(validateOpenApiToolArgs(tool,{value:'aaaa'}).ok,false);
 });
+
+test('buyer MCP uniqueItems compares JSON objects independent of key order',()=>{
+ const tool={inputSchema:{type:'object',additionalProperties:false,properties:{items:{type:'array',uniqueItems:true,items:{type:'object',additionalProperties:true}}}}};
+ assert.equal(validateOpenApiToolArgs(tool,{items:[{a:1,b:2},{b:2,a:1}]}).ok,false);
+ assert.equal(validateOpenApiToolArgs(tool,{items:[{a:1,b:2},{a:1,b:3}]}).ok,true);
+});
