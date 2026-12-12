@@ -551,15 +551,19 @@ app.post('/mcp/v1',async(req,reply)=>{
   const entitlementId=tool.listing?.entitlement_id || listingForLimits?.entitlement_id;
   const reservation=await pool.connect();let usageId,chargeContext=null,idempotencyRecordId=null;
   const idempotencyHash=createHash('sha256').update(idempotencyKey).digest('hex');
-  const requestHash=createHash('sha256').update(JSON.stringify({customerId:key.customer_id,listingId:tool.listingId,toolName:name,args})).digest('hex');
+  const stableJson=value=>Array.isArray(value)?'['+value.map(stableJson).join(',')+']':value&&typeof value==='object'?'{'+Object.keys(value).sort().map(key=>JSON.stringify(key)+':'+stableJson(value[key])).join(',')+'}':JSON.stringify(value);
+  const requestHash=createHash('sha256').update(stableJson({customerId:key.customer_id,listingId:tool.listingId,toolName:name,args})).digest('hex');
   try {
    await reservation.query('BEGIN');
    await reservation.query('SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))',[key.customer_id,'mcp-idem:'+key.id+':'+idempotencyHash]);
-   const prior=(await reservation.query("SELECT id,request_hash,status,response FROM marketplace_mcp_call_idempotency WHERE buyer_api_key_id=$1 AND key_hash=$2 FOR UPDATE",[key.id,idempotencyHash])).rows[0];
+   const prior=(await reservation.query("SELECT id,request_hash,status,response,updated_at FROM marketplace_mcp_call_idempotency WHERE buyer_api_key_id=$1 AND key_hash=$2 FOR UPDATE",[key.id,idempotencyHash])).rows[0];
    if(prior){
+    if(prior.request_hash!==requestHash){await reservation.query('ROLLBACK');return {jsonrpc:'2.0',id,error:{code:-32600,message:'Idempotency-Key was already used with a different request'}};}
+    if(prior.status==='completed'){await reservation.query('ROLLBACK');return {...prior.response,id};}
+    if(prior.status==='processing'){
+     await reservation.query("UPDATE marketplace_mcp_call_idempotency SET status='unknown',updated_at=now() WHERE id=$1 AND status='processing' AND updated_at<now()-interval '3 minutes'",[prior.id]);
+    }
     await reservation.query('ROLLBACK');
-    if(prior.request_hash!==requestHash)return {jsonrpc:'2.0',id,error:{code:-32600,message:'Idempotency-Key was already used with a different request'}};
-    if(prior.status==='completed')return prior.response;
     return {jsonrpc:'2.0',id,error:{code:-32006,message:'A request with this Idempotency-Key is already processing or has an unknown upstream outcome. Do not retry with a new key until reconciled.'}};
    }
    const idem=(await reservation.query("INSERT INTO marketplace_mcp_call_idempotency(buyer_api_key_id,key_hash,request_hash,status) VALUES($1,$2,$3,'processing') RETURNING id",[key.id,idempotencyHash,requestHash])).rows[0];
@@ -612,7 +616,7 @@ app.post('/mcp/v1',async(req,reply)=>{
    }
    if(recorded.rowCount&&outcome==='failure')await resultClient.query("UPDATE api_purchase_entitlements SET calls_used=GREATEST(calls_used-1,0) WHERE id=$1",[entitlementId]);
    const replayResponse={jsonrpc:'2.0',id,result:result||{content:[{type:'text',text:'No result returned'}]}};
-   await resultClient.query("UPDATE marketplace_mcp_call_idempotency SET status='completed',response=$1::jsonb,updated_at=now() WHERE id=$2 AND status='processing'",[JSON.stringify(replayResponse),idempotencyRecordId]);
+   await resultClient.query("UPDATE marketplace_mcp_call_idempotency SET status='completed',response=$1::jsonb,updated_at=now() WHERE id=$2 AND status IN ('processing','unknown')",[JSON.stringify(replayResponse),idempotencyRecordId]);
    await resultClient.query('COMMIT');
   }catch(error){await resultClient.query('ROLLBACK');throw error;}finally{resultClient.release();}
   if(outcome==='failure'&&chargeContext){
