@@ -23,10 +23,11 @@ test('owner payout retries replay only an identical request owned by the same ow
 });
 
 test('owner payout browser keeps the same key for retries and blocks duplicate clicks', () => {
-  assert.match(owner, /sessionStorage\.getItem\('ioam-payout-retry'\)/);
+  assert.match(owner, /localStorage\.getItem\(storageKey\)/);
+  assert.match(owner, /ioam-payout-retry:\\'\+String\(user\?\.id\|\|'owner'\)/);
   assert.match(owner, /headers:\{'Idempotency-Key':key\}/);
   assert.match(owner, /submit\.disabled=true/);
-  assert.match(owner, /sessionStorage\.removeItem\('ioam-payout-retry'\)/);
+  assert.match(owner, /localStorage\.removeItem\(payoutRetryStorageKey\(\)\)/);
 });
 
 test('a successful payout is not treated as failed when the balance refresh fails', () => {
