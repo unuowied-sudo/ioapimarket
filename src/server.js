@@ -48,7 +48,7 @@ const origins = runtimeConfig.origins;
 const runtime = new McpRuntime({ logger: app.log });
 
 await app.register(rawBody, { field:'rawBody', global:false, encoding:'utf8', runFirst:true });
-await app.register(helmet, { hsts: runtimeConfig.production ? { maxAge: 31536000, includeSubDomains: true, preload: false } : false, contentSecurityPolicy: { directives: { defaultSrc: ["'self'"], scriptSrc: ["'self'"], styleSrc: ["'self'", "'unsafe-inline'"], imgSrc: ["'self'", 'data:', 'https:'], connectSrc: ["'self'"], objectSrc: ["'none'"], baseUri: ["'self'"], frameAncestors: ["'none'"] } } });
+await app.register(helmet, { hsts: runtimeConfig.production ? { maxAge: 31536000, includeSubDomains: false, preload: false } : false, contentSecurityPolicy: { directives: { defaultSrc: ["'self'"], scriptSrc: ["'self'"], styleSrc: ["'self'", "'unsafe-inline'"], imgSrc: ["'self'", 'data:', 'https:'], connectSrc: ["'self'"], objectSrc: ["'none'"], baseUri: ["'self'"], frameAncestors: ["'none'"] } } });
 await app.register(cors, { origin(origin, cb) { if (!origin || origins.includes(origin)) return cb(null, true); cb(new Error('Origin not allowed'), false); }, methods: ['GET','POST','PUT','PATCH','DELETE'], allowedHeaders: ['Authorization','Content-Type','MCP-Protocol-Version','Last-Event-ID','Accept'] });
 await app.register(rateLimit, { max: 120, timeWindow: '1 minute' });
 await app.register(fastifyStatic, { root: path.resolve(here, '../public'), prefix: '/' });
@@ -1437,11 +1437,11 @@ try {
   if (pool) {
     await initDatabase();
     const email=process.env.BOOTSTRAP_ADMIN_EMAIL,password=process.env.BOOTSTRAP_ADMIN_PASSWORD;
-    const existingAdmins=Number((await pool.query('SELECT count(*)::int AS n FROM admin_users')).rows[0].n);
-    if(existingAdmins===0&&email&&password) {
+    const existingPrivileged=Number((await pool.query("SELECT count(*)::int AS n FROM admin_users WHERE role IN ('owner','admin')")).rows[0].n);
+    if(existingPrivileged===0&&email&&password) {
       await pool.query("INSERT INTO admin_users(email,password_hash,role) VALUES(lower($1),$2,'owner')",[email,await hashPassword(password)]);
     }
-    const adminCount=Number((await pool.query('SELECT count(*)::int AS n FROM admin_users WHERE is_active=true')).rows[0].n);
+    const adminCount=Number((await pool.query("SELECT count(*)::int AS n FROM admin_users WHERE is_active=true AND role IN ('owner','admin')")).rows[0].n);
     if(runtimeConfig.production&&adminCount===0)throw new Error('Production startup blocked: create an active owner/admin identity before release.');
     const saved=(await pool.query("SELECT id,name,transport,endpoint,secret_ref AS \"secretEnv\",enabled,status,created_at AS \"createdAt\" FROM mcp_connections WHERE transport='streamable-http' AND endpoint IS NOT NULL")).rows;
     for (const row of saved) { try { runtime.register({...row,secretEnv:row.secretEnv,enabled:false,status:'registered'}); } catch {} }
