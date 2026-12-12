@@ -19,7 +19,7 @@ function buildListingPlans(){
  const plans=[];
  for(const tier of ['basic','plus','pro']){
   const model=$('plan-'+tier+'-model').value,currency=$('plan-'+tier+'-currency').value;
-  const includedCalls=Number($('plan-'+tier+'-included').value||0),rawMax=$('plan-'+tier+'-max').value.trim(),maxCalls=rawMax?Number(rawMax):null;
+  const includedCalls=model==='per_call'?0:Number($('plan-'+tier+'-included').value||0),rawMax=$('plan-'+tier+'-max').value.trim(),maxCalls=rawMax?Number(rawMax):null;
   const perCallPriceMinor=Number($('plan-'+tier+'-percall').value||0),overageEnabled=$('plan-'+tier+'-overage-on').checked,overagePriceMinor=Number($('plan-'+tier+'-overage').value||0);
   for(const interval of ['month','year']){
    const priceMinor=Number($('plan-'+tier+'-'+interval).value||0);
@@ -34,8 +34,8 @@ function buildListingPlans(){
 }
 $('api-form').onsubmit=async e=>{e.preventDefault();try{
  const openApiDocument=JSON.parse($('openapi').value),privacyDeclaration=JSON.parse($('privacy').value);
- const created=await api('/api/v1/publisher/apis',{method:'POST',body:JSON.stringify({slug:$('slug').value,name:$('api-name').value,category:$('category').value,description:$('description').value,baseUrl:$('base-url').value,healthCheckUrl:$('health-url').value,openApiDocument,upstreamAuthRef:$('secret-ref').value,rateLimitPerMinute:Number($('rate-limit').value),timeoutMs:Number($('timeout').value),privacyDeclaration})});
  const plans=buildListingPlans();
+ const created=await api('/api/v1/publisher/apis',{method:'POST',body:JSON.stringify({slug:$('slug').value,name:$('api-name').value,category:$('category').value,description:$('description').value,baseUrl:$('base-url').value,healthCheckUrl:$('health-url').value,openApiDocument,upstreamAuthRef:$('secret-ref').value,rateLimitPerMinute:Number($('rate-limit').value),timeoutMs:Number($('timeout').value),privacyDeclaration})});
  await api('/api/v1/publisher/apis/'+created.id+'/plans',{method:'POST',body:JSON.stringify({plans})});
  notice('API listing and Basic, Plus, Pro monthly/yearly packages submitted for review.');e.target.reset();await load();
 }catch(e){notice(e instanceof SyntaxError?'OpenAPI and privacy declaration must be valid JSON.':e.message)}};
