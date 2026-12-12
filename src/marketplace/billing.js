@@ -91,3 +91,10 @@ export function buildUsageLedgerPostings({walletId,sellerId,platformId,amountMin
  if(totalDebit!==amount||totalCredit!==amount)throw new Error('Marketplace usage ledger postings are not balanced');
  return postings;
 }
+
+/** Calculate owner funds available for a new payout request, excluding requests not yet reserved in the ledger. */
+export function calculatePayoutRequestAvailability(balanceMinor,pendingRequestedMinor) {
+ const balance=BigInt(balanceMinor),pending=BigInt(pendingRequestedMinor);
+ if(balance<0n||pending<0n)throw new Error('Payout balances cannot be negative');
+ return balance>pending?balance-pending:0n;
+}
