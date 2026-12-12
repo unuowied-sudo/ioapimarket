@@ -1646,7 +1646,7 @@ app.post('/api/v1/admin/marketplace-refunds/:usageId/resolve',{schema:{body:{typ
  try{
   await client.query('BEGIN');
   const job=(await client.query("SELECT usage_id,status FROM marketplace_call_refund_jobs WHERE usage_id=$1 FOR UPDATE",[req.params.usageId])).rows[0];
-  if(!job||!['awaiting_result','manual_review'].includes(job.status)){await client.query('ROLLBACK');return reply.code(409).send({error:'Refund job is not awaiting manual review'});}
+  if(!job||job.status!=='manual_review'){await client.query('ROLLBACK');return reply.code(409).send({error:'Only failed refunds escalated to manual review can be resolved'});}
   const status=req.body.decision==='refund'?'pending':'not_required';
   await client.query("UPDATE marketplace_call_refund_jobs SET status=$1,attempts=0,next_attempt_at=now(),last_error=$2,updated_at=now() WHERE usage_id=$3",[status,'Admin review: '+req.body.note,job.usage_id]);
   await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.marketplace_refund_reviewed','marketplace_call_refund',$2,$3::jsonb)",[req.user.id,job.usage_id,JSON.stringify({decision:req.body.decision,note:req.body.note})]);
