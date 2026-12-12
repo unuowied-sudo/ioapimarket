@@ -1246,12 +1246,15 @@ app.post('/api/v1/owner/payout-destinations',{schema:{body:{type:'object',additi
 app.get('/api/v1/owner/finance',async(req,reply)=>{
  if(req.user.role!=='owner')return reply.code(403).send({error:'Owner role required'});
  const profile=(await pool.query("SELECT legal_name,email,entity_type,company_name,nib,npwp_company,ahu_registration_number,registered_address,payout_kyc_status,merchant_verification_status FROM marketplace_owner_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0]||null;
- const balance=await getBillingBalance(pool,{type:'owner_payable',ownerRef:req.user.id});
+ const balance=await getBillingBalance(pool,{type:'owner_payable',ownerRef:req.user.id,currency:'IDR'});
+ const currencyRows=(await pool.query("SELECT DISTINCT currency FROM marketplace_billing_accounts WHERE account_type='owner_payable' AND owner_ref=$1 ORDER BY currency",[req.user.id])).rows;
+ const balances={};for(const item of currencyRows)balances[item.currency]=await getBillingBalance(pool,{type:'owner_payable',ownerRef:req.user.id,currency:item.currency});
+ if(!Object.hasOwn(balances,'IDR'))balances.IDR=balance;
  const destinations=(await pool.query("SELECT id,bank_code,account_name,account_last4,status,is_default,created_at FROM marketplace_payout_destinations WHERE beneficiary_type='owner' AND beneficiary_id=$1 ORDER BY created_at DESC",[req.user.id])).rows;
  const payouts=(await pool.query("SELECT id,amount_minor,currency,status,provider_reference,requested_at,processed_at,failure_code FROM marketplace_payout_requests WHERE beneficiary_type='owner' AND beneficiary_id=$1 ORDER BY requested_at DESC LIMIT 50",[req.user.id])).rows;
  const settlementAccounts=(await pool.query("SELECT id,provider,payout_method,account_label,settlement_currency,eligibility_status,verification_status,verified_at FROM marketplace_owner_settlement_accounts WHERE owner_user_id=$1 ORDER BY created_at DESC",[req.user.id])).rows;
  const settlements=(await pool.query("SELECT id,provider,external_payout_reference,gross_amount_minor,fee_amount_minor,net_amount_minor,currency,status,settled_at,bank_statement_reference FROM marketplace_owner_settlement_records WHERE owner_user_id=$1 ORDER BY created_at DESC LIMIT 50",[req.user.id])).rows;
- return {profile,availableBalanceMinor:balance,currency:'IDR',destinations,payouts,settlementAccounts,settlements};
+ return {profile,availableBalanceMinor:balance,currency:'IDR',balances,destinations,payouts,settlementAccounts,settlements};
 });
 app.post('/api/v1/owner/payouts',{schema:{body:{type:'object',additionalProperties:false,required:['destinationId','amountIdr'],properties:{destinationId:{type:'string',format:'uuid'},amountIdr:{type:'integer',minimum:10000,maximum:1000000000}}}}},async(req,reply)=>{
  if(req.user.role!=='owner')return reply.code(403).send({error:'Owner role required'});
