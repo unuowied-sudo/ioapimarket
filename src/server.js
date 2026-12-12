@@ -24,7 +24,7 @@ import { calculatePerformance, validateMetricInput } from './analytics/performan
 import { verifyBridgeSignature, validateTelegramBridgeEvent, payloadHash } from './integrations/telegram-bridge.js';
 import { validateClaimRequest, validatePublishResult, deriveClaimToken } from './integrations/telegram-dispatch.js';
 import { openApiTools, callOpenApiTool, validateOpenApiToolArgs } from './marketplace/buyer-mcp.js';
-import { encryptBankAccount, bankAccountFingerprint, ensureBillingAccount, postBalancedTransaction, getBillingBalance, verifyXenditCallbackToken, validateXenditPaymentSessionEvent } from './marketplace/billing.js';
+import { encryptBankAccount, bankAccountFingerprint, ensureBillingAccount, postBalancedTransaction, getBillingBalance, buildUsageLedgerPostings, verifyXenditCallbackToken, validateXenditPaymentSessionEvent } from './marketplace/billing.js';
 import { createPayPalOrder, capturePayPalOrder, verifyBep20Payment, verifySolanaPayment, uniqueStablecoinAmount } from './marketplace/alternative-payments.js';
 import { calculateRevenueSplit, subscriptionExpiry, decideUsageCharge } from './marketplace/purchases.js';
 import { verifyLemonSqueezyWebhook, verifyWiseWebhook, providerWebhookPayloadHash, settlementEventIdentity } from './integrations/settlement-webhooks.js';
@@ -554,8 +554,7 @@ app.post('/mcp/v1',async(req,reply)=>{
     if(balance<charge){await reservation.query('ROLLBACK');return {jsonrpc:'2.0',id,error:{code:-32004,message:'Insufficient wallet balance for this paid call',requiredMinor:charge.toString(),currency}};}
     const bps=Number.parseInt(process.env.MARKETPLACE_COMMISSION_BPS||'1500',10);
     const split=calculateRevenueSplit(charge,bps);
-    const postings=[{accountId:walletId,debit:charge.toString()},{accountId:sellerId,credit:split.developerEarningMinor}];
-    if(BigInt(split.platformFeeMinor)>0n)postings.push({accountId:platformId,credit:split.platformFeeMinor});
+    const postings=buildUsageLedgerPostings({walletId,sellerId,platformId,amountMinor:charge.toString(),platformFeeMinor:split.platformFeeMinor,developerEarningMinor:split.developerEarningMinor,direction:'charge'});
     await postBalancedTransaction(reservation,{idempotencyKey:'marketplace-call:'+usageId,source:'marketplace_call_usage',description:'Marketplace paid Skill call '+tool.listingSlug,metadata:{listingId:tool.listingId,customerId:key.customer_id,toolName:name,chargeModel:ent.charge_model},postings});
     chargeContext={amount:charge.toString(),walletId,sellerId,platformId,developerEarningMinor:split.developerEarningMinor,platformFeeMinor:split.platformFeeMinor,currency,usageId};
    }
@@ -577,8 +576,7 @@ app.post('/mcp/v1',async(req,reply)=>{
     const refund=await pool.connect();
     try{
      await refund.query('BEGIN');
-     const postings=[{accountId:chargeContext.walletId,credit:chargeContext.amount},{accountId:chargeContext.sellerId,debit:chargeContext.developerEarningMinor}];
-     if(BigInt(chargeContext.platformFeeMinor)>0n)postings.push({accountId:chargeContext.platformId,debit:chargeContext.platformFeeMinor});
+     const postings=buildUsageLedgerPostings({...chargeContext,direction:'refund'});
      await postBalancedTransaction(refund,{idempotencyKey:'marketplace-call-refund:'+chargeContext.usageId,source:'marketplace_call_refund',description:'Refund failed marketplace Skill call',metadata:{usageId:chargeContext.usageId},postings});
      await refund.query('COMMIT');
     }catch(error){await refund.query('ROLLBACK');req.log.error({err:error,usageId:chargeContext.usageId},'Marketplace call refund failed');}
