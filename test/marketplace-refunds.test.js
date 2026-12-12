@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { processDueMarketplaceRefunds } from '../src/marketplace/refunds.js';
 
-function fakePool({ failPosting = false } = {}) {
+function fakePool({ failPosting = false, noPendingJobs = false } = {}) {
   const calls = [];
   let selected = false;
   const job = {
@@ -18,7 +18,7 @@ function fakePool({ failPosting = false } = {}) {
     async query(sql, params = []) {
       calls.push({ sql, params });
       if (sql.includes("SELECT * FROM marketplace_call_refund_jobs")) {
-        if (selected) return { rows: [] };
+        if (noPendingJobs || selected) return { rows: [] };
         selected = true;
         return { rows: [job] };
       }
@@ -64,7 +64,7 @@ test('refund worker rolls back and schedules retry when ledger posting fails', a
 
 
 test('stale charged calls with an unknown upstream outcome are escalated, never auto-refunded', async () => {
-  const pool = fakePool();
+  const pool = fakePool({ noPendingJobs: true });
   const result = await processDueMarketplaceRefunds(pool, { error() {} }, { limit: 1 });
   const sweep = pool.calls.find(call => call.poolQuery && call.sql.includes("SET status='manual_review'"));
   assert.ok(sweep, 'worker must sweep stale awaiting_result jobs');
