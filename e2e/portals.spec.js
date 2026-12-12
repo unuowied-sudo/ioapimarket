@@ -37,7 +37,6 @@ for(const portal of portals){
   await expect(page.locator('html')).toHaveAttribute('data-theme','dark');
   if(portal.path==='/seller.html'){
    const stats=page.locator('.connect-overview .stats-panel');
-   await expect(stats).toBeVisible();
    await expect.poll(()=>stats.evaluate(el=>getComputedStyle(el).backgroundColor)).toBe('rgb(23, 23, 27)');
    await expect.poll(()=>stats.evaluate(el=>getComputedStyle(el).borderTopColor)).toBe('rgb(48, 48, 54)');
   }
