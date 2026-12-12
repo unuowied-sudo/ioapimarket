@@ -14,9 +14,10 @@
     }
     function statusPill(status) { return '<span class="status">' + esc(String(status).replaceAll('_',' ')) + '</span>'; }
     async function loadWorkspace() {
-      const [overview, campaigns, channels, contentDrafts, researchItems, analytics] = await Promise.all([
-        api('/api/v1/overview'), api('/api/v1/campaigns'), api('/api/v1/marketing/channels'), api('/api/v1/content/drafts'), api('/api/v1/research/communities'), api('/api/v1/analytics/summary')
+      const [overview, campaigns, channels, contentDrafts, researchItems, analytics, mcpData] = await Promise.all([
+        api('/api/v1/overview'), api('/api/v1/campaigns'), api('/api/v1/marketing/channels'), api('/api/v1/content/drafts'), api('/api/v1/research/communities'), api('/api/v1/analytics/summary'), api('/api/v1/mcp/connections')
       ]);
+      await loadMcpWorkspace(mcpData.items);
       $('mcps').textContent = overview.mcpConnections;
       $('drafts').textContent = overview.campaigns.drafts;
       $('approvals').textContent = overview.campaigns.pendingApproval;
@@ -28,6 +29,48 @@
       renderAnalytics(analytics.byCurrency, campaigns.items);
       const selectedCampaign = $('metric-campaign').value;
       if (selectedCampaign) { const history = await api('/api/v1/campaigns/' + encodeURIComponent(selectedCampaign) + '/metrics'); renderMetricHistory(history.items); } else { $('metric-history').innerHTML = '<p class="muted small">Create a campaign to start tracking performance.</p>'; }
+    }
+    async function loadMcpWorkspace(connections) {
+      const permissionSets = await Promise.all(connections.map(async item => {
+        if (!['owner','admin'].includes(currentUser.role)) return [item.id,{}];
+        try { const result = await api('/api/v1/mcp/connections/' + encodeURIComponent(item.id) + '/permissions'); return [item.id,Object.fromEntries(result.items.map(x => [x.tool_name,x]))]; }
+        catch { return [item.id,{}]; }
+      }));
+      const permissions = Object.fromEntries(permissionSets);
+      renderMcpConnections(connections,permissions);
+      $('mcp-create-card').classList.toggle('hidden',!['owner','admin'].includes(currentUser.role));
+      $('mcp-approvals-card').classList.toggle('hidden',!['owner','admin'].includes(currentUser.role));
+      if (['owner','admin'].includes(currentUser.role)) await loadMcpApprovals();
+      else $('mcp-approvals').innerHTML = '<p class="muted small">Approval review is restricted to administrators.</p>';
+    }
+    function renderMcpConnections(items,permissions) {
+      $('mcp-connections').innerHTML = items.length ? items.map(connection => {
+        const tools = (connection.tools || []).length ? (connection.tools || []).map(tool => {
+          const permission = permissions[connection.id]?.[tool.name];
+          const selected = permission?.permission || 'read';
+          const approval = permission ? permission.requires_approval !== false : true;
+          const admin = ['owner','admin'].includes(currentUser.role);
+          const canCall = currentUser.role !== 'viewer';
+          return '<article class="item"><div class="row"><strong>' + esc(tool.name) + '</strong>' + statusPill(permission ? selected : 'not_configured') + '</div><p class="muted small">' + esc(tool.description || 'No description supplied by MCP server') + '</p>' +
+            (admin ? '<div class="form-grid"><div><label>Permission</label><select data-mcp-permission="' + esc(tool.name) + '" data-connection="' + esc(connection.id) + '">' + ['read','draft','publish','admin'].map(x => '<option value="' + x + '"' + (selected === x ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div><div class="check"><label><input type="checkbox" data-mcp-approval="' + esc(tool.name) + '" data-connection="' + esc(connection.id) + '"' + (approval ? ' checked' : '') + '> Require approval</label></div></div><div class="actions"><button class="secondary" data-mcp-action="permission" data-connection="' + esc(connection.id) + '" data-tool="' + esc(tool.name) + '">Save permission</button></div>' : '') +
+            (canCall ? '<label>Tool arguments (JSON object)</label><textarea data-mcp-args="' + esc(tool.name) + '" data-connection="' + esc(connection.id) + '" rows="3">{}</textarea><div class="actions"><button data-mcp-action="call" data-connection="' + esc(connection.id) + '" data-tool="' + esc(tool.name) + '">Request tool execution</button></div>' : '') +
+            '</article>';
+        }).join('') : '<p class="muted small">Connected server has not exposed any tools yet.</p>';
+        const admin = ['owner','admin'].includes(currentUser.role);
+        return '<article class="item"><div class="row"><strong>' + esc(connection.name) + '</strong>' + statusPill(connection.status) + '</div><p class="muted small">' + esc(connection.endpoint) + '</p><p class="muted small">' + (connection.hasSecretReference ? 'Server-side secret reference configured' : 'No secret reference') + ' · ' + esc((connection.tools || []).length) + ' tools</p>' +
+          (admin ? '<div class="actions">' + (connection.enabled ? '<button class="secondary" data-mcp-action="disconnect" data-connection="' + esc(connection.id) + '">Disconnect</button>' : '<button data-mcp-action="connect" data-connection="' + esc(connection.id) + '">Connect & discover tools</button>') + '<button class="danger" data-mcp-action="delete" data-connection="' + esc(connection.id) + '">Delete</button></div>' : '') +
+          '<div class="stack">' + tools + '</div></article>';
+      }).join('') : '<p class="muted small">No MCP connections registered yet.</p>';
+    }
+    async function loadMcpApprovals() {
+      const status = $('mcp-approval-status').value;
+      const result = await api('/api/v1/mcp/approvals?status=' + encodeURIComponent(status));
+      renderMcpApprovals(result.items);
+    }
+    function renderMcpApprovals(items) {
+      $('mcp-approvals').innerHTML = items.length ? items.map(item => '<article class="item"><div class="row"><strong>' + esc(item.tool_name) + '</strong>' + statusPill(item.status) + '</div><p class="muted small">' + esc(item.requester_email) + ' · ' + esc(item.permission) + ' · ' + esc(item.created_at) + '</p><pre class="small">' + esc(JSON.stringify(item.arguments,null,2)) + '</pre>' +
+        (item.status === 'pending' ? '<div class="actions"><button data-approval-action="approved" data-id="' + esc(item.id) + '">Approve</button><button class="danger" data-approval-action="rejected" data-id="' + esc(item.id) + '">Reject</button></div>' : '') +
+        (item.status === 'approved' ? '<div class="actions"><button data-approval-action="execute" data-id="' + esc(item.id) + '">Execute approved tool</button></div>' : '') + '</article>').join('') : '<p class="muted small">No approvals in this queue.</p>';
     }
     function renderAnalytics(rows, campaigns) {
       const allowed = campaigns.filter(x => x.created_by === currentUser.id || ['owner','admin'].includes(currentUser.role));
@@ -76,6 +119,8 @@
       $('logout').classList.remove('hidden');
       $('session-state').textContent = user.email + ' · ' + user.role;
       if (!['owner','admin'].includes(user.role)) $('channel-card').classList.add('hidden');
+      if (!['owner','admin'].includes(user.role)) $('mcp-create-card').classList.add('hidden');
+      if (!['owner','admin'].includes(user.role)) $('mcp-approvals-card').classList.add('hidden');
       if (user.role === 'viewer') $('campaign-form-card').classList.add('hidden');
     }
     $('login').addEventListener('click', async () => {
@@ -94,6 +139,48 @@
       $('workspace').classList.add('hidden'); $('login-card').classList.remove('hidden');
       $('logout').classList.add('hidden'); $('session-state').textContent = 'Not connected';
       $('password').value = '';
+    });
+    $('mcp-create-form').addEventListener('submit',async event=>{
+      event.preventDefault();
+      try {
+        await api('/api/v1/mcp/connections',{method:'POST',body:JSON.stringify({name:$('mcp-name').value,transport:$('mcp-transport').value,endpoint:$('mcp-endpoint').value,secretEnv:$('mcp-secret').value || undefined})});
+        $('mcp-create-form').reset(); await loadWorkspace(); $('message').textContent='MCP connection registered. Connect it to discover tools.';
+      } catch(error){$('message').textContent=error.message;}
+    });
+    $('mcp-refresh').addEventListener('click',async()=>{try{await loadWorkspace();$('message').textContent='MCP registry refreshed.';}catch(error){$('message').textContent=error.message;}});
+    $('mcp-connections').addEventListener('click',async event=>{
+      const button=event.target.closest('button[data-mcp-action]');if(!button)return;
+      const action=button.dataset.mcpAction,id=button.dataset.connection,tool=button.dataset.tool;
+      try{
+        if(action==='connect')await api('/api/v1/mcp/connections/'+encodeURIComponent(id)+'/connect',{method:'POST',body:'{}'});
+        if(action==='disconnect')await api('/api/v1/mcp/connections/'+encodeURIComponent(id)+'/disconnect',{method:'POST',body:'{}'});
+        if(action==='delete'&&!confirm('Delete this MCP connection and its saved permissions?'))return;
+        if(action==='delete')await api('/api/v1/mcp/connections/'+encodeURIComponent(id),{method:'DELETE'});
+        if(action==='permission'){
+          const select=$('mcp-connections').querySelector('select[data-mcp-permission="'+CSS.escape(tool)+'"][data-connection="'+CSS.escape(id)+'"]');
+          const checkbox=$('mcp-connections').querySelector('input[data-mcp-approval="'+CSS.escape(tool)+'"][data-connection="'+CSS.escape(id)+'"]');
+          await api('/api/v1/mcp/connections/'+encodeURIComponent(id)+'/permissions/'+encodeURIComponent(tool),{method:'PUT',body:JSON.stringify({permission:select.value,requiresApproval:checkbox.checked})});
+        }
+        if(action==='call'){
+          const area=$('mcp-connections').querySelector('textarea[data-mcp-args="'+CSS.escape(tool)+'"][data-connection="'+CSS.escape(id)+'"]');
+          let args;try{args=JSON.parse(area.value);}catch{throw new Error('Tool arguments must be valid JSON.');}
+          if(!args||typeof args!=='object'||Array.isArray(args))throw new Error('Tool arguments must be a JSON object.');
+          const result=await api('/api/v1/mcp/connections/'+encodeURIComponent(id)+'/tools/'+encodeURIComponent(tool)+'/call',{method:'POST',body:JSON.stringify({arguments:args})});
+          $('message').textContent=result.approval?'Tool request queued for human approval.':'Tool executed. Check the returned response in the API client or server log.';
+        } else $('message').textContent='MCP action completed.';
+        await loadWorkspace();
+      }catch(error){$('message').textContent=error.message;}
+    });
+    $('mcp-approval-refresh').addEventListener('click',async()=>{try{await loadMcpApprovals();}catch(error){$('message').textContent=error.message;}});
+    $('mcp-approval-status').addEventListener('change',async()=>{try{await loadMcpApprovals();}catch(error){$('message').textContent=error.message;}});
+    $('mcp-approvals').addEventListener('click',async event=>{
+      const button=event.target.closest('button[data-approval-action]');if(!button)return;
+      const action=button.dataset.approvalAction,id=button.dataset.id;
+      try{
+        if(action==='approved'||action==='rejected')await api('/api/v1/mcp/approvals/'+encodeURIComponent(id)+'/review',{method:'POST',body:JSON.stringify({decision:action})});
+        if(action==='execute')await api('/api/v1/mcp/approvals/'+encodeURIComponent(id)+'/execute',{method:'POST',body:'{}'});
+        await loadMcpApprovals();$('message').textContent=action==='execute'?'Approved MCP tool execution completed.':'Approval decision saved.';
+      }catch(error){$('message').textContent=error.message;}
     });
     $('campaign-form').addEventListener('submit', async event => {
       event.preventDefault();
