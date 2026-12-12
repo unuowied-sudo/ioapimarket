@@ -268,6 +268,12 @@ html[data-theme="dark"] .mcp-secret-row code{background:#09090b;border-color:#1e
 html[data-theme="dark"] .mcp-key-item{border-color:#303036}
 @media(max-width:560px){.mcp-key-form{align-items:stretch;flex-direction:column}.mcp-key-form button{width:100%}.mcp-secret-row{align-items:stretch;flex-direction:column}.mcp-secret-row button{width:100%}}
 
+
+.mcp-endpoint-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 0}
+.mcp-endpoint-row code{overflow-wrap:anywhere;font-size:10px}
+.mcp-endpoint-row button{flex:none;padding:6px 9px;font-size:10px}
+@media(max-width:560px){.mcp-endpoint-row{align-items:flex-start;flex-direction:column}.mcp-endpoint-row button{width:100%}}
+
 </style>
 </head>
 <body>
@@ -329,7 +335,8 @@ html[data-theme="dark"] .mcp-key-item{border-color:#303036}
     </div>
     <div class="mcp-key-list-head"><strong>Your MCP keys</strong><span class="muted small">Manage access</span></div>
     <div id="mcp-key-list" class="stack compact-stack"><div class="muted small">Loading MCP keys…</div></div>
-    <div class="muted small">MCP endpoint: <code id="mcp-endpoint"></code></div>
+    <div class="mcp-endpoint-row"><div><strong>Remote MCP endpoint</strong><div class="muted small"><code id="mcp-endpoint"></code></div></div><button type="button" class="secondary" id="mcp-endpoint-copy">Copy URL</button></div>
+    <p class="muted small">For other MCP clients that support remote Streamable HTTP, use this URL with the header <code>Authorization: Bearer YOUR_API_KEY</code>.</p>
    </section>
   </div>
  </section>
