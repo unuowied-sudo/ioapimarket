@@ -644,14 +644,20 @@ app.post('/api/v1/publisher/apis/:id/plans',{schema:{body:{type:'object',additio
  if(!listing)return reply.code(404).send({error:'API listing not found for this seller'});
  const plans=req.body.plans;
  const seen=new Set();
+ if(plans.length!==6)return reply.code(400).send({error:'Configure exactly six plans: Basic, Plus and Pro with monthly and yearly billing.'});
+ const tierModels=new Map();
  for(const p of plans){
   const key=[p.tier,p.billingInterval,p.chargeModel].join(':');
   if(seen.has(key))return reply.code(400).send({error:'Duplicate plan tier, interval and charge model'});seen.add(key);
+  const prior=tierModels.get(p.tier);
+  if(prior&&(prior.model!==p.chargeModel||prior.currency!==p.currency))return reply.code(400).send({error:'Monthly and yearly plans in each tier must use the same charge model and currency.'});
+  tierModels.set(p.tier,{model:p.chargeModel,currency:p.currency});
   if(p.chargeModel==='per_skill'&&p.priceMinor<=0)return reply.code(400).send({error:'Per-skill plans require a positive subscription price'});
   if(p.chargeModel==='per_call'&&p.perCallPriceMinor<=0)return reply.code(400).send({error:'Per-call plans require a positive per-call price'});
   if(p.maxCalls!==null&&p.maxCalls<p.includedCalls)return reply.code(400).send({error:'Maximum calls cannot be lower than included calls'});
   if(p.overageEnabled&&p.overagePriceMinor<=0)return reply.code(400).send({error:'Over-limit pricing must be positive when enabled'});
  }
+ if(!['basic','plus','pro'].every(t=>tierModels.has(t))||!['basic','plus','pro'].every(t=>['month','year'].every(interval=>plans.some(p=>p.tier===t&&p.billingInterval===interval))))return reply.code(400).send({error:'Each Basic, Plus and Pro tier must include monthly and yearly plans.'});
  const client=await pool.connect();
  try{
   await client.query('BEGIN');
