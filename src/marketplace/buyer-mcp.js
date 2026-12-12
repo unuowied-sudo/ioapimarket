@@ -34,6 +34,14 @@ export function openApiTools(listing) {
   return tools;
 }
 
+export function validateOpenApiToolArgs(tool,args={}) {
+  if(!args||typeof args!=='object'||Array.isArray(args))return {ok:false,error:'Tool arguments must be an object'};
+  const allowed=new Set(Object.keys(tool.inputSchema?.properties||{}));
+  if(Object.keys(args).some(key=>!allowed.has(key)))return {ok:false,error:'Unknown tool argument'};
+  if((tool.inputSchema?.required||[]).some(key=>!Object.hasOwn(args,key)))return {ok:false,error:'Missing required tool argument'};
+  return {ok:true};
+}
+
 export async function callOpenApiTool(listing, tool, args = {}) {
   const safeBase = await assertPublicEndpoint(listing.base_url, process.env.MARKETPLACE_UPSTREAM_ALLOWED_HOSTS || '');
   const path = tool.path.replace(/\{([^}]+)\}/g, (_, key) => {
