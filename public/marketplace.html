@@ -235,6 +235,12 @@ html[data-theme="dark"] .app-menu .menu-divider{background:#3f3f46!important}
 .app-header .inbox-menu>.inbox-trigger svg{width:23px!important;height:23px!important}
 @media(max-width:520px){.app-header .inbox-menu>.inbox-trigger{width:76px!important;min-width:76px!important;height:38px!important;min-height:38px!important}}
 
+
+.menu-account-type{display:flex;align-items:center;gap:9px;min-height:38px;padding:8px 11px;margin:0 0 4px;border-radius:9px;background:#eff6ff;color:#1d4ed8;font-size:13px;font-weight:650}
+.menu-account-dot{width:8px;height:8px;border-radius:50%;background:#2563eb;flex:none}
+html[data-theme="dark"] .menu-account-type{background:#172554;color:#bfdbfe}
+html[data-theme="dark"] .menu-account-dot{background:#60a5fa}
+
 </style>
 </head>
 <body>
@@ -244,7 +250,7 @@ html[data-theme="dark"] .app-menu .menu-divider{background:#3f3f46!important}
    <summary class="menu-trigger" aria-label="Open navigation menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></summary>
    <div class="menu-panel" role="menu">
     <div class="current-account hidden" id="current-account"><div class="current-account-label">Signed in as</div><div class="current-account-email" id="current-account-email"></div></div>
-    <a href="/">Admin</a><a href="/owner.html">Owner</a><a href="/seller.html">Seller</a><a href="/marketplace.html">Buyer</a>
+    <div class="menu-account-type" aria-label="Buyer account"><span class="menu-account-dot" aria-hidden="true"></span><span>Buyer account</span></div>
     <div class="menu-divider"></div>
     <button type="button" class="theme-toggle" id="theme-toggle" role="switch" aria-checked="false" aria-label="Switch to dark mode" title="Switch to dark mode"><span class="theme-mode-label">Appearance</span><span class="theme-switch-track"><span class="theme-icon theme-sun" aria-hidden="true">☀</span><span class="theme-icon theme-moon" aria-hidden="true">☾</span><span class="theme-switch-thumb"></span></span></button>
     <button type="button" id="logout" class="secondary hidden">Sign out</button>
