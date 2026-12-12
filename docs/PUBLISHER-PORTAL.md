@@ -152,3 +152,18 @@ Owner settlement accounts are registered independently from buyer checkout provi
 - Lemon Squeezy uses `X-Signature`: HMAC-SHA256 of the exact raw request body with the configured webhook signing secret.
 - Wise Platform uses `X-Signature-SHA256`: RSA-SHA256 of the exact raw request body, Base64 encoded, verified against Wise's published environment-specific public key. `X-Delivery-Id` is used for idempotency.
 - Verified events are stored as `manual_review` only. They do not automatically create revenue, mark bank settlement as paid, or change a payout status. Provider-specific payload semantics, merchant ownership and bank reconciliation must be validated before any accounting action.
+
+## Separate buyer payment rails
+
+Migration `018_alternative_wallet_payment_rails.sql` adds wallet payment intents independent from Xendit and from owner/developer payout settings.
+
+- **PayPal:** server creates an Orders v2 order and captures it server-to-server after payer approval. Wallet credit requires PayPal's capture response to be `COMPLETED`, with exact order reference, amount and USD currency. Never trust the browser redirect.
+- **USDT BEP-20:** buyer sends the exact unique amount to the configured BSC treasury address. Server checks BSC chain ID 56, verified token contract, recipient Transfer log, exact token units, successful receipt and configured confirmation depth.
+- **USDC Solana:** buyer sends the exact unique amount to the configured Solana treasury wallet. Server checks a finalized transaction, configured USDC mint, destination token-account owner and exact token balance delta.
+- **Wise transfer:** buyer transfers the exact IDR amount to the PT's receiving bank account and includes the generated reference. An independent admin confirms the matching bank statement before the wallet is credited. This is not a Wise API integration and does not require a Wise Business account for the PT to be onboarded as a sender.
+
+Each crypto intent includes a small unique fractional token amount beyond the displayed USD cents to reduce payment-claim races. Transaction hashes are unique across intents and cannot be claimed twice. Expired intents cannot be credited. Wallet balances remain currency-separated (USD and IDR).
+
+Configure all treasury addresses, RPC endpoints, token contracts/mints and PayPal credentials only in a secret manager. Use a dedicated treasury wallet, verify token contracts against the canonical network, and test on sandbox/testnet before production. The implementation does not hardcode token addresses or accept arbitrary RPC/contract values from buyers. No on-chain private key is stored or needed by this application.
+
+Provider security is intentionally not forced into one HMAC scheme: PayPal uses authenticated server-side Orders API capture; BSC and Solana payments are verified against chain state; Wise bank transfers require independent bank-statement review. HMAC is used only for providers whose documented webhook contract requires it.
