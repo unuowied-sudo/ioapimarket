@@ -7,8 +7,16 @@ export function calculateRevenueSplit(totalMinor,basisPoints=1500) {
 export function subscriptionExpiry(startedAt,billingInterval) {
  const start=new Date(startedAt);
  if(Number.isNaN(start.getTime())||!['month','year'].includes(billingInterval))throw new Error('Invalid subscription interval');
- const end=new Date(start);
- if(billingInterval==='month')end.setUTCMonth(end.getUTCMonth()+1);
- else end.setUTCFullYear(end.getUTCFullYear()+1);
+ const end=new Date(start),day=start.getUTCDate();
+ if(billingInterval==='month'){
+  const targetMonth=end.getUTCMonth()+1;
+  end.setUTCDate(1);end.setUTCMonth(targetMonth);
+  const lastDay=new Date(Date.UTC(end.getUTCFullYear(),end.getUTCMonth()+1,0)).getUTCDate();
+  end.setUTCDate(Math.min(day,lastDay));
+ }else{
+  const targetYear=end.getUTCFullYear()+1,month=end.getUTCMonth();
+  const lastDay=new Date(Date.UTC(targetYear,month+1,0)).getUTCDate();
+  end.setUTCFullYear(targetYear);end.setUTCDate(Math.min(day,lastDay));
+ }
  return end;
 }
