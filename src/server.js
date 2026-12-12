@@ -32,7 +32,7 @@ await app.register(cors, { origin(origin, cb) { if (!origin || origins.includes(
 await app.register(rateLimit, { max: 120, timeWindow: '1 minute' });
 await app.register(fastifyStatic, { root: path.resolve(here, '../public'), prefix: '/' });
 
-const publicApiPaths = new Set(['/api/v1/auth/login','/api/v1/integrations/telegram/events','/api/v1/integrations/telegram/campaigns/claim','/api/v1/integrations/telegram/campaigns/result','/api/v1/storefront/categories','/api/v1/storefront/apis','/api/v1/storefront/apis/popular','/api/v1/customers/register','/api/v1/customers/login','/api/v1/integrations/gateway/usage']);
+const publicApiPaths = new Set(['/api/v1/auth/login','/api/v1/integrations/telegram/events','/api/v1/integrations/telegram/campaigns/claim','/api/v1/integrations/telegram/campaigns/result','/api/v1/storefront/categories','/api/v1/storefront/apis','/api/v1/storefront/apis/popular','/api/v1/customers/register','/api/v1/customers/login','/api/v1/customers/logout','/api/v1/integrations/gateway/usage']);
 app.decorateRequest('user', null);
 app.addHook('onRequest', async (req,reply)=>{
  if(req.url==='/health'||!req.url.startsWith('/api/')||publicApiPaths.has(req.url.split('?')[0])||(req.method==='POST'&&/^\/api\/v1\/storefront\/apis\/[^/]+\/reviews$/.test(req.url.split('?')[0]))||(req.method==='GET'&&req.url.split('?')[0].startsWith('/api/v1/storefront/')))return;
@@ -184,6 +184,13 @@ app.post('/api/v1/storefront/apis/:slug/reviews',{schema:{body:{type:'object',ad
  await pool.query("INSERT INTO audit_events(action,resource_type,resource_id,metadata) VALUES('storefront.verified_review.upserted','api_customer_review',$1,$2::jsonb)",
  [rows[0].id,JSON.stringify({listingId:listing.id,rating:req.body.rating})]);
  return reply.code(201).send(rows[0]);
+});
+app.post('/api/v1/customers/logout',async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const match=/^Bearer\s+([A-Za-z0-9_-]{32,})$/i.exec(req.headers.authorization||'');
+ if(!match)return reply.code(401).send({error:'Customer authentication required'});
+ await pool.query("DELETE FROM marketplace_customer_sessions WHERE token_hash=$1",[hashToken(match[1])]);
+ return {success:true};
 });
 app.post('/api/v1/integrations/gateway/usage',async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
