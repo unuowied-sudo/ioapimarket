@@ -1095,7 +1095,12 @@ try {
  try{
   await client.query('BEGIN');
   const inserted=await client.query("INSERT INTO integration_webhook_events(source,event_id,event_type,payload_hash) VALUES('telegram',$1,$2,$3) ON CONFLICT(source,event_id) DO NOTHING RETURNING id",[req.body.eventId,req.body.type,payloadHash(req.body)]);
-  if(!inserted.rows[0]){await client.query('COMMIT');return {accepted:true,duplicate:true,eventId:req.body.eventId};}
+  if(!inserted.rows[0]){
+   const existing=(await client.query("SELECT payload_hash FROM integration_webhook_events WHERE source='telegram' AND event_id=$1",[req.body.eventId])).rows[0];
+   await client.query('COMMIT');
+   if(existing?.payload_hash!==payloadHash(req.body))return reply.code(409).send({error:'Event ID was already used with a different payload'});
+   return {accepted:true,duplicate:true,eventId:req.body.eventId};
+  }
   const campaign=(await client.query('SELECT id,created_by FROM campaigns WHERE id=$1',[req.body.campaignId])).rows[0];
   if(!campaign){await client.query('ROLLBACK');return reply.code(404).send({error:'Campaign not found'});}
   const m=req.body.metrics;
