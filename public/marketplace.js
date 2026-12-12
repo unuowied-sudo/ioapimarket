@@ -123,6 +123,7 @@ $('mcp-key-form').addEventListener('submit',async e=>{
  }catch(error){notice(error.message);}finally{button.disabled=false;}
 });
 $('mcp-key-copy').addEventListener('click',()=>copyText($('mcp-key-value').textContent,'MCP key'));
+$('mcp-endpoint-copy').addEventListener('click',()=>copyText($('mcp-endpoint').textContent,'MCP endpoint'));
 $('mcp-config-copy').addEventListener('click',()=>copyText($('mcp-config-json').textContent,'Claude Desktop configuration'));
 $('mcp-key-list').addEventListener('click',async e=>{
  const button=e.target.closest('[data-revoke-mcp-key]');if(!button)return;
