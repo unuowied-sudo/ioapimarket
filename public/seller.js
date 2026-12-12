@@ -15,7 +15,30 @@ async function restoreSeller(){try{const d=await api('/api/v1/auth/me');if(d.use
 $('logout').onclick=async()=>{try{await api('/api/v1/auth/logout',{method:'POST',body:'{}'})}catch{}token=null;user=null;$('workspace').classList.add('hidden');$('login-card').classList.remove('hidden');$('logout').classList.add('hidden');$('current-account').classList.add('hidden');$('current-account-email').textContent=''};
 $('refresh').onclick=()=>load().catch(e=>notice(e.message));
 $('profile-form').onsubmit=async e=>{e.preventDefault();try{const d=await api('/api/v1/publisher/profile',{method:'POST',body:JSON.stringify({legalName:$('legal-name').value,displayName:$('display-name').value,technicalEmail:$('technical-email').value,supportUrl:$('support-url').value||undefined,documentationUrl:$('docs-url').value||undefined})});notice('Developer profile saved. Verification: '+d.verification_status);await load()}catch(e){notice(e.message)}};
-$('api-form').onsubmit=async e=>{e.preventDefault();try{const openApiDocument=JSON.parse($('openapi').value),privacyDeclaration=JSON.parse($('privacy').value);await api('/api/v1/publisher/apis',{method:'POST',body:JSON.stringify({slug:$('slug').value,name:$('api-name').value,category:$('category').value,description:$('description').value,baseUrl:$('base-url').value,healthCheckUrl:$('health-url').value,openApiDocument,upstreamAuthRef:$('secret-ref').value,rateLimitPerMinute:Number($('rate-limit').value),timeoutMs:Number($('timeout').value),privacyDeclaration})});notice('API listing submitted for review.');e.target.reset();await load()}catch(e){notice(e instanceof SyntaxError?'OpenAPI and privacy declaration must be valid JSON.':e.message)}};
+function buildListingPlans(){
+ const plans=[];
+ for(const tier of ['basic','plus','pro']){
+  const model=$('plan-'+tier+'-model').value,currency=$('plan-'+tier+'-currency').value;
+  const includedCalls=Number($('plan-'+tier+'-included').value||0),rawMax=$('plan-'+tier+'-max').value.trim(),maxCalls=rawMax?Number(rawMax):null;
+  const perCallPriceMinor=Number($('plan-'+tier+'-percall').value||0),overageEnabled=$('plan-'+tier+'-overage-on').checked,overagePriceMinor=Number($('plan-'+tier+'-overage').value||0);
+  for(const interval of ['month','year']){
+   const priceMinor=Number($('plan-'+tier+'-'+interval).value||0);
+   if(model==='per_skill'&&priceMinor<=0)throw new Error(tier.toUpperCase()+' needs a positive monthly and yearly per-skill price.');
+   if(model==='per_call'&&perCallPriceMinor<=0)throw new Error(tier.toUpperCase()+' needs a positive per-call price.');
+   if(maxCalls!==null&&maxCalls<includedCalls)throw new Error(tier.toUpperCase()+' maximum calls cannot be below included calls.');
+   if(overageEnabled&&overagePriceMinor<=0)throw new Error(tier.toUpperCase()+' over-limit price must be positive.');
+   plans.push({tier,chargeModel:model,currency,billingInterval:interval,priceMinor:model==='per_skill'?priceMinor:0,includedCalls,maxCalls,perCallPriceMinor:model==='per_call'?perCallPriceMinor:0,overageEnabled,overagePriceMinor:model==='per_skill'&&overageEnabled?overagePriceMinor:0});
+  }
+ }
+ return plans;
+}
+$('api-form').onsubmit=async e=>{e.preventDefault();try{
+ const openApiDocument=JSON.parse($('openapi').value),privacyDeclaration=JSON.parse($('privacy').value);
+ const created=await api('/api/v1/publisher/apis',{method:'POST',body:JSON.stringify({slug:$('slug').value,name:$('api-name').value,category:$('category').value,description:$('description').value,baseUrl:$('base-url').value,healthCheckUrl:$('health-url').value,openApiDocument,upstreamAuthRef:$('secret-ref').value,rateLimitPerMinute:Number($('rate-limit').value),timeoutMs:Number($('timeout').value),privacyDeclaration})});
+ const plans=buildListingPlans();
+ await api('/api/v1/publisher/apis/'+created.id+'/plans',{method:'POST',body:JSON.stringify({plans})});
+ notice('API listing and Basic, Plus, Pro monthly/yearly packages submitted for review.');e.target.reset();await load();
+}catch(e){notice(e instanceof SyntaxError?'OpenAPI and privacy declaration must be valid JSON.':e.message)}};
 $('mcp-form').onsubmit=async e=>{e.preventDefault();const submit=e.target.querySelector('button[type="submit"],button:not([type])');if(submit){submit.disabled=true;submit.textContent='Connecting…'}try{const authType=$('mcp-auth-type').value;const bearerToken=$('mcp-token').value;if(authType==='bearer'&&!bearerToken)throw new Error('Enter the Bearer token for this MCP server.');const created=await api('/api/v1/publisher/mcp-servers',{method:'POST',body:JSON.stringify({name:$('mcp-name').value,endpoint:$('mcp-endpoint').value,authType,bearerToken:authType==='bearer'?bearerToken:undefined})});try{const result=await api('/api/v1/publisher/mcp-servers/'+created.id+'/test',{method:'POST',body:'{}'});notice('Connected successfully. '+result.toolCount+' tools discovered.');e.target.reset()}catch(connectError){notice('Connection saved, but handshake failed: '+connectError.message)}await load()}catch(e){notice(e.message)}finally{if(submit){submit.disabled=false;submit.textContent='Register MCP connection'}}};
 theme();
 const params=new URLSearchParams(location.search);if(params.get('login')==='success'){history.replaceState({},'',location.pathname);notice('Google sign-in successful.');}restoreSeller();
