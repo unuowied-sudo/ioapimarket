@@ -78,6 +78,11 @@ app.addHook('onRequest', async (req,reply)=>{
 });
 app.addHook('preHandler',async(req,reply)=>{
  const path=req.url.split('?')[0];
+ if(req.method==='POST' && path.startsWith('/api/v1/customers/') && !['/api/v1/customers/register','/api/v1/customers/login'].includes(path)){
+  const cookies=parseCookies(req.headers.cookie),csrf=cookies[csrfCookieName],supplied=req.headers['x-csrf-token'];
+  if(!csrf||!safeEqualText(csrf,String(supplied||''))||(req.headers.origin&&req.headers.origin!==publicUrl))
+   return reply.code(403).send({error:'CSRF validation failed'});
+ }
  if(!path.startsWith('/api/')||publicApiPaths.has(path)||path==='/api/v1/auth/me'||path==='/api/v1/auth/logout')return;
  const denial=roleAccessDenial({role:req.user?.role,method:req.method,path,canReadRegistry:canReadMcpRegistry(req.user?.role)});
  if(denial)return reply.code(403).send({error:denial});
@@ -147,20 +152,7 @@ app.post('/api/v1/auth/login',{config:{rateLimit:{max:5,timeWindow:'15 minutes'}
  await pool.query("INSERT INTO admin_sessions(user_id,token_hash,expires_at) VALUES($1,$2,now()+interval '12 hours')",[rows[0].id,hashToken(token)]);
  return {token,tokenType:'Bearer',expiresIn:43200,user:{id:rows[0].id,email:rows[0].email,role:rows[0].role}};
 });
-app.post('/api/v1/admin/sellers',{schema:{body:{type:'object',additionalProperties:false,required:['email','password','legalName','displayName','technicalEmail'],properties:{email:{type:'string',format:'email',maxLength:254},password:{type:'string',minLength:14,maxLength:256},legalName:{type:'string',minLength:2,maxLength:200},displayName:{type:'string',minLength:2,maxLength:120},technicalEmail:{type:'string',format:'email',maxLength:254}}}}},async(req,reply)=>{
- if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin role required'});
- if(!pool)return reply.code(503).send({error:'Database is required'});
- const passwordHash=await hashPassword(req.body.password);
- const client=await pool.connect();
- try{
-  await client.query('BEGIN');
-  const user=(await client.query("INSERT INTO admin_users(email,password_hash,role) VALUES(lower($1),$2,'seller') RETURNING id,email,role,created_at",[req.body.email.trim(),passwordHash])).rows[0];
-  const profile=(await client.query("INSERT INTO developer_profiles(owner_user_id,legal_name,display_name,technical_email) VALUES($1,$2,$3,lower($4)) RETURNING id,legal_name,display_name,technical_email,verification_status",[user.id,req.body.legalName.trim(),req.body.displayName.trim(),req.body.technicalEmail.trim()])).rows[0];
-  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'identity.seller_created','admin_user',$2,$3::jsonb)",[req.user.id,user.id,JSON.stringify({email:user.email,developerProfileId:profile.id})]);
-  await client.query('COMMIT');
-  return reply.code(201).send({user,profile});
- }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'A user or seller profile with this email already exists'});throw error;}finally{client.release();}
-});
+app.post('/api/v1/admin/sellers',async(req,reply)=>reply.code(410).send({error:'Password-based seller creation is disabled. Sellers must onboard through Google OAuth.'}));
 app.get('/api/v1/auth/me',async req=>({user:req.user}));
 app.post('/api/v1/auth/logout',async(req)=>{const m=/^Bearer\s+([A-Za-z0-9_-]{32,})$/i.exec(req.headers.authorization||'');if(m)await pool.query('DELETE FROM admin_sessions WHERE token_hash=$1',[hashToken(m[1])]);return{success:true};});
 app.get('/health', async () => ({ status:'ok', service:'ioapimarket-api', timestamp:new Date().toISOString() }));
@@ -178,8 +170,9 @@ app.get('/health/ready', async (req,reply) => {
 
 async function getMarketplaceCustomer(req) {
  const match=/^Bearer\s+([A-Za-z0-9_-]{32,})$/i.exec(req.headers.authorization||'');
- if(!match)return null;
- return (await pool.query("SELECT c.id,c.email,c.display_name FROM marketplace_customer_sessions s JOIN marketplace_customers c ON c.id=s.customer_id WHERE s.token_hash=$1 AND s.expires_at>now() AND c.is_active=true",[hashToken(match[1])])).rows[0] || null;
+ const token=match?.[1]||parseCookies(req.headers.cookie)[buyerCookieName];
+ if(!token)return null;
+ return (await pool.query("SELECT c.id,c.email,c.display_name FROM marketplace_customer_sessions s JOIN marketplace_customers c ON c.id=s.customer_id WHERE s.token_hash=$1 AND s.expires_at>now() AND c.is_active=true",[hashToken(token)])).rows[0] || null;
 }
 async function getBuyerApiKey(req) {
  const match=/^Bearer\s+(iom_live_[A-Za-z0-9_-]{32,})$/.exec(req.headers.authorization||'');
@@ -735,28 +728,8 @@ app.get('/api/v1/storefront/apis/:slug/reviews', async (req, reply) => {
   WHERE r.listing_id=$1 AND r.status='published' ORDER BY r.created_at DESC LIMIT $2 OFFSET $3`,[listing.id,limit,offset]);
  return {items:rows,limit,offset};
 });
-app.post('/api/v1/customers/register',{config:{rateLimit:{max:5,timeWindow:'1 hour'}},schema:{body:{type:'object',additionalProperties:false,required:['email','password','displayName'],properties:{
- email:{type:'string',format:'email',maxLength:254},password:{type:'string',minLength:14,maxLength:256},displayName:{type:'string',minLength:2,maxLength:80}
-}}}},async(req,reply)=>{
- if(!pool)return reply.code(503).send({error:'Database is required'});
- const passwordHash=await hashPassword(req.body.password);
- try{
-  const {rows}=await pool.query("INSERT INTO marketplace_customers(email,password_hash,display_name) VALUES(lower($1),$2,$3) RETURNING id,email,display_name",[req.body.email,passwordHash,req.body.displayName.trim()]);
-  const token=createSessionToken();
-  await pool.query("INSERT INTO marketplace_customer_sessions(customer_id,token_hash,expires_at) VALUES($1,$2,now()+interval '30 days')",[rows[0].id,hashToken(token)]);
-  return reply.code(201).send({token,tokenType:'Bearer',expiresIn:2592000,customer:rows[0]});
- }catch(e){if(e.code==='23505')return reply.code(409).send({error:'An account with this email already exists'});throw e;}
-});
-app.post('/api/v1/customers/login',{config:{rateLimit:{max:5,timeWindow:'15 minutes'}},schema:{body:{type:'object',additionalProperties:false,required:['email','password'],properties:{
- email:{type:'string',format:'email',maxLength:254},password:{type:'string',minLength:1,maxLength:256}
-}}}},async(req,reply)=>{
- if(!pool)return reply.code(503).send({error:'Database is required'});
- const {rows}=await pool.query("SELECT id,email,display_name,password_hash FROM marketplace_customers WHERE email=lower($1) AND is_active=true",[req.body.email]);
- if(!rows[0]||!(await verifyPassword(req.body.password,rows[0].password_hash)))return reply.code(401).send({error:'Invalid credentials'});
- const token=createSessionToken();
- await pool.query("INSERT INTO marketplace_customer_sessions(customer_id,token_hash,expires_at) VALUES($1,$2,now()+interval '30 days')",[rows[0].id,hashToken(token)]);
- return {token,tokenType:'Bearer',expiresIn:2592000,customer:{id:rows[0].id,email:rows[0].email,display_name:rows[0].display_name}};
-});
+app.post('/api/v1/customers/register',async(req,reply)=>reply.code(410).send({error:'Password-based buyer registration is disabled. Continue with Google.'}));
+app.post('/api/v1/customers/login',async(req,reply)=>reply.code(410).send({error:'Password-based buyer login is disabled. Continue with Google.'}));
 app.post('/api/v1/storefront/apis/:slug/reviews',{schema:{body:{type:'object',additionalProperties:false,required:['rating','title','body'],properties:{
  rating:{type:'integer',minimum:1,maximum:5},title:{type:'string',minLength:3,maxLength:120},body:{type:'string',minLength:10,maxLength:3000}
 }}}},async(req,reply)=>{
@@ -784,8 +757,10 @@ app.post('/api/v1/storefront/apis/:slug/reviews',{schema:{body:{type:'object',ad
 app.post('/api/v1/customers/logout',async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  const match=/^Bearer\s+([A-Za-z0-9_-]{32,})$/i.exec(req.headers.authorization||'');
- if(!match)return reply.code(401).send({error:'Customer authentication required'});
- await pool.query("DELETE FROM marketplace_customer_sessions WHERE token_hash=$1",[hashToken(match[1])]);
+ const token=match?.[1]||parseCookies(req.headers.cookie)[buyerCookieName];
+ if(!token)return reply.code(401).send({error:'Customer authentication required'});
+ await pool.query("DELETE FROM marketplace_customer_sessions WHERE token_hash=$1",[hashToken(token)]);
+ reply.header('Set-Cookie',[clearCookie(buyerCookieName),clearCookie(csrfCookieName,{httpOnly:false,sameSite:'Strict'})]);
  return {success:true};
 });
 app.post('/api/v1/integrations/gateway/usage',async(req,reply)=>{
