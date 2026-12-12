@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { pool, initDatabase } from './db.js';
 import { McpRuntime } from './mcp/runtime.js';
+import { encryptMcpCredential, decryptMcpCredential } from './mcp/credentials.js';
 import { validateRemoteEndpoint, validateSecretEnvName, assertPublicEndpoint } from './mcp/policy.js';
 import { hashPassword, verifyPassword, hashToken, createSessionToken } from './auth.js';
 import { randomSecret, sha256, buildGoogleAuthorizationUrl, exchangeGoogleCode, verifyGoogleIdToken, safeEqualText } from './auth/google-oauth.js';
@@ -36,7 +37,7 @@ const app = Fastify({
   redact: {
    paths: ['req.headers.authorization','req.headers.cookie','req.headers.x-callback-token',
     'req.headers.x-platform-signature','req.body.password','req.body.token','req.body.apiKey',
-    'req.body.secret','req.body.webhookSecret'],
+    'req.body.secret','req.body.bearerToken','req.body.webhookSecret'],
    censor: '[REDACTED]'
   }
  },
@@ -628,15 +629,898 @@ app.post('/api/v1/admin/seller-mcp-servers/:id/review',{schema:{body:{type:'obje
  await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'seller_mcp.reviewed','seller_mcp_server',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({decision:req.body.decision,notes:req.body.notes||null})]);
  return result.rows[0];
 });
-app.post('/api/v1/publisher/mcp-servers',{schema:{body:{type:'object',additionalProperties:false,required:['name','endpoint'],properties:{name:{type:'string',minLength:2,maxLength:120},endpoint:{type:'string',format:'uri',maxLength:2048},secretRef:{type:'string',pattern:'^MCP_SECRET_[A-Z0-9_]{1,64}$'}}}}},async(req,reply)=>{
+app.post('/api/v1/publisher/mcp-servers',{schema:{body:{type:'object',additionalProperties:false,required:['name','endpoint'],properties:{name:{type:'string',minLength:2,maxLength:120},endpoint:{type:'string',format:'uri',maxLength:2048},authType:{type:'string',enum:['none','bearer']},bearerToken:{type:'string',minLength:1,maxLength:8192},secretRef:{type:'string',pattern:'^MCP_SECRET_[A-Z0-9_]{1,64}
+app.get('/api/v1/publisher/mcp-servers',async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const {rows}=await pool.query("SELECT s.id,s.name,s.endpoint,s.status,s.discovered_tools,s.last_connected_at,s.last_error_code,s.created_at FROM seller_mcp_servers s JOIN developer_profiles d ON d.id=s.developer_id WHERE d.owner_user_id=$1 ORDER BY s.created_at DESC",[req.user.id]);
+ return {items:rows};
+});
+app.post('/api/v1/publisher/mcp-servers/:id/test',async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const server=(await pool.query("SELECT s.* FROM seller_mcp_servers s JOIN developer_profiles d ON d.id=s.developer_id WHERE s.id=$1 AND d.owner_user_id=$2",[req.params.id,req.user.id])).rows[0];
+ if(!server)return reply.code(404).send({error:'Seller MCP server not found'});
+ const connectionId='seller-mcp:'+server.id;
+ try {
+  let authToken=null;
+  if(server.credential_ciphertext){
+   try{authToken=decryptMcpCredential({ciphertext:server.credential_ciphertext,nonce:server.credential_nonce,tag:server.credential_tag,version:server.credential_version});}
+   catch(error){req.log.error({err:error,serverId:server.id},'MCP credential decryption failed');return reply.code(503).send({error:'MCP credential vault cannot decrypt this connection'});}
+  }
+  runtime.register({id:connectionId,name:server.name,transport:'streamable-http',endpoint:server.endpoint,secretEnv:server.secret_ref,authToken});
+  const connected=await runtime.connect(connectionId);
+  await pool.query("UPDATE seller_mcp_servers SET discovered_tools=$1::jsonb,last_connected_at=now(),last_error_code=NULL,updated_at=now() WHERE id=$2",[JSON.stringify(connected.tools),server.id]);
+  return {status:'connected',toolCount:connected.tools.length,tools:connected.tools};
+ } catch(error) {
+  await pool.query("UPDATE seller_mcp_servers SET last_error_code='MCP_CONNECTION_FAILED',updated_at=now() WHERE id=$1",[server.id]);
+  req.log.warn({err:error,serverId:server.id},'Seller MCP connection test failed');
+  return reply.code(502).send({error:'Could not connect to seller MCP server'});
+ }
+});
+app.get('/api/v1/storefront/categories', async (req, reply) => {
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const {rows}=await pool.query(`SELECT category,count(*)::int AS listing_count
+  FROM api_listings WHERE status='approved' GROUP BY category ORDER BY lower(category)`);
+ return {items:rows};
+});
+app.get('/api/v1/storefront/apis', async (req, reply) => {
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const q=String(req.query.q||'').trim().slice(0,120);
+ const category=String(req.query.category||'').trim().slice(0,80);
+ const sort=String(req.query.sort||'popular');
+ const orderBy={popular:'usage_count DESC,average_rating DESC',rating:'average_rating DESC,review_count DESC',newest:'published_at DESC',name:'lower(name) ASC'}[sort];
+ if(!orderBy)return reply.code(400).send({error:'Invalid sort option'});
+ const limit=Math.min(Math.max(Number.parseInt(req.query.limit||'24',10)||24,1),100);
+ const offset=Math.max(Number.parseInt(req.query.offset||'0',10)||0,0);
+ const {rows}=await pool.query(`SELECT l.id,l.slug,l.name,l.category,l.description,l.use_cases,l.icon_url,
+  p.model AS pricing_model,p.currency,p.unit_amount_minor,p.billing_interval,p.included_calls,p.price_per_call_minor,p.free_calls,
+  COALESCE(u.usage_count,0)::bigint AS usage_count,COALESCE(r.average_rating,0)::numeric(3,2) AS average_rating,
+  COALESCE(r.review_count,0)::int AS review_count,l.published_at
+  FROM api_listings l
+  LEFT JOIN LATERAL (SELECT model,currency,unit_amount_minor,billing_interval,included_calls,price_per_call_minor,free_calls
+   FROM api_listing_pricing WHERE listing_id=l.id AND is_active=true ORDER BY created_at DESC LIMIT 1) p ON true
+  LEFT JOIN (SELECT listing_id,sum(successful_calls)::bigint AS usage_count FROM api_listing_usage_daily
+   WHERE usage_date >= current_date-30 GROUP BY listing_id) u ON u.listing_id=l.id
+  LEFT JOIN (SELECT listing_id,avg(rating)::numeric(3,2) AS average_rating,count(*)::int AS review_count
+   FROM api_customer_reviews WHERE status='published' GROUP BY listing_id) r ON r.listing_id=l.id
+  WHERE l.status='approved' AND ($1='' OR l.category ILIKE $1) AND
+   ($2='' OR l.name ILIKE '%'||$2||'%' OR l.description ILIKE '%'||$2||'%')
+  ORDER BY ${orderBy} LIMIT $3 OFFSET $4`,[category,q,limit,offset]);
+ const total=(await pool.query(`SELECT count(*)::int AS total FROM api_listings WHERE status='approved'
+  AND ($1='' OR category ILIKE $1) AND ($2='' OR name ILIKE '%'||$2||'%' OR description ILIKE '%'||$2||'%')`,[category,q])).rows[0].total;
+ return {items:rows,total,limit,offset,sort};
+});
+app.get('/api/v1/storefront/apis/popular', async (req, reply) => {
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const limit=Math.min(Math.max(Number.parseInt(req.query.limit||'10',10)||10,1),50);
+ const {rows}=await pool.query(`SELECT l.id,l.slug,l.name,l.category,l.description,l.icon_url,
+  COALESCE(u.usage_count,0)::bigint AS usage_count,COALESCE(r.average_rating,0)::numeric(3,2) AS average_rating,
+  COALESCE(r.review_count,0)::int AS review_count
+  FROM api_listings l
+  LEFT JOIN (SELECT listing_id,sum(successful_calls)::bigint AS usage_count FROM api_listing_usage_daily
+   WHERE usage_date >= current_date-30 GROUP BY listing_id) u ON u.listing_id=l.id
+  LEFT JOIN (SELECT listing_id,avg(rating)::numeric(3,2) AS average_rating,count(*)::int AS review_count
+   FROM api_customer_reviews WHERE status='published' GROUP BY listing_id) r ON r.listing_id=l.id
+  WHERE l.status='approved' ORDER BY usage_count DESC,average_rating DESC,review_count DESC LIMIT $1`,[limit]);
+ return {items:rows,periodDays:30,ranking:'successful_api_calls_then_rating'};
+});
+app.get('/api/v1/storefront/apis/:slug', async (req, reply) => {
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const {rows}=await pool.query(`SELECT l.id,l.slug,l.name,l.category,l.description,l.use_cases,l.icon_url,
+  p.model AS pricing_model,p.currency,p.unit_amount_minor,p.billing_interval,p.included_calls,p.price_per_call_minor,p.free_calls,
+  COALESCE(r.average_rating,0)::numeric(3,2) AS average_rating,COALESCE(r.review_count,0)::int AS review_count,l.published_at
+  FROM api_listings l LEFT JOIN LATERAL (SELECT model,currency,unit_amount_minor,billing_interval,included_calls,price_per_call_minor,free_calls
+   FROM api_listing_pricing WHERE listing_id=l.id AND is_active=true ORDER BY created_at DESC LIMIT 1) p ON true
+  LEFT JOIN (SELECT listing_id,avg(rating)::numeric(3,2) AS average_rating,count(*)::int AS review_count
+   FROM api_customer_reviews WHERE status='published' GROUP BY listing_id) r ON r.listing_id=l.id
+  WHERE l.slug=$1 AND l.status='approved'`,[req.params.slug]);
+ if(!rows[0])return reply.code(404).send({error:'API listing not found'});
+ return rows[0];
+});
+app.get('/api/v1/storefront/apis/:slug/reviews', async (req, reply) => {
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const listing=(await pool.query("SELECT id FROM api_listings WHERE slug=$1 AND status='approved'",[req.params.slug])).rows[0];
+ if(!listing)return reply.code(404).send({error:'API listing not found'});
+ const limit=Math.min(Math.max(Number.parseInt(req.query.limit||'20',10)||20,1),100);
+ const offset=Math.max(Number.parseInt(req.query.offset||'0',10)||0,0);
+ const {rows}=await pool.query(`SELECT r.id,r.rating,r.title,r.body,r.created_at,c.display_name AS reviewer
+  FROM api_customer_reviews r JOIN marketplace_customers c ON c.id=r.customer_id
+  WHERE r.listing_id=$1 AND r.status='published' ORDER BY r.created_at DESC LIMIT $2 OFFSET $3`,[listing.id,limit,offset]);
+ return {items:rows,limit,offset};
+});
+app.post('/api/v1/customers/register',async(req,reply)=>reply.code(410).send({error:'Password-based buyer registration is disabled. Continue with Google.'}));
+app.post('/api/v1/customers/login',async(req,reply)=>reply.code(410).send({error:'Password-based buyer login is disabled. Continue with Google.'}));
+app.post('/api/v1/storefront/apis/:slug/reviews',{schema:{body:{type:'object',additionalProperties:false,required:['rating','title','body'],properties:{
+ rating:{type:'integer',minimum:1,maximum:5},title:{type:'string',minLength:3,maxLength:120},body:{type:'string',minLength:10,maxLength:3000}
+}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const token=parseCookies(req.headers.cookie)[buyerCookieName];
+ if(!token)return reply.code(401).send({error:'Customer authentication required'});
+ const customer=(await pool.query("SELECT c.id FROM marketplace_customer_sessions s JOIN marketplace_customers c ON c.id=s.customer_id WHERE s.token_hash=$1 AND s.expires_at>now() AND c.is_active=true",[hashToken(token)])).rows[0];
+ if(!customer)return reply.code(401).send({error:'Invalid or expired customer session'});
+ const listing=(await pool.query("SELECT id FROM api_listings WHERE slug=$1 AND status='approved'",[req.params.slug])).rows[0];
+ if(!listing)return reply.code(404).send({error:'API listing not found'});
+ const entitlement=(await pool.query(`SELECT e.id FROM api_purchase_entitlements e
+  JOIN marketplace_order_items oi ON oi.id=e.order_item_id
+  JOIN marketplace_orders o ON o.id=oi.order_id
+  WHERE e.customer_id=$1 AND e.listing_id=$2 AND e.status='active' AND o.status='paid' AND o.total_minor>0
+  ORDER BY e.granted_at DESC LIMIT 1`,[customer.id,listing.id])).rows[0];
+ if(!entitlement)return reply.code(403).send({error:'A verified paid purchase is required to review this API'});
+ const {rows}=await pool.query(`INSERT INTO api_customer_reviews(listing_id,customer_id,entitlement_id,rating,title,body)
+  VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(listing_id,customer_id) DO UPDATE SET
+  entitlement_id=EXCLUDED.entitlement_id,rating=EXCLUDED.rating,title=EXCLUDED.title,body=EXCLUDED.body,status='published',updated_at=now()
+  RETURNING id,rating,title,body,status,created_at`,[listing.id,customer.id,entitlement.id,req.body.rating,req.body.title.trim(),req.body.body.trim()]);
+ await pool.query("INSERT INTO audit_events(action,resource_type,resource_id,metadata) VALUES('storefront.verified_review.upserted','api_customer_review',$1,$2::jsonb)",
+ [rows[0].id,JSON.stringify({listingId:listing.id,rating:req.body.rating})]);
+ return reply.code(201).send(rows[0]);
+});
+app.post('/api/v1/customers/logout',async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const token=parseCookies(req.headers.cookie)[buyerCookieName];
+ if(!token)return reply.code(401).send({error:'Customer authentication required'});
+ await pool.query("DELETE FROM marketplace_customer_sessions WHERE token_hash=$1",[hashToken(token)]);
+ reply.header('Set-Cookie',[clearCookie(buyerCookieName),clearCookie(csrfCookieName,{httpOnly:false,sameSite:'Strict'})]);
+ return {success:true};
+});
+app.post('/api/v1/integrations/gateway/usage',async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const secret=process.env.MARKETPLACE_METERING_SECRET;
+ if(!secret)return reply.code(503).send({error:'Metering integration is not configured'});
+ const ts=String(req.headers['x-marketplace-timestamp']||''),sig=String(req.headers['x-marketplace-signature']||''),seconds=Number(ts);
+ if(!/^\d{10}$/.test(ts)||!Number.isSafeInteger(seconds)||Math.abs(Date.now()/1000-seconds)>300)return reply.code(401).send({error:'Invalid or expired event timestamp'});
+ const expected=createHmac('sha256',secret).update(ts+'.'+JSON.stringify(req.body)).digest('hex');
+ const supplied=Buffer.from(sig,'hex'),wanted=Buffer.from(expected,'hex');
+ if(supplied.length!==wanted.length||!timingSafeEqual(supplied,wanted))return reply.code(401).send({error:'Invalid event signature'});
+ const body=req.body||{};
+ if(typeof body.eventId!=='string'||body.eventId.length<8||body.eventId.length>128||typeof body.listingSlug!=='string'||
+  !['success','failure'].includes(body.outcome)||typeof body.buyerFingerprint!=='string'||!/^sha256:[a-f0-9]{64}$/.test(body.buyerFingerprint))
+  return reply.code(400).send({error:'Invalid usage event payload'});
+ const occurredAt=new Date(body.occurredAt||Date.now());
+ if(!Number.isFinite(occurredAt.getTime())||Math.abs(Date.now()-occurredAt.getTime())>86400000)return reply.code(400).send({error:'Invalid event time'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const listing=(await client.query("SELECT id FROM api_listings WHERE slug=$1 AND status='approved'",[body.listingSlug])).rows[0];
+  if(!listing){await client.query('ROLLBACK');return reply.code(404).send({error:'Approved listing not found'});}
+  const inserted=(await client.query(`INSERT INTO api_usage_events(event_id,listing_id,outcome,buyer_fingerprint,occurred_at)
+   VALUES($1,$2,$3,$4,$5) ON CONFLICT(event_id) DO NOTHING RETURNING id`,
+   [body.eventId,listing.id,body.outcome,body.buyerFingerprint,occurredAt])).rows[0];
+  if(!inserted){
+   const prior=(await client.query("SELECT listing_id,outcome,buyer_fingerprint,occurred_at FROM api_usage_events WHERE event_id=$1",[body.eventId])).rows[0];
+   const same=prior&&prior.listing_id===listing.id&&prior.outcome===body.outcome&&prior.buyer_fingerprint===body.buyerFingerprint&&new Date(prior.occurred_at).getTime()===occurredAt.getTime();
+   await client.query('COMMIT');
+   if(!same)return reply.code(409).send({error:'Event ID was already used with a different payload'});
+   return {accepted:true,duplicate:true};
+  }
+  const day=occurredAt.toISOString().slice(0,10);
+  await client.query(`INSERT INTO api_listing_usage_daily(listing_id,usage_date,successful_calls,failed_calls)
+   VALUES($1,$2,$3,$4) ON CONFLICT(listing_id,usage_date) DO UPDATE SET
+   successful_calls=api_listing_usage_daily.successful_calls+EXCLUDED.successful_calls,
+   failed_calls=api_listing_usage_daily.failed_calls+EXCLUDED.failed_calls`,
+   [listing.id,day,body.outcome==='success'?1:0,body.outcome==='failure'?1:0]);
+  if(body.outcome==='success'){
+   const unique=(await client.query(`INSERT INTO api_usage_daily_buyers(listing_id,usage_date,buyer_fingerprint)
+    VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING buyer_fingerprint`,[listing.id,day,body.buyerFingerprint])).rows.length>0;
+   if(unique)await client.query("UPDATE api_listing_usage_daily SET unique_buyers=unique_buyers+1 WHERE listing_id=$1 AND usage_date=$2",[listing.id,day]);
+  }
+  await client.query('COMMIT');return {accepted:true,duplicate:false};
+ }catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
+});
+
+
+app.get('/api/v1/overview', async () => {
+  const mcpConnections = Number((await pool.query('SELECT count(*)::int AS n FROM mcp_connections')).rows[0].n);
+  const counts = (await pool.query("SELECT count(*) FILTER (WHERE status='draft')::int AS drafts, count(*) FILTER (WHERE status='pending_approval')::int AS \"pendingApproval\", count(*) FILTER (WHERE status='published')::int AS published FROM campaigns")).rows[0];
+  return { service: 'IO API Market', environment: process.env.NODE_ENV || 'development', persistence: 'postgresql', mcpConnections, campaigns: counts };
+});
+
+
+app.post('/api/v1/content/generate', { config:{rateLimit:{max:10,timeWindow:'10 minutes',keyGenerator:req=>req.user?.id||req.ip}}, schema: { body: { type:'object',additionalProperties:false,required:['productName','objective','platform','audience','language','format'],properties:{campaignId:{type:'string',format:'uuid'},productName:{type:'string',minLength:2,maxLength:120},productDescription:{type:'string',maxLength:2000},objective:{type:'string',minLength:5,maxLength:1000},platform:{type:'string',enum:['telegram','discord','x','reddit','other']},audience:{type:'string',minLength:2,maxLength:300},tone:{type:'string',maxLength:100},language:{type:'string',enum:['English','Indonesian','Bilingual']},format:{type:'string',enum:['educational_post','product_intro','community_announcement','short_thread','partner_pitch']},facts:{type:'array',maxItems:20,items:{type:'string',maxLength:500}}} } } }, async(req,reply)=>{
+  if(req.body.campaignId){const found=await pool.query('SELECT id,status,created_by FROM campaigns WHERE id=$1',[req.body.campaignId]);const campaign=found.rows[0];if(!campaign)return reply.code(404).send({error:'Campaign not found'});if(!canEditCampaign(req.user.role,campaign.created_by,req.user.id,campaign.status))return reply.code(403).send({error:'You cannot attach content to this campaign'});}
+  try{
+    const output=await generateContentDraft(req.body);
+    const saved=await pool.query('INSERT INTO content_studio_drafts(campaign_id,created_by,platform,input,output,model) VALUES($1,$2,$3,$4::jsonb,$5::jsonb,$6) RETURNING id,campaign_id,platform,output,model,status,created_at',[req.body.campaignId||null,req.user.id,req.body.platform,JSON.stringify(req.body),JSON.stringify(output),output.model]);
+    await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'content.draft.generated','content_draft',$2,$3::jsonb)",[req.user.id,saved.rows[0].id,JSON.stringify({platform:req.body.platform,model:output.model})]);return reply.code(201).send(saved.rows[0]);
+  }catch(error){if(error.code==='AI_PROVIDER_NOT_CONFIGURED')return reply.code(503).send({error:error.message,code:error.code});if(error.code==='AI_RATE_LIMITED')return reply.code(429).send({error:'AI provider rate limit reached',code:error.code});if(error.code?.startsWith('AI_'))return reply.code(502).send({error:error.message,code:error.code});throw error;}
+});
+app.get('/api/v1/content/drafts',async req=>{const {rows}=await pool.query("SELECT d.id,d.campaign_id,d.platform,d.output,d.model,d.status,d.created_at,u.email AS created_by_email FROM content_studio_drafts d JOIN admin_users u ON u.id=d.created_by WHERE d.created_by=$1 OR $2 IN ('owner','admin') ORDER BY d.created_at DESC LIMIT 100",[req.user.id,req.user.role]);return{items:rows};});
+app.post('/api/v1/content/drafts/:id/apply',async(req,reply)=>{
+ const client=await pool.connect();try{await client.query('BEGIN');
+ const found=await client.query('SELECT d.id,d.campaign_id,d.output,d.created_by,d.status AS draft_status,c.status AS campaign_status,c.created_by AS campaign_creator FROM content_studio_drafts d LEFT JOIN campaigns c ON c.id=d.campaign_id WHERE d.id=$1 FOR UPDATE OF d',[req.params.id]);const draft=found.rows[0];
+ if(!draft){await client.query('ROLLBACK');return reply.code(404).send({error:'Content draft not found'});}
+ if(draft.created_by!==req.user.id&&!['owner','admin'].includes(req.user.role)){await client.query('ROLLBACK');return reply.code(403).send({error:'Only the creator or an admin may apply this content'});}
+ if(draft.draft_status!=='draft'){await client.query('ROLLBACK');return reply.code(409).send({error:'Only an unapplied draft can be applied'});}
+ if(!draft.campaign_id||!canEditCampaign(req.user.role,draft.campaign_creator,req.user.id,draft.campaign_status)){await client.query('ROLLBACK');return reply.code(409).send({error:'Attach this draft to an editable campaign before applying'});}
+ const o=draft.output,content=[o.headline,o.body,o.callToAction,(o.hashtags||[]).join(' '),o.disclaimer].filter(Boolean).join('\n\n');
+ await client.query('UPDATE campaigns SET content=$1,updated_at=now() WHERE id=$2',[content,draft.campaign_id]);await client.query("UPDATE content_studio_drafts SET status='applied',applied_at=now() WHERE id=$1",[req.params.id]);
+ await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'content.draft.applied','campaign',$2,$3::jsonb)",[req.user.id,draft.campaign_id,JSON.stringify({contentDraftId:req.params.id})]);await client.query('COMMIT');return{success:true,campaignId:draft.campaign_id};
+ }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error;}finally{client.release();}
+});
+app.get('/api/v1/research/communities',async req=>{const {rows}=await pool.query("SELECT id,platform,community_name,source_url,audience_size,topics,language,region,engagement_rate,notes,fit_score,fit_tier,status,created_at FROM research_communities WHERE created_by=$1 OR $2 IN ('owner','admin') ORDER BY fit_score DESC,created_at DESC LIMIT 200",[req.user.id,req.user.role]);return{items:rows};});
+app.post('/api/v1/research/communities',{schema:{body:{type:'object',additionalProperties:false,required:['platform','communityName','sourceUrl','topics','language'],properties:{platform:{type:'string',enum:['telegram','discord','x','reddit','other']},communityName:{type:'string',minLength:2,maxLength:160},sourceUrl:{type:'string',minLength:10,maxLength:500},audienceSize:{type:'integer',minimum:0,maximum:100000000},topics:{type:'array',maxItems:30,items:{type:'string',minLength:1,maxLength:80}},language:{type:'string',minLength:2,maxLength:20},region:{type:'string',maxLength:80},engagementRate:{type:'number',minimum:0,maximum:100},notes:{type:'string',maxLength:2000}}}}},async(req,reply)=>{
+ if(!validateResearchUrl(req.body.sourceUrl))return reply.code(400).send({error:'Community URL must be HTTPS without embedded credentials'});
+ const score=scoreCommunityFit({topics:req.body.topics,audienceSize:req.body.audienceSize,engagementRate:req.body.engagementRate,language:req.body.language});
+ const saved=await pool.query("INSERT INTO research_communities(created_by,platform,community_name,source_url,audience_size,topics,language,region,engagement_rate,notes,fit_score,fit_tier) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id,platform,community_name,source_url,audience_size,topics,language,region,engagement_rate,notes,fit_score,fit_tier,status,created_at",[req.user.id,req.body.platform,req.body.communityName,req.body.sourceUrl,req.body.audienceSize??null,req.body.topics,req.body.language,req.body.region||null,req.body.engagementRate??null,req.body.notes||null,score.score,score.tier]);
+ await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'research.community.created','research_community',$2,$3::jsonb)",[req.user.id,saved.rows[0].id,JSON.stringify({fitScore:score.score,fitTier:score.tier})]);return reply.code(201).send({...saved.rows[0],score});
+});
+app.patch('/api/v1/research/communities/:id/status',{schema:{body:{type:'object',additionalProperties:false,required:['status'],properties:{status:{type:'string',enum:['candidate','contacted','partner','rejected']}}}}},async(req,reply)=>{
+ const {rows}=await pool.query("UPDATE research_communities SET status=$1,updated_at=now() WHERE id=$2 AND (created_by=$3 OR $4 IN ('owner','admin')) RETURNING id,status",[req.body.status,req.params.id,req.user.id,req.user.role]);if(!rows[0])return reply.code(404).send({error:'Research candidate not found or not accessible'});
+ await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'research.community.status_updated','research_community',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({status:req.body.status})]);return rows[0];
+});
+
+
+
+app.post('/api/v1/integrations/telegram/events',{schema:{body:{type:'object',additionalProperties:false,required:['eventId','type','campaignId','metricDate','metrics'],properties:{
+ eventId:{type:'string',minLength:8,maxLength:128},
+ type:{type:'string',enum:['campaign_metric']},campaignId:{type:'string',format:'uuid'},metricDate:{type:'string',minLength:10,maxLength:10},
+ metrics:{type:'object',additionalProperties:false,properties:{
+  impressions:{type:'integer',minimum:0,maximum:1000000000},clicks:{type:'integer',minimum:0,maximum:1000000000},
+  reactions:{type:'integer',minimum:0,maximum:1000000000},comments:{type:'integer',minimum:0,maximum:1000000000},
+  leads:{type:'integer',minimum:0,maximum:1000000000},conversions:{type:'integer',minimum:0,maximum:1000000000},
+  spend:{type:'number',minimum:0,maximum:1000000000000},revenue:{type:'number',minimum:0,maximum:1000000000000},
+  currency:{type:'string',minLength:3,maxLength:3},notes:{type:'string',maxLength:2000}
+ }}
+}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const secret=process.env.TELEGRAM_BRIDGE_SECRET;
+ if(!secret||secret.length<32)return reply.code(503).send({error:'Telegram bridge is not configured'});
+ const timestamp=req.headers['x-ioapimarket-timestamp'],signature=req.headers['x-ioapimarket-signature'];
+ if(!verifyBridgeSignature({secret,timestamp,signature,payload:req.body}))return reply.code(401).send({error:'Invalid or expired webhook signature'});
+ const valid=validateTelegramBridgeEvent(req.body);
+ if(!valid.valid)return reply.code(400).send({error:'Invalid Telegram bridge event',field:valid.field});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const inserted=await client.query("INSERT INTO integration_webhook_events(source,event_id,event_type,payload_hash) VALUES('telegram',$1,$2,$3) ON CONFLICT(source,event_id) DO NOTHING RETURNING id",[req.body.eventId,req.body.type,payloadHash(req.body)]);
+  if(!inserted.rows[0]){
+   const existing=(await client.query("SELECT payload_hash FROM integration_webhook_events WHERE source='telegram' AND event_id=$1",[req.body.eventId])).rows[0];
+   await client.query('COMMIT');
+   if(existing?.payload_hash!==payloadHash(req.body))return reply.code(409).send({error:'Event ID was already used with a different payload'});
+   return {accepted:true,duplicate:true,eventId:req.body.eventId};
+  }
+  const campaign=(await client.query('SELECT id,created_by FROM campaigns WHERE id=$1',[req.body.campaignId])).rows[0];
+  if(!campaign){await client.query('ROLLBACK');return reply.code(404).send({error:'Campaign not found'});}
+  const m=req.body.metrics;
+  const values=[campaign.id,req.body.metricDate,m.impressions||0,m.clicks||0,m.reactions||0,m.comments||0,m.leads||0,m.conversions||0,m.spend||0,m.revenue||0,m.currency||'USD',m.notes||null,campaign.created_by];
+  await client.query("INSERT INTO campaign_metrics(campaign_id,metric_date,source,impressions,clicks,reactions,comments,leads,conversions,spend,revenue,currency,notes,created_by) VALUES($1,$2,'telegram',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT(campaign_id,metric_date,source) DO UPDATE SET impressions=EXCLUDED.impressions,clicks=EXCLUDED.clicks,reactions=EXCLUDED.reactions,comments=EXCLUDED.comments,leads=EXCLUDED.leads,conversions=EXCLUDED.conversions,spend=EXCLUDED.spend,revenue=EXCLUDED.revenue,currency=EXCLUDED.currency,notes=EXCLUDED.notes,updated_at=now()",values);
+  await client.query('UPDATE integration_webhook_events SET processed_at=now() WHERE id=$1',[inserted.rows[0].id]);
+  await client.query('COMMIT');
+  return {accepted:true,duplicate:false,eventId:req.body.eventId};
+ }catch(error){await client.query('ROLLBACK').catch(()=>{});req.log.error({err:error},'Telegram bridge event failed');return reply.code(500).send({error:'Webhook processing failed'});}
+ finally{client.release();}
+});
+app.post('/api/v1/integrations/telegram/campaigns/claim',{schema:{body:{type:'object',additionalProperties:false,required:['requestId','workerId'],properties:{requestId:{type:'string',minLength:8,maxLength:120},workerId:{type:'string',minLength:2,maxLength:100},limit:{type:'integer',minimum:1,maximum:20}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const secret=process.env.TELEGRAM_BRIDGE_SECRET;
+ if(!secret||secret.length<32)return reply.code(503).send({error:'Telegram bridge is not configured'});
+ const timestamp=req.headers['x-ioapimarket-timestamp'],signature=req.headers['x-ioapimarket-signature'];
+ if(!verifyBridgeSignature({secret,timestamp,signature,payload:req.body}))return reply.code(401).send({error:'Invalid or expired webhook signature'});
+ const valid=validateClaimRequest(req.body);if(!valid.valid)return reply.code(400).send({error:'Invalid claim request',field:valid.field});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const requestHash=payloadHash(req.body);
+  const inserted=await client.query("INSERT INTO integration_webhook_events(source,event_id,event_type,payload_hash) VALUES('telegram',$1,'campaign_claim_request',$2) ON CONFLICT(source,event_id) DO NOTHING RETURNING id",[req.body.requestId,requestHash]);
+  if(!inserted.rows[0]){
+   const existing=(await client.query("SELECT payload_hash,response FROM integration_webhook_events WHERE source='telegram' AND event_id=$1",[req.body.requestId])).rows[0];
+   await client.query('COMMIT');
+   if(existing?.payload_hash!==requestHash)return reply.code(409).send({error:'Request ID was already used with a different payload'});
+   if(!existing?.response)return reply.code(409).send({error:'Claim request is already being processed; retry with a new request ID'});
+   return {...existing.response,items:(existing.response.items||[]).map(item=>({...item,claimToken:deriveClaimToken(secret,req.body.requestId,item.id)})),duplicate:true};
+  }
+  const selected=await client.query("SELECT c.id,c.title,c.objective,c.content,c.external_channel_id,c.approved_at,p.display_name AS channel_name FROM campaigns c JOIN channel_permissions p ON p.platform='telegram' AND p.external_channel_id=c.external_channel_id WHERE c.status='approved' AND c.platform='telegram' AND c.approved_by IS NOT NULL AND p.permission_status IN ('bot_admin','partner_authorized') AND p.verified_at IS NOT NULL AND (c.dispatch_status='pending' OR (c.dispatch_status='claimed' AND c.dispatch_claimed_at<now()-interval '5 minutes')) ORDER BY c.approved_at,c.created_at LIMIT $1 FOR UPDATE OF c SKIP LOCKED",[req.body.limit||5]);
+  const items=[];
+  for(const campaign of selected.rows){
+   const token=createSessionToken();
+   await client.query("UPDATE campaigns SET dispatch_status='claimed',dispatch_claimed_at=now(),dispatch_claimed_by=$2,dispatch_token_hash=$3,updated_at=now() WHERE id=$1",[campaign.id,req.body.workerId,hashToken(token)]);
+   items.push({id:campaign.id,title:campaign.title,objective:campaign.objective,content:campaign.content,channelId:campaign.external_channel_id,channelName:campaign.channel_name,leaseSeconds:300});
+  }
+  const response={items};
+  await client.query('UPDATE integration_webhook_events SET response=$1::jsonb,processed_at=now() WHERE id=$2',[JSON.stringify(response),inserted.rows[0].id]);
+  await client.query('COMMIT');
+  return {...response,items:items.map(item=>({...item,claimToken:deriveClaimToken(secret,req.body.requestId,item.id)}))};
+ }catch(error){await client.query('ROLLBACK').catch(()=>{});req.log.error({err:error},'Telegram campaign claim failed');return reply.code(500).send({error:'Campaign claim failed'});}
+ finally{client.release();}
+});
+
+app.post('/api/v1/integrations/telegram/campaigns/result',{schema:{body:{type:'object',additionalProperties:false,required:['eventId','campaignId','claimToken','outcome'],properties:{
+ eventId:{type:'string',minLength:8,maxLength:128},campaignId:{type:'string',format:'uuid'},claimToken:{type:'string',minLength:32,maxLength:256},
+ outcome:{type:'string',enum:['published','failed']},externalMessageId:{type:'string',maxLength:128},externalMessageUrl:{type:'string',maxLength:500},error:{type:'string',maxLength:1000}
+}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const secret=process.env.TELEGRAM_BRIDGE_SECRET;
+ if(!secret||secret.length<32)return reply.code(503).send({error:'Telegram bridge is not configured'});
+ const timestamp=req.headers['x-ioapimarket-timestamp'],signature=req.headers['x-ioapimarket-signature'];
+ if(!verifyBridgeSignature({secret,timestamp,signature,payload:req.body}))return reply.code(401).send({error:'Invalid or expired webhook signature'});
+ const valid=validatePublishResult(req.body);if(!valid.valid)return reply.code(400).send({error:'Invalid publish result',field:valid.field});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const requestHash=payloadHash(req.body);
+  const inserted=await client.query("INSERT INTO integration_webhook_events(source,event_id,event_type,payload_hash) VALUES('telegram',$1,'campaign_publish_result',$2) ON CONFLICT(source,event_id) DO NOTHING RETURNING id",[req.body.eventId,requestHash]);
+  if(!inserted.rows[0]){
+   const existing=(await client.query("SELECT payload_hash FROM integration_webhook_events WHERE source='telegram' AND event_id=$1",[req.body.eventId])).rows[0];
+   await client.query('COMMIT');
+   if(existing?.payload_hash!==requestHash)return reply.code(409).send({error:'Event ID was already used with a different payload'});
+   return {accepted:true,duplicate:true,eventId:req.body.eventId};
+  }
+  const campaign=(await client.query('SELECT id,created_by FROM campaigns WHERE id=$1 AND dispatch_status=\'claimed\' AND dispatch_token_hash=$2 FOR UPDATE',[req.body.campaignId,valid.claimTokenHash])).rows[0];
+  if(!campaign){await client.query('ROLLBACK');return reply.code(409).send({error:'Campaign claim is invalid, expired or already completed'});}
+  if(req.body.outcome==='published'){
+   await client.query("UPDATE campaigns SET status='published',dispatch_status='published',published_at=now(),external_message_id=$1,external_message_url=$2,publication_error=NULL,dispatch_token_hash=NULL,updated_at=now() WHERE id=$3",[req.body.externalMessageId,req.body.externalMessageUrl||null,campaign.id]);
+   await client.query("INSERT INTO approval_events(campaign_id,actor_id,action,note) VALUES($1,NULL,'published','Confirmed by Telegram bot bridge')",[campaign.id]);
+  }else{
+   await client.query("UPDATE campaigns SET status='failed',dispatch_status='failed',publication_error=$1,dispatch_token_hash=NULL,updated_at=now() WHERE id=$2",[(req.body.error||'Telegram publishing failed').slice(0,1000),campaign.id]);
+  }
+  await client.query('UPDATE integration_webhook_events SET processed_at=now() WHERE id=$1',[inserted.rows[0].id]);
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES(NULL,$1,'campaign',$2,$3::jsonb)",[req.body.outcome==='published'?'telegram.campaign.published':'telegram.campaign.publish_failed',campaign.id,JSON.stringify({eventId:req.body.eventId,externalMessageId:req.body.externalMessageId||null})]);
+  await client.query('COMMIT');
+  return {accepted:true,duplicate:false,campaignId:campaign.id,status:req.body.outcome};
+ }catch(error){await client.query('ROLLBACK').catch(()=>{});req.log.error({err:error},'Telegram publish result failed');return reply.code(500).send({error:'Publish result processing failed'});}
+ finally{client.release();}
+});
+
+app.post('/api/v1/campaigns/:id/requeue',async(req,reply)=>{
+ if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Admin role required'});
+ const result=await pool.query("UPDATE campaigns c SET status='approved',dispatch_status='pending',dispatch_claimed_at=NULL,dispatch_claimed_by=NULL,dispatch_token_hash=NULL,publication_error=NULL,updated_at=now() WHERE c.id=$1 AND c.status='failed' AND c.platform='telegram' AND c.approved_by IS NOT NULL AND EXISTS(SELECT 1 FROM channel_permissions p WHERE p.platform='telegram' AND p.external_channel_id=c.external_channel_id AND p.permission_status IN ('bot_admin','partner_authorized') AND p.verified_at IS NOT NULL) RETURNING c.id,c.status,c.dispatch_status",[req.params.id]);
+ if(!result.rows[0])return reply.code(409).send({error:'Campaign is not eligible for requeue or its channel is no longer authorized'});
+ await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'telegram.campaign.requeued','campaign',$2,'{}'::jsonb)",[req.user.id,req.params.id]);
+ return result.rows[0];
+});
+app.get('/api/v1/analytics/summary',async()=>{
+ const {rows}=await pool.query("SELECT currency,count(DISTINCT campaign_id)::int AS campaigns,coalesce(sum(impressions),0)::text AS impressions,coalesce(sum(clicks),0)::text AS clicks,coalesce(sum(reactions),0)::text AS reactions,coalesce(sum(comments),0)::text AS comments,coalesce(sum(leads),0)::text AS leads,coalesce(sum(conversions),0)::text AS conversions,coalesce(sum(spend),0)::text AS spend,coalesce(sum(revenue),0)::text AS revenue FROM campaign_metrics WHERE metric_date>=CURRENT_DATE-29 GROUP BY currency ORDER BY currency");
+ return {periodDays:30,byCurrency:rows.map(row=>({...row,...calculatePerformance(row)}))};
+});
+app.get('/api/v1/campaigns/:id/metrics',async(req,reply)=>{
+ const found=await pool.query('SELECT id FROM campaigns WHERE id=$1',[req.params.id]);
+ if(!found.rows[0])return reply.code(404).send({error:'Campaign not found'});
+ const {rows}=await pool.query('SELECT id,campaign_id,metric_date,source,impressions,clicks,reactions,comments,leads,conversions,spend,revenue,currency,notes,created_at,updated_at FROM campaign_metrics WHERE campaign_id=$1 ORDER BY metric_date DESC LIMIT 180',[req.params.id]);
+ return {items:rows.map(row=>({...row,...calculatePerformance(row)}))};
+});
+
+app.post('/api/v1/campaigns/:id/metrics',{schema:{body:{type:'object',additionalProperties:false,required:['metricDate'],properties:{
+ metricDate:{type:'string',pattern:'^[0-9]{4}-[0-9]{2}-[0-9]{2}$'},source:{type:'string',enum:['manual','telegram','discord','x','mcp']},
+ impressions:{type:'integer',minimum:0,maximum:1000000000},clicks:{type:'integer',minimum:0,maximum:1000000000},
+ reactions:{type:'integer',minimum:0,maximum:1000000000},comments:{type:'integer',minimum:0,maximum:1000000000},
+ leads:{type:'integer',minimum:0,maximum:1000000000},conversions:{type:'integer',minimum:0,maximum:1000000000},
+ spend:{type:'number',minimum:0,maximum:1000000000000},revenue:{type:'number',minimum:0,maximum:1000000000000},
+ currency:{type:'string',pattern:'^[A-Z][A-Z][A-Z]$'},notes:{type:'string',maxLength:2000}
+}}}},async(req,reply)=>{
+ const campaign=(await pool.query('SELECT id,created_by FROM campaigns WHERE id=$1',[req.params.id])).rows[0];
+ if(!campaign)return reply.code(404).send({error:'Campaign not found'});
+ if(campaign.created_by!==req.user.id&&!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Only the campaign creator or an admin can record metrics'});
+ const input={...req.body},check=validateMetricInput(input);
+ if(!check.valid)return reply.code(400).send({error:'Invalid metric values',field:check.field});
+ const values=[req.params.id,input.metricDate,input.source||'manual',input.impressions||0,input.clicks||0,input.reactions||0,input.comments||0,input.leads||0,input.conversions||0,input.spend||0,input.revenue||0,input.currency||'USD',input.notes||null,req.user.id];
+ const sql="INSERT INTO campaign_metrics(campaign_id,metric_date,source,impressions,clicks,reactions,comments,leads,conversions,spend,revenue,currency,notes,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT(campaign_id,metric_date,source) DO UPDATE SET impressions=EXCLUDED.impressions,clicks=EXCLUDED.clicks,reactions=EXCLUDED.reactions,comments=EXCLUDED.comments,leads=EXCLUDED.leads,conversions=EXCLUDED.conversions,spend=EXCLUDED.spend,revenue=EXCLUDED.revenue,currency=EXCLUDED.currency,notes=EXCLUDED.notes,updated_at=now() RETURNING id,campaign_id,metric_date,source,impressions,clicks,reactions,comments,leads,conversions,spend,revenue,currency,notes,created_at,updated_at";
+ const saved=await pool.query(sql,values);
+ await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'campaign.metrics.upserted','campaign_metric',$2,$3::jsonb)",[req.user.id,saved.rows[0].id,JSON.stringify({campaignId:req.params.id,date:input.metricDate,source:input.source||'manual'})]);
+ return reply.code(201).send({...saved.rows[0],...calculatePerformance(saved.rows[0])});
+});
+app.get('/api/v1/campaigns', async (req, reply) => {
+  const status = req.query.status;
+  const allowed = ['draft','pending_approval','approved','scheduled','published','rejected','failed'];
+  if (status && !allowed.includes(status)) return reply.code(400).send({ error: 'Invalid campaign status' });
+  const values = [];
+  let sql = 'SELECT c.id,c.title,c.objective,c.platform,c.external_channel_id,c.channel,c.status,c.content,c.created_by,c.approved_by,c.approved_at,c.created_at,c.updated_at,u.email AS created_by_email FROM campaigns c LEFT JOIN admin_users u ON u.id=c.created_by';
+  if (status) { values.push(status); sql += ' WHERE c.status=$1'; }
+  sql += ' ORDER BY c.created_at DESC LIMIT 100';
+  const { rows } = await pool.query(sql, values);
+  return { items: rows };
+});
+
+app.get('/api/v1/campaigns/:id', async (req, reply) => {
+  const { rows } = await pool.query('SELECT c.*,u.email AS created_by_email FROM campaigns c LEFT JOIN admin_users u ON u.id=c.created_by WHERE c.id=$1', [req.params.id]);
+  if (!rows[0]) return reply.code(404).send({ error: 'Campaign not found' });
+  return rows[0];
+});
+
+app.post('/api/v1/campaigns', { schema: { body: {
+  type: 'object', additionalProperties: false, required: ['title','platform','externalChannelId','content'],
+  properties: {
+    title: { type: 'string', minLength: 3, maxLength: 160 },
+    objective: { type: 'string', maxLength: 1000 },
+    platform: { type: 'string', enum: ['telegram','discord','x','reddit','other'] },
+    externalChannelId: { type: 'string', minLength: 1, maxLength: 180 },
+    content: { type: 'string', minLength: 1, maxLength: 12000 }
+  }
+}}}, async (req, reply) => {
+  const { title, objective, platform, externalChannelId, content } = req.body;
+  const { rows } = await pool.query(
+    "INSERT INTO campaigns(title,objective,platform,external_channel_id,channel,content,created_by,status) VALUES($1,$2,$3,$4,$4,$5,$6,'draft') RETURNING id,title,objective,platform,external_channel_id,channel,content,status,created_by,created_at",
+    [title, objective || null, platform, externalChannelId, content, req.user.id]
+  );
+  await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'campaign.created','campaign',$2,$3::jsonb)",
+    [req.user.id, rows[0].id, JSON.stringify({ platform, externalChannelId })]);
+  return reply.code(201).send(rows[0]);
+});
+
+app.patch('/api/v1/campaigns/:id', { schema: { body: {
+  type: 'object', additionalProperties: false,
+  properties: {
+    title: { type: 'string', minLength: 3, maxLength: 160 },
+    objective: { type: 'string', maxLength: 1000 },
+    platform: { type: 'string', enum: ['telegram','discord','x','reddit','other'] },
+    externalChannelId: { type: 'string', minLength: 1, maxLength: 180 },
+    content: { type: 'string', minLength: 1, maxLength: 12000 }
+  }
+}}}, async (req, reply) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const found = await client.query('SELECT id,status,created_by FROM campaigns WHERE id=$1 FOR UPDATE', [req.params.id]);
+    const campaign = found.rows[0];
+    if (!campaign) { await client.query('ROLLBACK'); return reply.code(404).send({ error: 'Campaign not found' }); }
+    if (!canEditCampaign(req.user.role, campaign.created_by, req.user.id, campaign.status)) {
+      await client.query('ROLLBACK');
+      return reply.code(403).send({ error: 'Only the creator or an admin may edit a draft or rejected campaign' });
+    }
+    const body = req.body;
+    const updated = await client.query(
+      'UPDATE campaigns SET title=COALESCE($2,title),objective=COALESCE($3,objective),platform=COALESCE($4,platform),external_channel_id=COALESCE($5,external_channel_id),channel=COALESCE($5,channel),content=COALESCE($6,content),updated_at=now() WHERE id=$1 RETURNING id,title,objective,platform,external_channel_id,content,status,updated_at',
+      [req.params.id, body.title ?? null, body.objective ?? null, body.platform ?? null, body.externalChannelId ?? null, body.content ?? null]
+    );
+    await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'campaign.updated','campaign',$2,'{}'::jsonb)", [req.user.id, req.params.id]);
+    await client.query('COMMIT');
+    return updated.rows[0];
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally { client.release(); }
+});
+
+app.post('/api/v1/campaigns/:id/submit', async (req, reply) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const found = await client.query(
+      'SELECT c.id,c.status,c.platform,c.external_channel_id,c.created_by,cp.permission_status,cp.verified_at FROM campaigns c LEFT JOIN channel_permissions cp ON cp.platform=c.platform AND cp.external_channel_id=c.external_channel_id WHERE c.id=$1 FOR UPDATE OF c',
+      [req.params.id]
+    );
+    const campaign = found.rows[0];
+    if (!campaign) { await client.query('ROLLBACK'); return reply.code(404).send({ error: 'Campaign not found' }); }
+    if (campaign.created_by !== req.user.id && !['owner','admin'].includes(req.user.role)) { await client.query('ROLLBACK'); return reply.code(403).send({ error: 'Only the campaign creator or an admin may submit it' }); }
+    if (!canSubmitCampaign(campaign.status, campaign.permission_status, campaign.verified_at)) {
+      await client.query('ROLLBACK');
+      return reply.code(409).send({ error: 'Campaign must be a draft and its channel must be admin-confirmed as authorized before review' });
+    }
+    const updated = await client.query("UPDATE campaigns SET status='pending_approval',updated_at=now() WHERE id=$1 RETURNING id,status,updated_at", [req.params.id]);
+    await client.query("INSERT INTO approval_events(campaign_id,actor_id,action) VALUES($1,$2,'submitted')", [req.params.id, req.user.id]);
+    await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'campaign.submitted','campaign',$2,'{}'::jsonb)", [req.user.id, req.params.id]);
+    await client.query('COMMIT');
+    return updated.rows[0];
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally { client.release(); }
+});
+
+app.post('/api/v1/campaigns/:id/review', { schema: { body: {
+  type: 'object', additionalProperties: false, required: ['decision'],
+  properties: { decision: { type: 'string', enum: ['approved','rejected'] }, note: { type: 'string', maxLength: 1000 } }
+}}}, async (req, reply) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const found = await client.query('SELECT id,status,created_by FROM campaigns WHERE id=$1 FOR UPDATE', [req.params.id]);
+    const campaign = found.rows[0];
+    if (!campaign) { await client.query('ROLLBACK'); return reply.code(404).send({ error: 'Campaign not found' }); }
+    if (!canReviewCampaign(req.user.role, campaign.created_by, req.user.id, campaign.status)) {
+      await client.query('ROLLBACK');
+      return reply.code(409).send({ error: 'Campaign cannot be reviewed by this user in its current state' });
+    }
+    const nextStatus = req.body.decision;
+    const updated = await client.query("UPDATE campaigns SET status=$1,approved_by=$2,approved_at=CASE WHEN $4 THEN now() ELSE NULL END,updated_at=now() WHERE id=$3 RETURNING id,status,approved_by,approved_at,updated_at",
+      [nextStatus, req.user.id, req.params.id, nextStatus === 'approved']);
+    await client.query('INSERT INTO approval_events(campaign_id,actor_id,action,note) VALUES($1,$2,$3,$4)',
+      [req.params.id, req.user.id, nextStatus, req.body.note || null]);
+    await client.query('INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,$2,$3,$4,$5::jsonb)',
+      [req.user.id, 'campaign.' + nextStatus, 'campaign', req.params.id, JSON.stringify({ note: req.body.note || null })]);
+    await client.query('COMMIT');
+    return updated.rows[0];
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally { client.release(); }
+});
+
+app.get('/api/v1/marketing/channels', async () => {
+  const { rows } = await pool.query('SELECT id,platform,external_channel_id,display_name,permission_status,verified_at,verification_method,updated_at FROM channel_permissions ORDER BY platform,display_name');
+  return { items: rows };
+});
+
+app.post('/api/v1/marketing/channels', { schema: { body: {
+  type: 'object', additionalProperties: false, required: ['platform','externalChannelId','displayName','permissionStatus','confirmed'],
+  properties: {
+    platform: { type: 'string', enum: ['telegram','discord','x','reddit','other'] },
+    externalChannelId: { type: 'string', minLength: 1, maxLength: 180 },
+    displayName: { type: 'string', minLength: 1, maxLength: 160 },
+    permissionStatus: { type: 'string', enum: ['unknown','bot_admin','partner_authorized','not_authorized'] },
+    confirmed: { type: 'boolean' }
+  }
+}}}, async (req, reply) => {
+  const authorized = ['bot_admin','partner_authorized'].includes(req.body.permissionStatus);
+  if (authorized && req.body.confirmed !== true) return reply.code(400).send({ error: 'Explicit admin confirmation is required for an authorized channel' });
+  const verifiedAt = authorized && req.body.confirmed ? new Date().toISOString() : null;
+  const method = verifiedAt ? 'admin_attestation' : null;
+  const { rows } = await pool.query(
+    'INSERT INTO channel_permissions(platform,external_channel_id,display_name,permission_status,verified_at,verification_method) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(platform,external_channel_id) DO UPDATE SET display_name=EXCLUDED.display_name,permission_status=EXCLUDED.permission_status,verified_at=EXCLUDED.verified_at,verification_method=EXCLUDED.verification_method,updated_at=now() RETURNING id,platform,external_channel_id,display_name,permission_status,verified_at,verification_method',
+    [req.body.platform, req.body.externalChannelId, req.body.displayName, req.body.permissionStatus, verifiedAt, method]
+  );
+  await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'marketing.channel.permission_updated','channel',$2,$3::jsonb)",
+    [req.user.id, rows[0].id, JSON.stringify({ platform: req.body.platform, permissionStatus: req.body.permissionStatus, verificationMethod: method })]);
+  return reply.code(200).send(rows[0]);
+});
+
+app.get('/api/v1/mcp/connections', async () => ({ items: runtime.listConnections() }));
+
+app.post('/api/v1/mcp/connections', { schema: { body: {
+  type:'object', additionalProperties:false, required:['name','transport','endpoint'],
+  properties:{ name:{type:'string',minLength:2,maxLength:80}, transport:{type:'string',enum:['streamable-http']}, endpoint:{type:'string',minLength:8,maxLength:500}, secretEnv:{type:'string',pattern:'^MCP_SECRET_[A-Z0-9_]{1,64}$'} }
+}}}, async (req, reply) => {
+  const { name, transport, endpoint, secretEnv } = req.body;
+  const policy = validateRemoteEndpoint(endpoint, process.env.MCP_ALLOWED_HOSTS || '');
+  if (!policy.ok) return reply.code(400).send({ error: policy.error });
+  if (secretEnv && (!validateSecretEnvName(secretEnv) || !process.env[secretEnv])) return reply.code(400).send({ error: 'Secret reference must name a configured MCP_SECRET_* environment variable' });
+  const id = randomUUID(), createdAt = new Date().toISOString();
+  if (pool) {
+    await pool.query('INSERT INTO mcp_connections (id,name,transport,endpoint,secret_ref,enabled,status) VALUES ($1,$2,$3,$4,$5,false,$6)', [id,name,transport,endpoint,secretEnv || null,'registered']);
+  }
+  const item = runtime.register({ id,name,transport,endpoint,secretEnv:secretEnv || null,createdAt,status:'registered',enabled:false });
+  return reply.code(201).send(item);
+});
+app.post('/api/v1/mcp/connections/:id/connect', async (req, reply) => {
+  try {
+    const result = await runtime.connect(req.params.id);
+    if (pool) await pool.query('UPDATE mcp_connections SET status=$1, enabled=true, updated_at=now() WHERE id=$2', ['connected',req.params.id]);
+    return result;
+  } catch (error) {
+    req.log.warn({ err:error }, 'MCP connect failed');
+    if (pool) await pool.query('UPDATE mcp_connections SET status=$1, enabled=false, updated_at=now() WHERE id=$2', ['error',req.params.id]).catch(()=>{});
+    return reply.code(502).send({ error:'MCP connection failed', detail:'Remote MCP server unavailable or rejected initialization' });
+  }
+});
+app.post('/api/v1/mcp/connections/:id/disconnect', async (req, reply) => {
+  const ok = await runtime.disconnect(req.params.id);
+  if (!ok) return reply.code(404).send({ error:'MCP connection not found' });
+  if (pool) await pool.query('UPDATE mcp_connections SET status=$1, enabled=false, updated_at=now() WHERE id=$2', ['disconnected',req.params.id]);
+  return { success:true };
+});
+app.get('/api/v1/mcp/connections/:id/tools', async (req, reply) => {
+  const tools = runtime.getTools(req.params.id);
+  if (!tools) return reply.code(404).send({ error:'MCP connection not found' });
+  return { items:tools };
+});
+
+app.get('/api/v1/mcp/connections/:id/permissions', async (req, reply) => {
+  if (!pool) return reply.code(503).send({ error: 'Database is required for tool permissions' });
+  const { rows } = await pool.query('SELECT tool_name,permission,requires_approval FROM mcp_tool_permissions WHERE connection_id=$1 ORDER BY tool_name', [req.params.id]);
+  return { items: rows };
+});
+app.put('/api/v1/mcp/connections/:id/permissions/:toolName', { schema: { body: {
+  type:'object', additionalProperties:false, required:['permission'],
+  properties:{ permission:{type:'string',enum:PERMISSIONS}, requiresApproval:{type:'boolean'} }
+}}}, async (req, reply) => {
+  if (!pool) return reply.code(503).send({ error: 'Database is required for tool permissions' });
+  const known = runtime.getTools(req.params.id);
+  if (!known) return reply.code(404).send({ error: 'MCP connection not found' });
+  if (!known.some(t => t.name === req.params.toolName)) return reply.code(404).send({ error: 'Tool not discovered on this connection' });
+  const permission = req.body.permission;
+  const requires = permission === 'publish' || permission === 'admin' ? true : (req.body.requiresApproval ?? true);
+  const { rows } = await pool.query(`INSERT INTO mcp_tool_permissions(connection_id,tool_name,permission,requires_approval)
+    VALUES($1,$2,$3,$4) ON CONFLICT(connection_id,tool_name) DO UPDATE SET permission=EXCLUDED.permission,requires_approval=EXCLUDED.requires_approval
+    RETURNING tool_name,permission,requires_approval`, [req.params.id,req.params.toolName,permission,requires]);
+  await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'mcp.permission.updated','mcp_tool',$2,$3::jsonb)", [req.user.id,req.params.toolName,JSON.stringify({connectionId:req.params.id,permission,requiresApproval:requires})]);
+  return rows[0];
+});
+app.post('/api/v1/mcp/connections/:id/tools/:toolName/call', { schema:{ body:{type:'object',additionalProperties:false,properties:{arguments:{type:'object',default:{}}}} } }, async (req, reply) => {
+  if (!pool) return reply.code(503).send({error:'Database is required for controlled tool execution'});
+  const args = req.body?.arguments ?? {};
+  const valid = validateToolRequest(req.params.toolName,args);
+  if (!valid.ok) return reply.code(400).send({error:valid.error});
+  const discovered = runtime.getTools(req.params.id);
+  if (!discovered) return reply.code(404).send({error:'MCP connection not found'});
+  if (!discovered.some(t=>t.name===req.params.toolName)) return reply.code(404).send({error:'Tool not discovered'});
+  const {rows} = await pool.query('SELECT permission,requires_approval FROM mcp_tool_permissions WHERE connection_id=$1 AND tool_name=$2',[req.params.id,req.params.toolName]);
+  if (!rows[0]) return reply.code(403).send({error:'Tool denied: no permission configured'});
+  const {permission,requires_approval:configuredApproval}=rows[0];
+  if (!canRequestTool(req.user.role,permission)) return reply.code(403).send({error:'Insufficient role for this tool permission'});
+  if (requiresHumanApproval(permission,configuredApproval)) {
+    const created=await pool.query(`INSERT INTO mcp_tool_approvals(connection_id,tool_name,arguments,permission,requested_by)
+      VALUES($1,$2,$3::jsonb,$4,$5) RETURNING id,status,created_at`,[req.params.id,req.params.toolName,JSON.stringify(args),permission,req.user.id]);
+    await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'mcp.tool.approval_requested','mcp_tool_approval',$2,$3::jsonb)",[req.user.id,created.rows[0].id,JSON.stringify({connectionId:req.params.id,toolName:req.params.toolName,permission})]);
+    return reply.code(202).send({approval:created.rows[0],message:'Execution is blocked until an admin approves it'});
+  }
+  try {
+    const result=await runtime.callTool(req.params.id,req.params.toolName,args);
+    await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'mcp.tool.executed','mcp_tool',$2,$3::jsonb)",[req.user.id,req.params.toolName,JSON.stringify({connectionId:req.params.id,permission})]);
+    return {result};
+  } catch (error) {
+    req.log.warn({err:error},'MCP tool call failed');
+    return reply.code(502).send({error:'MCP tool execution failed'});
+  }
+});
+app.get('/api/v1/mcp/approvals', async (req,reply) => {
+  if (!pool) return reply.code(503).send({error:'Database is required'});
+  const status=req.query.status || 'pending';
+  if (!['pending','approved','rejected','executing','executed','failed'].includes(status)) return reply.code(400).send({error:'Invalid status'});
+  const {rows}=await pool.query(`SELECT a.id,a.connection_id,a.tool_name,a.arguments,a.permission,a.status,a.requested_by,u.email AS requester_email,a.created_at,a.reviewed_by,a.reviewed_at,a.review_note
+    FROM mcp_tool_approvals a JOIN admin_users u ON u.id=a.requested_by WHERE a.status=$1 ORDER BY a.created_at DESC LIMIT 100`,[status]);
+  return {items:rows};
+});
+app.post('/api/v1/mcp/approvals/:id/review', {schema:{body:{type:'object',additionalProperties:false,required:['decision'],properties:{decision:{type:'string',enum:['approved','rejected']},note:{type:'string',maxLength:1000}}}}}, async(req,reply)=>{
+  if(!pool)return reply.code(503).send({error:'Database is required'});
+  if(req.user.id=== (await pool.query('SELECT requested_by FROM mcp_tool_approvals WHERE id=$1',[req.params.id])).rows[0]?.requested_by) return reply.code(403).send({error:'Requester cannot review their own tool request'});
+  const {rows}=await pool.query(`UPDATE mcp_tool_approvals SET status=$1,reviewed_by=$2,review_note=$3,reviewed_at=now()
+    WHERE id=$4 AND status='pending' RETURNING id,status,reviewed_at`,[req.body.decision,req.user.id,req.body.note||null,req.params.id]);
+  if(!rows[0])return reply.code(409).send({error:'Approval not found or already reviewed'});
+  await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,$2,'mcp_tool_approval',$3,$4::jsonb)",[req.user.id,'mcp.tool.'+req.body.decision,req.params.id,JSON.stringify({note:req.body.note||null})]);
+  return rows[0];
+});
+app.post('/api/v1/mcp/approvals/:id/execute', async(req,reply)=>{
+  if(!pool)return reply.code(503).send({error:'Database is required'});
+  const claimed=await pool.query(`UPDATE mcp_tool_approvals SET status='executing'
+    WHERE id=$1 AND status='approved' AND reviewed_by IS NOT NULL AND EXISTS (SELECT 1 FROM mcp_tool_permissions p WHERE p.connection_id=mcp_tool_approvals.connection_id AND p.tool_name=mcp_tool_approvals.tool_name AND p.permission=mcp_tool_approvals.permission) RETURNING connection_id,tool_name,arguments,permission,requested_by`,[req.params.id]);
+  if(!claimed.rows[0])return reply.code(409).send({error:'Only an approved, unexecuted request can run'});
+  const job=claimed.rows[0];
+  try {
+    const result=await runtime.callTool(job.connection_id,job.tool_name,job.arguments);
+    const serializedResult=JSON.stringify(result ?? null); const safeResult=serializedResult.length<=32000?serializedResult:JSON.stringify({truncated:true,preview:serializedResult.slice(0,30000)});
+    await pool.query("UPDATE mcp_tool_approvals SET status='executed',result=$1::jsonb,executed_at=now() WHERE id=$2",[safeResult,req.params.id]);
+    await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'mcp.tool.approval_executed','mcp_tool_approval',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({connectionId:job.connection_id,toolName:job.tool_name})]);
+    return {id:req.params.id,status:'executed',result};
+  } catch(error) {
+    await pool.query("UPDATE mcp_tool_approvals SET status='failed',error_code='TOOL_EXECUTION_FAILED',executed_at=now() WHERE id=$1",[req.params.id]);
+    req.log.warn({err:error},'Approved MCP tool execution failed');
+    return reply.code(502).send({id:req.params.id,status:'failed',error:'Approved tool execution failed'});
+  }
+});
+
+app.delete('/api/v1/mcp/connections/:id', async (req, reply) => {
+  const exists = runtime.listConnections().some(x=>x.id===req.params.id);
+  if (!exists) return reply.code(404).send({ error:'MCP connection not found' });
+  await runtime.disconnect(req.params.id);
+  if (pool) await pool.query('DELETE FROM mcp_connections WHERE id=$1',[req.params.id]);
+  return { success:true };
+});
+
+app.put('/api/v1/owner/profile',{schema:{body:{type:'object',additionalProperties:false,required:['legalName','email','companyName','nib','npwpCompany','ahuRegistrationNumber','registeredAddress'],properties:{legalName:{type:'string',minLength:2,maxLength:200},email:{type:'string',format:'email',maxLength:254},companyName:{type:'string',minLength:3,maxLength:200},nib:{type:'string',minLength:5,maxLength:40},npwpCompany:{type:'string',minLength:8,maxLength:40},ahuRegistrationNumber:{type:'string',minLength:3,maxLength:100},registeredAddress:{type:'string',minLength:10,maxLength:500}}}}},async(req,reply)=>{
+ if(req.user.role!=='owner')return reply.code(403).send({error:'Owner role required'});
+ const {rows}=await pool.query("INSERT INTO marketplace_owner_profiles(owner_user_id,legal_name,email,entity_type,company_name,nib,npwp_company,ahu_registration_number,registered_address) VALUES($1,$2,lower($3),'perseroan_perorangan',$4,$5,$6,$7,$8) ON CONFLICT(owner_user_id) DO UPDATE SET legal_name=EXCLUDED.legal_name,email=EXCLUDED.email,entity_type='perseroan_perorangan',company_name=EXCLUDED.company_name,nib=EXCLUDED.nib,npwp_company=EXCLUDED.npwp_company,ahu_registration_number=EXCLUDED.ahu_registration_number,registered_address=EXCLUDED.registered_address,merchant_verification_status='pending',payout_kyc_status='pending',updated_at=now() RETURNING owner_user_id,legal_name,email,entity_type,company_name,nib,npwp_company,ahu_registration_number,registered_address,payout_kyc_status,merchant_verification_status,created_at,updated_at",[req.user.id,req.body.legalName.trim(),req.body.email,req.body.companyName.trim(),req.body.nib.trim(),req.body.npwpCompany.trim(),req.body.ahuRegistrationNumber.trim(),req.body.registeredAddress.trim()]);
+ return rows[0];
+});
+app.post('/api/v1/owner/payout-destinations',{schema:{body:{type:'object',additionalProperties:false,required:['bankCode','accountName','accountNumber'],properties:{bankCode:{type:'string',pattern:'^[A-Z0-9_-]{2,32}$'},accountName:{type:'string',minLength:2,maxLength:160},accountNumber:{type:'string',pattern:'^[0-9]{6,30}$'}}}}},async(req,reply)=>{
+ if(req.user.role!=='owner')return reply.code(403).send({error:'Owner role required'});
+ const profile=(await pool.query("SELECT legal_name,company_name,payout_kyc_status,merchant_verification_status FROM marketplace_owner_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
+ if(!profile)return reply.code(409).send({error:'Complete owner payout profile first'});
+ if(profile.payout_kyc_status!=='verified'||profile.merchant_verification_status!=='verified')return reply.code(409).send({error:'PT Perorangan merchant identity must be verified before adding a payout destination'});
+ if(profile.company_name.trim().toLowerCase()!==req.body.accountName.trim().toLowerCase())return reply.code(400).send({error:'Bank account holder name must match verified owner legal name'});
+ let encrypted;try{encrypted=encryptBankAccount(req.body.accountNumber);}catch(error){return reply.code(503).send({error:error.message});}
+ const fingerprint=bankAccountFingerprint(req.body.accountNumber);
+ const {rows}=await pool.query("INSERT INTO marketplace_payout_destinations(beneficiary_type,beneficiary_id,provider,bank_code,account_name,account_last4,account_number_ciphertext,account_fingerprint,status) VALUES('owner',$1,'bank_transfer',$2,$3,$4,$5,$6,'pending') ON CONFLICT DO NOTHING RETURNING id,bank_code,account_name,account_last4,status,created_at",[req.user.id,req.body.bankCode,req.body.accountName.trim(),req.body.accountNumber.slice(-4),encrypted,fingerprint]);
+ if(!rows[0])return reply.code(409).send({error:'Payout destination already exists or could not be registered'});
+ return reply.code(201).send(rows[0]);
+});
+app.get('/api/v1/owner/finance',async(req,reply)=>{
+ if(req.user.role!=='owner')return reply.code(403).send({error:'Owner role required'});
+ const profile=(await pool.query("SELECT legal_name,email,entity_type,company_name,nib,npwp_company,ahu_registration_number,registered_address,payout_kyc_status,merchant_verification_status FROM marketplace_owner_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0]||null;
+ const balance=await getBillingBalance(pool,{type:'owner_payable',ownerRef:req.user.id,currency:'IDR'});
+ const currencyRows=(await pool.query("SELECT DISTINCT currency FROM marketplace_billing_accounts WHERE account_type='owner_payable' AND owner_ref=$1 ORDER BY currency",[req.user.id])).rows;
+ const balances={};for(const item of currencyRows)balances[item.currency]=await getBillingBalance(pool,{type:'owner_payable',ownerRef:req.user.id,currency:item.currency});
+ if(!Object.hasOwn(balances,'IDR'))balances.IDR=balance;
+ const destinations=(await pool.query("SELECT id,bank_code,account_name,account_last4,status,is_default,created_at FROM marketplace_payout_destinations WHERE beneficiary_type='owner' AND beneficiary_id=$1 ORDER BY created_at DESC",[req.user.id])).rows;
+ const payouts=(await pool.query("SELECT id,amount_minor,currency,status,provider_reference,requested_at,processed_at,failure_code FROM marketplace_payout_requests WHERE beneficiary_type='owner' AND beneficiary_id=$1 ORDER BY requested_at DESC LIMIT 50",[req.user.id])).rows;
+ const settlementAccounts=(await pool.query("SELECT id,provider,payout_method,account_label,settlement_currency,eligibility_status,verification_status,verified_at FROM marketplace_owner_settlement_accounts WHERE owner_user_id=$1 ORDER BY created_at DESC",[req.user.id])).rows;
+ const settlements=(await pool.query("SELECT id,provider,external_payout_reference,gross_amount_minor,fee_amount_minor,net_amount_minor,currency,status,settled_at,bank_statement_reference FROM marketplace_owner_settlement_records WHERE owner_user_id=$1 ORDER BY created_at DESC LIMIT 50",[req.user.id])).rows;
+ return {profile,availableBalanceMinor:balance,currency:'IDR',balances,destinations,payouts,settlementAccounts,settlements};
+});
+app.post('/api/v1/owner/payouts',{schema:{body:{type:'object',additionalProperties:false,required:['destinationId','amountIdr'],properties:{destinationId:{type:'string',format:'uuid'},amountIdr:{type:'integer',minimum:10000,maximum:1000000000}}}}},async(req,reply)=>{
+ if(req.user.role!=='owner')return reply.code(403).send({error:'Owner role required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const profile=(await client.query("SELECT payout_kyc_status,merchant_verification_status FROM marketplace_owner_profiles WHERE owner_user_id=$1 FOR UPDATE",[req.user.id])).rows[0];
+  if(!profile||profile.payout_kyc_status!=='verified'||profile.merchant_verification_status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'PT Perorangan merchant KYC is not verified'});}
+  const destination=(await client.query("SELECT id FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='owner' AND beneficiary_id=$2 AND status='verified'",[req.body.destinationId,req.user.id])).rows[0];
+  if(!destination){await client.query('ROLLBACK');return reply.code(400).send({error:'Verified owner bank destination required'});}
+  const balance=BigInt(await getBillingBalance(client,{type:'owner_payable',ownerRef:req.user.id}));
+  if(balance<BigInt(req.body.amountIdr)){await client.query('ROLLBACK');return reply.code(409).send({error:'Insufficient owner earnings balance'});}
+  const {rows}=await client.query("INSERT INTO marketplace_payout_requests(beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,idempotency_key) VALUES('owner',$1,$2,$3,'IDR',$4) RETURNING id,amount_minor,currency,status,requested_at",[req.user.id,destination.id,req.body.amountIdr,randomUUID()]);
+  await client.query('COMMIT');return reply.code(201).send(rows[0]);
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+});
+app.post('/api/v1/admin/owner-profiles/:id/review',{schema:{body:{type:'object',additionalProperties:false,required:['decision'],properties:{decision:{type:'string',enum:['verified','rejected']},note:{type:'string',maxLength:500}}}}},async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
+ const result=await pool.query("UPDATE marketplace_owner_profiles SET payout_kyc_status=$1,merchant_verification_status=$1,updated_at=now() WHERE owner_user_id=$2 RETURNING owner_user_id,payout_kyc_status,merchant_verification_status",[req.body.decision,req.params.id]);
+ if(!result.rowCount)return reply.code(404).send({error:'Owner profile not found'});
+ await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.owner_kyc_reviewed','owner_profile',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({decision:req.body.decision,note:req.body.note||null})]);
+ return result.rows[0];
+});
+app.post('/api/v1/admin/payout-destinations/:id/review',{schema:{body:{type:'object',additionalProperties:false,required:['decision'],properties:{decision:{type:'string',enum:['verified','disabled']},note:{type:'string',maxLength:500}}}}},async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
+ const result=await pool.query("UPDATE marketplace_payout_destinations SET status=$1,updated_at=now() WHERE id=$2 AND beneficiary_type='owner' RETURNING id,status",[req.body.decision,req.params.id]);
+ if(!result.rowCount)return reply.code(404).send({error:'Owner payout destination not found'});
+ await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_destination_reviewed','payout_destination',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({decision:req.body.decision,note:req.body.note||null})]);
+ return result.rows[0];
+});
+app.post('/api/v1/admin/payouts/:id/review',{schema:{body:{type:'object',additionalProperties:false,required:['decision'],properties:{decision:{type:'string',enum:['approve','cancel']},note:{type:'string',maxLength:500}}}}},async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const payout=(await client.query("SELECT * FROM marketplace_payout_requests WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  if(!payout||payout.status!=='requested'){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout request is unavailable'});}
+  if(req.body.decision==='cancel'){
+   await client.query("UPDATE marketplace_payout_requests SET status='cancelled',reviewed_by=$1,review_note=$2,processed_at=now() WHERE id=$3",[req.user.id,req.body.note||null,payout.id]);
+  } else {
+   await client.query("SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))",[payout.beneficiary_type,payout.beneficiary_id]);
+   const accountId=await ensureBillingAccount(client,{type:payout.beneficiary_type==='owner'?'owner_payable':'seller_payable',ownerRef:payout.beneficiary_id,currency:payout.currency,normalBalance:'credit'});
+   const clearingId=await ensureBillingAccount(client,{type:'payout_clearing',currency:payout.currency,normalBalance:'credit'});
+   const balance=BigInt(await getBillingBalance(client,{type:payout.beneficiary_type==='owner'?'owner_payable':'seller_payable',ownerRef:payout.beneficiary_id,currency:payout.currency}));
+   if(balance<BigInt(payout.amount_minor)){await client.query('ROLLBACK');return reply.code(409).send({error:'Insufficient available balance at approval time'});}
+   await postBalancedTransaction(client,{idempotencyKey:'payout-reserve:'+payout.id,source:payout.beneficiary_type==='owner'?'owner_payout':'seller_payout',description:'Reserve payout '+payout.id,createdBy:req.user.id,postings:[{accountId,debit:payout.amount_minor},{accountId:clearingId,credit:payout.amount_minor}]});
+   await client.query("UPDATE marketplace_payout_requests SET status='approved',reviewed_by=$1,review_note=$2 WHERE id=$3",[req.user.id,req.body.note||null,payout.id]);
+  }
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_reviewed','payout_request',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({decision:req.body.decision,note:req.body.note||null})]);
+  await client.query('COMMIT');return {id:payout.id,status:req.body.decision==='approve'?'approved':'cancelled'};
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+});
+app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additionalProperties:false,required:['status','providerReference','evidenceReference'],properties:{status:{type:'string',enum:['paid','failed']},providerReference:{type:'string',minLength:3,maxLength:200},evidenceReference:{type:'string',minLength:8,maxLength:500},failureCode:{type:'string',maxLength:80}}}}},async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const payout=(await client.query("SELECT * FROM marketplace_payout_requests WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  if(!payout||payout.status!=='approved'){await client.query('ROLLBACK');return reply.code(409).send({error:'Only approved payouts can be settled'});}
+  if(payout.reviewed_by===req.user.id){await client.query('ROLLBACK');return reply.code(403).send({error:'A different administrator must settle a payout approved by another administrator'});}
+  const clearingId=await ensureBillingAccount(client,{type:'payout_clearing',currency:payout.currency,normalBalance:'credit'});
+  if(req.body.status==='paid'){
+   const cashId=await ensureBillingAccount(client,{type:'psp_clearing',currency:payout.currency,normalBalance:'debit'});
+   await postBalancedTransaction(client,{idempotencyKey:'payout-paid:'+payout.id,source:payout.beneficiary_type==='owner'?'owner_payout':'seller_payout',description:'Payout settled '+payout.id,metadata:{providerReference:req.body.providerReference},createdBy:req.user.id,postings:[{accountId:clearingId,debit:payout.amount_minor},{accountId:cashId,credit:payout.amount_minor}]});
+   await client.query("UPDATE marketplace_payout_requests SET status='paid',provider_reference=$1,settlement_evidence_reference=$2,settled_by=$3,processed_at=now() WHERE id=$4",[req.body.providerReference,req.body.evidenceReference,req.user.id,payout.id]);
+  }else{
+   const accountId=await ensureBillingAccount(client,{type:payout.beneficiary_type==='owner'?'owner_payable':'seller_payable',ownerRef:payout.beneficiary_id,currency:payout.currency,normalBalance:'credit'});
+   await postBalancedTransaction(client,{idempotencyKey:'payout-failed:'+payout.id,source:payout.beneficiary_type==='owner'?'owner_payout':'seller_payout',description:'Release failed payout '+payout.id,metadata:{failureCode:req.body.failureCode||'PAYOUT_FAILED'},createdBy:req.user.id,postings:[{accountId:clearingId,debit:payout.amount_minor},{accountId,credit:payout.amount_minor}]});
+   await client.query("UPDATE marketplace_payout_requests SET status='failed',failure_code=$1,settlement_evidence_reference=$2,settled_by=$3,processed_at=now() WHERE id=$4",[req.body.failureCode||'PAYOUT_FAILED',req.body.evidenceReference,req.user.id,payout.id]);
+  }
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_settled','payout_request',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({status:req.body.status,providerReference:req.body.providerReference,evidenceReference:req.body.evidenceReference})]);
+  await client.query('COMMIT');return {id:payout.id,status:req.body.status};
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+});
+
+app.post('/api/v1/owner/settlement-accounts',{schema:{body:{type:'object',additionalProperties:false,required:['provider','payoutMethod','accountLabel','settlementCurrency'],properties:{provider:{type:'string',enum:['lemon_squeezy','wise_business']},payoutMethod:{type:'string',enum:['bank_transfer','paypal','wise_balance']},accountLabel:{type:'string',minLength:2,maxLength:120},externalAccountReference:{type:'string',maxLength:200},accountEmail:{type:'string',format:'email',maxLength:254},settlementCurrency:{type:'string',pattern:'^[A-Z]{3}$'}}}}},async(req,reply)=>{
+ if(req.user.role!=='owner')return reply.code(403).send({error:'Owner role required'});
+ const profile=(await pool.query("SELECT entity_type,merchant_verification_status FROM marketplace_owner_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
+ if(!profile||profile.entity_type!=='perseroan_perorangan'||profile.merchant_verification_status!=='verified')return reply.code(409).send({error:'Verified PT Perorangan merchant profile required'});
+ if(req.body.provider==='lemon_squeezy'&&req.body.payoutMethod==='wise_balance')return reply.code(400).send({error:'Invalid Lemon Squeezy payout method'});
+ if(req.body.provider==='wise_business'&&req.body.payoutMethod!=='wise_balance')return reply.code(400).send({error:'Wise Business settlement accounts use Wise balance as the source'});
+ const {rows}=await pool.query("INSERT INTO marketplace_owner_settlement_accounts(owner_user_id,provider,payout_method,account_label,external_account_reference,account_email,settlement_currency) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(owner_user_id,provider,payout_method,settlement_currency) DO UPDATE SET account_label=EXCLUDED.account_label,external_account_reference=EXCLUDED.external_account_reference,account_email=EXCLUDED.account_email,eligibility_status='pending',verification_status='pending',updated_at=now() RETURNING id,provider,payout_method,account_label,external_account_reference,account_email,settlement_currency,eligibility_status,verification_status,created_at",[req.user.id,req.body.provider,req.body.payoutMethod,req.body.accountLabel.trim(),req.body.externalAccountReference||null,req.body.accountEmail||null,req.body.settlementCurrency]);
+ return reply.code(201).send(rows[0]);
+});
+app.get('/api/v1/owner/settlement-accounts',async(req,reply)=>{
+ if(req.user.role!=='owner')return reply.code(403).send({error:'Owner role required'});
+ const accounts=(await pool.query("SELECT id,provider,payout_method,account_label,external_account_reference,account_email,settlement_currency,eligibility_status,verification_status,verified_at,review_note,created_at FROM marketplace_owner_settlement_accounts WHERE owner_user_id=$1 ORDER BY created_at DESC",[req.user.id])).rows;
+ const settlements=(await pool.query("SELECT id,settlement_account_id,provider,external_payout_reference,gross_amount_minor,fee_amount_minor,net_amount_minor,currency,status,expected_arrival_at,settled_at,bank_statement_reference,evidence_reference,created_at FROM marketplace_owner_settlement_records WHERE owner_user_id=$1 ORDER BY created_at DESC LIMIT 100",[req.user.id])).rows;
+ return {accounts,settlements};
+});
+app.post('/api/v1/admin/settlement-accounts/:id/review',{schema:{body:{type:'object',additionalProperties:false,required:['eligibilityStatus','verificationStatus'],properties:{eligibilityStatus:{type:'string',enum:['eligible','ineligible','disabled']},verificationStatus:{type:'string',enum:['verified','rejected']},note:{type:'string',maxLength:500}}}}},async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
+ if(req.body.eligibilityStatus==='eligible'&&req.body.verificationStatus!=='verified')return reply.code(400).send({error:'Eligible accounts must be independently verified'});
+ const result=await pool.query("UPDATE marketplace_owner_settlement_accounts SET eligibility_status=$1,verification_status=$2,verified_at=CASE WHEN $2='verified' THEN now() ELSE NULL END,review_note=$3,updated_at=now() WHERE id=$4 RETURNING id,provider,eligibility_status,verification_status,verified_at",[req.body.eligibilityStatus,req.body.verificationStatus,req.body.note||null,req.params.id]);
+ if(!result.rowCount)return reply.code(404).send({error:'Settlement account not found'});
+ await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.settlement_account_reviewed','owner_settlement_account',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({eligibilityStatus:req.body.eligibilityStatus,verificationStatus:req.body.verificationStatus,note:req.body.note||null})]);
+ return result.rows[0];
+});
+app.post('/api/v1/admin/settlement-records',{schema:{body:{type:'object',additionalProperties:false,required:['settlementAccountId','externalPayoutReference','grossAmountMinor','feeAmountMinor','netAmountMinor','currency','idempotencyKey'],properties:{settlementAccountId:{type:'string',format:'uuid'},externalPayoutReference:{type:'string',minLength:2,maxLength:200},grossAmountMinor:{type:'integer',minimum:1},feeAmountMinor:{type:'integer',minimum:0},netAmountMinor:{type:'integer',minimum:1},currency:{type:'string',pattern:'^[A-Z]{3}$'},idempotencyKey:{type:'string',minLength:8,maxLength:200},expectedArrivalAt:{type:'string',format:'date-time'},evidenceReference:{type:'string',maxLength:500}}}}},async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Admin role required'});
+ if(req.body.grossAmountMinor-req.body.feeAmountMinor!==req.body.netAmountMinor)return reply.code(400).send({error:'Net settlement must equal gross less fees'});
+ const account=(await pool.query("SELECT id,owner_user_id,provider,settlement_currency,eligibility_status,verification_status FROM marketplace_owner_settlement_accounts WHERE id=$1",[req.body.settlementAccountId])).rows[0];
+ if(!account)return reply.code(404).send({error:'Settlement account not found'});
+ if(account.eligibility_status!=='eligible'||account.verification_status!=='verified')return reply.code(409).send({error:'Settlement account is not eligible and verified'});
+ 
+ if(account.settlement_currency!==req.body.currency)return reply.code(400).send({error:'Settlement currency mismatch'});
+ const {rows}=await pool.query("INSERT INTO marketplace_owner_settlement_records(owner_user_id,settlement_account_id,provider,external_payout_reference,gross_amount_minor,fee_amount_minor,net_amount_minor,currency,status,expected_arrival_at,evidence_reference,idempotency_key,recorded_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'reported',$9,$10,$11,$12) ON CONFLICT(idempotency_key) DO NOTHING RETURNING id,provider,external_payout_reference,gross_amount_minor,fee_amount_minor,net_amount_minor,currency,status,created_at",[account.owner_user_id,account.id,account.provider,req.body.externalPayoutReference,req.body.grossAmountMinor,req.body.feeAmountMinor,req.body.netAmountMinor,req.body.currency,req.body.expectedArrivalAt||null,req.body.evidenceReference||null,req.body.idempotencyKey,req.user.id]);
+ if(!rows[0])return reply.code(409).send({error:'Duplicate settlement record or idempotency key'});
+ await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.settlement_recorded','owner_settlement_record',$2,$3::jsonb)",[req.user.id,rows[0].id,JSON.stringify({provider:account.provider,externalPayoutReference:req.body.externalPayoutReference,netAmountMinor:req.body.netAmountMinor,currency:req.body.currency})]);
+ return reply.code(201).send(rows[0]);
+});
+app.post('/api/v1/admin/settlement-records/:id/reconcile',{schema:{body:{type:'object',additionalProperties:false,required:['bankStatementReference'],properties:{bankStatementReference:{type:'string',minLength:3,maxLength:200},settledAt:{type:'string',format:'date-time'}}}}},async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin reconciliation required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const record=(await client.query("SELECT * FROM marketplace_owner_settlement_records WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  if(!record||!['reported','in_transit'].includes(record.status)){await client.query('ROLLBACK');return reply.code(409).send({error:'Settlement record is not reconcilable'});}
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('owner-settlement'),hashtext($1))",[record.owner_user_id]);
+  const receivableId=await ensureBillingAccount(client,{type:'settlement_receivable',ownerRef:record.owner_user_id,currency:record.currency,normalBalance:'debit'});
+  const bankId=await ensureBillingAccount(client,{type:'bank_cash',ownerRef:record.owner_user_id,currency:record.currency,normalBalance:'debit'});
+  const receivable=BigInt(await getBillingBalance(client,{type:'settlement_receivable',ownerRef:record.owner_user_id,currency:record.currency}));
+  if(receivable<BigInt(record.net_amount_minor)){await client.query('ROLLBACK');return reply.code(409).send({error:'Insufficient recorded provider receivable; do not reconcile funds that have not been recognized'});}
+  await postBalancedTransaction(client,{idempotencyKey:'settlement-reconciled:'+record.id,source:'manual_adjustment',description:'Provider payout reconciled to PT bank account',metadata:{provider:record.provider,externalPayoutReference:record.external_payout_reference,bankStatementReference:req.body.bankStatementReference},createdBy:req.user.id,postings:[{accountId:bankId,debit:record.net_amount_minor},{accountId:receivableId,credit:record.net_amount_minor}]});
+  await client.query("UPDATE marketplace_owner_settlement_records SET status='reconciled',bank_statement_reference=$1,settled_at=$2,updated_at=now() WHERE id=$3",[req.body.bankStatementReference,req.body.settledAt||new Date().toISOString(),record.id]);
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.settlement_reconciled','owner_settlement_record',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({bankStatementReference:req.body.bankStatementReference})]);
+  await client.query('COMMIT');return {id:record.id,status:'reconciled'};
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+});
+app.post('/api/v1/integrations/settlements/lemon-squeezy/webhook',{config:{rawBody:true}},async(req,reply)=>{
+ const secret=process.env.LEMON_SQUEEZY_WEBHOOK_SECRET||'';
+ if(!verifyLemonSqueezyWebhook(req.rawBody,req.headers['x-signature'],secret))return reply.code(401).send({error:'Invalid Lemon Squeezy webhook signature'});
+ let body;try{body=JSON.parse(req.rawBody);}catch{return reply.code(400).send({error:'Invalid webhook JSON'});}
+ const hash=providerWebhookPayloadHash(req.rawBody),eventId=settlementEventIdentity('lemon_squeezy',body,null,hash);
+ if(!eventId)return reply.code(400).send({error:'Missing Lemon Squeezy event identity'});
+ const result=await pool.query("INSERT INTO marketplace_provider_webhook_events(provider,external_event_id,event_type,payload_hash,signature_scheme,signature_valid,processing_status) VALUES('lemon_squeezy',$1,$2,$3,'hmac_sha256',true,'manual_review') ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[eventId,body.meta.event_name,hash]);
+ if(!result.rowCount){
+  const prior=(await pool.query("SELECT payload_hash FROM marketplace_provider_webhook_events WHERE provider='lemon_squeezy' AND external_event_id=$1",[eventId])).rows[0];
+  if(!prior)return reply.code(409).send({error:'Settlement event conflict'});
+  const incoming=Buffer.from(hash,'hex'),stored=Buffer.from(prior.payload_hash,'hex');
+  if(incoming.length!==stored.length||!timingSafeEqual(incoming,stored))return reply.code(409).send({error:'Lemon Squeezy event identity was reused with a different payload'});
+ }
+ return {accepted:true,duplicate:!result.rowCount,processing:'manual_review'};
+});
+app.post('/api/v1/integrations/settlements/wise-business/webhook',{config:{rawBody:true}},async(req,reply)=>{
+ const publicKey=(process.env.WISE_WEBHOOK_PUBLIC_KEY||'').replace(/\\n/g,'\n');
+ if(!verifyWiseWebhook(req.rawBody,req.headers['x-signature-sha256'],publicKey))return reply.code(401).send({error:'Invalid Wise webhook signature'});
+ let body;try{body=JSON.parse(req.rawBody);}catch{return reply.code(400).send({error:'Invalid webhook JSON'});}
+ const deliveryId=String(req.headers['x-delivery-id']||'');
+ if(!/^[0-9a-f-]{36}$/i.test(deliveryId))return reply.code(400).send({error:'Missing Wise delivery ID'});
+ const hash=providerWebhookPayloadHash(req.rawBody);
+ const eventId=settlementEventIdentity('wise_business',body,deliveryId,hash);
+ const result=await pool.query("INSERT INTO marketplace_provider_webhook_events(provider,external_event_id,event_type,payload_hash,signature_scheme,signature_valid,processing_status) VALUES('wise_business',$1,$2,$3,'rsa_sha256',true,'manual_review') ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[eventId,body.event_type||'unknown',hash]);
+ if(!result.rowCount){
+  const prior=(await pool.query("SELECT payload_hash FROM marketplace_provider_webhook_events WHERE provider='wise_business' AND external_event_id=$1",[eventId])).rows[0];
+  if(!prior)return reply.code(409).send({error:'Settlement event conflict'});
+  const incoming=Buffer.from(hash,'hex'),stored=Buffer.from(prior.payload_hash,'hex');
+  if(incoming.length!==stored.length||!timingSafeEqual(incoming,stored))return reply.code(409).send({error:'Wise delivery identity was reused with a different payload'});
+ }
+ return {accepted:true,duplicate:!result.rowCount,processing:'manual_review'};
+});
+app.setNotFoundHandler((req,reply)=>req.url.startsWith('/api/')?reply.code(404).send({error:'Not found'}):reply.code(404).type('text/plain').send('Not found'));
+app.addHook('onClose', async()=>{ await runtime.closeAll(); if(pool) await pool.end(); });
+try {
+  if (pool) {
+    await initDatabase();
+    const email=process.env.BOOTSTRAP_ADMIN_EMAIL,password=process.env.BOOTSTRAP_ADMIN_PASSWORD;
+    const existingPrivileged=Number((await pool.query("SELECT count(*)::int AS n FROM admin_users WHERE role IN ('owner','admin')")).rows[0].n);
+    if(existingPrivileged===0&&email&&password) {
+      await pool.query("INSERT INTO admin_users(email,password_hash,role) VALUES(lower($1),$2,'owner')",[email,await hashPassword(password)]);
+    }
+    const adminCount=Number((await pool.query("SELECT count(*)::int AS n FROM admin_users WHERE is_active=true AND role IN ('owner','admin')")).rows[0].n);
+    if(runtimeConfig.production&&adminCount===0)throw new Error('Production startup blocked: create an active owner/admin identity before release.');
+    const saved=(await pool.query("SELECT id,name,transport,endpoint,secret_ref AS \"secretEnv\",enabled,status,created_at AS \"createdAt\" FROM mcp_connections WHERE transport='streamable-http' AND endpoint IS NOT NULL")).rows;
+    for (const row of saved) { try { runtime.register({...row,secretEnv:row.secretEnv,enabled:false,status:'registered'}); } catch {} }
+  } else if(runtimeConfig.production) {
+    throw new Error('Production startup blocked: DATABASE_URL is required.');
+  }
+  await app.listen({ port, host });
+} catch (error) { app.log.error(error); process.exit(1); }
+
+for (const signal of ['SIGINT','SIGTERM']) {
+ process.once(signal, async () => {
+  app.log.info({signal},'Graceful shutdown requested');
+  try { await app.close(); process.exit(0); }
+  catch (error) { app.log.error({err:error},'Graceful shutdown failed'); process.exit(1); }
+ });
+}
+}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  const profile=(await pool.query("SELECT id FROM developer_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
  if(!profile)return reply.code(409).send({error:'Create a seller profile first'});
  const endpoint=validateRemoteEndpoint(req.body.endpoint,process.env.MCP_ALLOWED_HOSTS||'');
  if(!endpoint.ok)return reply.code(400).send({error:endpoint.error});
+ const authType=req.body.authType|| (req.body.secretRef?'bearer':'none');
+ if(authType==='bearer'&&!req.body.bearerToken&&!req.body.secretRef)return reply.code(400).send({error:'Bearer token is required for bearer authentication'});
  if(req.body.secretRef&&!validateSecretEnvName(req.body.secretRef))return reply.code(400).send({error:'Invalid seller secret reference'});
- const {rows}=await pool.query("INSERT INTO seller_mcp_servers(developer_id,name,endpoint,secret_ref) VALUES($1,$2,$3,$4) ON CONFLICT(developer_id,endpoint) DO UPDATE SET name=EXCLUDED.name,secret_ref=EXCLUDED.secret_ref,updated_at=now() RETURNING id,name,endpoint,status,discovered_tools,created_at",[profile.id,req.body.name.trim(),req.body.endpoint,req.body.secretRef||null]);
- return reply.code(201).send({...rows[0],note:'Seller MCP servers remain private until platform security review approves them.'});
+ let encrypted=null;
+ if(req.body.bearerToken){
+  try{encrypted=encryptMcpCredential(req.body.bearerToken)}catch(error){req.log.error({err:error},'MCP credential encryption is unavailable');return reply.code(503).send({error:'Secure credential storage is not configured on this environment'});}
+ }
+ const {rows}=await pool.query(`INSERT INTO seller_mcp_servers(developer_id,name,endpoint,secret_ref,auth_type,credential_ciphertext,credential_nonce,credential_tag,credential_version)
+  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+  ON CONFLICT(developer_id,endpoint) DO UPDATE SET name=EXCLUDED.name,secret_ref=EXCLUDED.secret_ref,auth_type=EXCLUDED.auth_type,
+  credential_ciphertext=EXCLUDED.credential_ciphertext,credential_nonce=EXCLUDED.credential_nonce,credential_tag=EXCLUDED.credential_tag,
+  credential_version=EXCLUDED.credential_version,updated_at=now()
+  RETURNING id,name,endpoint,status,auth_type,discovered_tools,created_at`,
+  [profile.id,req.body.name.trim(),req.body.endpoint,req.body.secretRef||null,authType,encrypted?.ciphertext||null,encrypted?.nonce||null,encrypted?.tag||null,encrypted?.version||null]);
+ return reply.code(201).send({...rows[0],hasCredential:Boolean(encrypted||req.body.secretRef),note:'Credentials are encrypted at rest. Connections remain private until platform security review approves them.'});
 });
 app.get('/api/v1/publisher/mcp-servers',async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
