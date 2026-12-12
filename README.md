@@ -4,7 +4,7 @@ MCP-first marketing operations platform for API products.
 
 ## Current security foundation
 
-- Fastify API with security headers, bounded request size and global rate limiting.
+- Fastify API with a restrictive Content Security Policy, security headers, bounded request size and global rate limiting; login and AI generation also have route-specific rate limits.
 - PostgreSQL-backed admin identities, scrypt password hashes, hashed opaque session tokens and role-based access control.
 - Persistent MCP connection registry and remote Streamable HTTP tool discovery.
 - MCP endpoint hostname allowlist, HTTPS requirement for remote hosts, redirect rejection, DNS resolution checks and rejection of non-public IP ranges.
@@ -53,6 +53,8 @@ A tool with no configured permission is denied. Publish/admin permission always 
 This is a security baseline, not a claim of OWASP ASVS compliance or a guarantee that the system is vulnerability-free.
 
 - DNS resolution checks are defense in depth. The HTTP transport performs its own resolution, so DNS rebinding is still possible unless production egress is pinned/filtered by a controlled proxy or firewall. Restrict outbound traffic to approved destinations and ports.
+- Login is rate-limited to 5 attempts per 15 minutes per client IP; AI draft generation is limited to 10 requests per 10 minutes per authenticated user. Configure `TRUST_PROXY=true` only behind a trusted reverse proxy that overwrites forwarded client-IP headers.
+- The dashboard script is served as a same-origin external asset so the CSP can block inline JavaScript. Inline styles remain allowed for the current static stylesheet.
 - The ASVS 5.0.0 L1/L2 register is in `security/ASVS-5.0.0-L2.csv`; every requirement remains NOT_ASSESSED until an owner records applicability, implementation evidence and repeatable test evidence. Independent review is required before claiming L2 verification.
 - Production still requires TLS termination/HSTS verification, managed secret storage, least-privilege database credentials, encrypted backups and a tested restore, monitoring/alerting, log retention/protection, deployment hardening and an independent security assessment.
 - Configure protected branches and require the security workflow to pass before merge. The repository's branch protection must be enabled in GitHub settings.
