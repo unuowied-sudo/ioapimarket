@@ -1498,6 +1498,18 @@ app.post('/api/v1/admin/payouts/:id/review',{schema:{body:{type:'object',additio
   if(req.body.decision==='cancel'){
    await client.query("UPDATE marketplace_payout_requests SET status='cancelled',reviewed_by=$1,review_note=$2,processed_at=now() WHERE id=$3",[req.user.id,req.body.note||null,payout.id]);
   } else {
+   if(payout.beneficiary_type==='owner'){
+    const profile=(await client.query("SELECT payout_kyc_status,merchant_verification_status,entity_type FROM marketplace_owner_profiles WHERE owner_user_id=$1 FOR UPDATE",[payout.beneficiary_id])).rows[0];
+    if(!profile||profile.entity_type!=='perseroan_perorangan'||profile.payout_kyc_status!=='verified'||profile.merchant_verification_status!=='verified'){
+     await client.query('ROLLBACK');return reply.code(409).send({error:'Owner merchant KYC must remain verified at payout approval'});
+    }
+    const destination=(await client.query("SELECT id FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='owner' AND beneficiary_id=$2 AND status='verified' FOR UPDATE",[payout.destination_id,payout.beneficiary_id])).rows[0];
+    if(!destination){
+     await client.query('ROLLBACK');return reply.code(409).send({error:'Payout destination is no longer verified'});
+    }
+   } else {
+    await client.query('ROLLBACK');return reply.code(409).send({error:'Unsupported payout beneficiary type'});
+   }
    await client.query("SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))",[payout.beneficiary_type,payout.beneficiary_id]);
    const accountId=await ensureBillingAccount(client,{type:payout.beneficiary_type==='owner'?'owner_payable':'seller_payable',ownerRef:payout.beneficiary_id,currency:payout.currency,normalBalance:'credit'});
    const clearingId=await ensureBillingAccount(client,{type:'payout_clearing',currency:payout.currency,normalBalance:'credit'});
