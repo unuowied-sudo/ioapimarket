@@ -87,7 +87,7 @@ async function getBuyerEntitledListings(customerId) {
  "FROM api_listings l JOIN LATERAL (SELECT e.id,e.order_item_id,e.call_limit,e.calls_used,e.status,e.granted_at FROM api_purchase_entitlements e "+
  "JOIN marketplace_order_items oi ON oi.id=e.order_item_id JOIN marketplace_orders o ON o.id=oi.order_id "+
  "WHERE e.customer_id=$1 AND e.listing_id=l.id AND e.status='active' AND o.status='paid' ORDER BY e.granted_at DESC LIMIT 1) e ON true "+
- "WHERE l.status='approved' AND d.verification_status='verified' ORDER BY l.name";
+ "JOIN developer_profiles d ON d.id=l.developer_id WHERE l.status='approved' AND d.verification_status='verified' ORDER BY l.name";
  return (await pool.query(sql,[customerId])).rows;
 }
 async function buyerTools(customerId,req) {
