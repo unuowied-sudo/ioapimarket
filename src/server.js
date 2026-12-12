@@ -35,7 +35,7 @@ await app.register(fastifyStatic, { root: path.resolve(here, '../public'), prefi
 const publicApiPaths = new Set(['/api/v1/auth/login','/api/v1/integrations/telegram/events','/api/v1/integrations/telegram/campaigns/claim','/api/v1/integrations/telegram/campaigns/result','/api/v1/storefront/categories','/api/v1/storefront/apis','/api/v1/storefront/apis/popular','/api/v1/customers/register','/api/v1/customers/login','/api/v1/integrations/gateway/usage']);
 app.decorateRequest('user', null);
 app.addHook('onRequest', async (req,reply)=>{
- if(req.url==='/health'||!req.url.startsWith('/api/')||publicApiPaths.has(req.url.split('?')[0])||(req.method==='POST'&&/^\\/api\\/v1\\/storefront\\/apis\\/[^/]+\\/reviews$/.test(req.url.split('?')[0]))||(req.method==='GET'&&req.url.split('?')[0].startsWith('/api/v1/storefront/')))return;
+ if(req.url==='/health'||!req.url.startsWith('/api/')||publicApiPaths.has(req.url.split('?')[0])||(req.method==='POST'&&/^\/api\/v1\/storefront\/apis\/[^/]+\/reviews$/.test(req.url.split('?')[0]))||(req.method==='GET'&&req.url.split('?')[0].startsWith('/api/v1/storefront/')))return;
  if(!pool)return reply.code(503).send({error:'Database-backed identity is required; configure DATABASE_URL'});
  const m=/^Bearer\s+([A-Za-z0-9_-]{32,})$/i.exec(req.headers.authorization||'');
  if(!m)return reply.code(401).send({error:'Authentication required'});
@@ -165,7 +165,7 @@ app.post('/api/v1/storefront/apis/:slug/reviews',{schema:{body:{type:'object',ad
  rating:{type:'integer',minimum:1,maximum:5},title:{type:'string',minLength:3,maxLength:120},body:{type:'string',minLength:10,maxLength:3000}
 }}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
- const match=/^Bearer\\s+([A-Za-z0-9_-]{32,})$/i.exec(req.headers.authorization||'');
+ const match=/^Bearer\s+([A-Za-z0-9_-]{32,})$/i.exec(req.headers.authorization||'');
  if(!match)return reply.code(401).send({error:'Customer authentication required'});
  const customer=(await pool.query("SELECT c.id FROM marketplace_customer_sessions s JOIN marketplace_customers c ON c.id=s.customer_id WHERE s.token_hash=$1 AND s.expires_at>now() AND c.is_active=true",[hashToken(match[1])])).rows[0];
  if(!customer)return reply.code(401).send({error:'Invalid or expired customer session'});
