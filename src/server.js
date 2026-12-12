@@ -157,7 +157,7 @@ app.post('/api/v1/customers/orders',{schema:{body:{type:'object',additionalPrope
    const balance=BigInt(await getBillingBalance(client,{type:'buyer_wallet',ownerRef:customer.id,currency:pricing.currency}));
    if(balance<BigInt(amount)){await client.query('ROLLBACK');return reply.code(409).send({error:'Insufficient wallet balance',requiredMinor:amount.toString(),availableMinor:balance.toString(),currency:pricing.currency});}
   }
-  const orderId=randomUUID(),provider=amount===0?'freemium':'wallet',providerReference='order-'+orderId;
+  const orderId=randomUUID(),provider=amount===0n?'freemium':'wallet',providerReference='order-'+orderId;
   await client.query("INSERT INTO marketplace_orders(id,customer_id,status,currency,total_minor,provider,provider_reference,idempotency_key,request_hash,paid_at) VALUES($1,$2,'paid',$3,$4,$5,$6,$7,$8,now())",[orderId,customer.id,pricing.currency,amount.toString(),provider,providerReference,req.body.idempotencyKey,requestHash]);
   const item=(await client.query("INSERT INTO marketplace_order_items(order_id,listing_id,quantity,pricing_model,billing_interval,unit_amount_minor,platform_fee_minor,developer_earning_minor,currency) VALUES($1,$2,1,$3,$4,$5,$6,$7,$8) RETURNING id",[orderId,listing.id,pricing.model,pricing.billing_interval||null,amount.toString(),split.platformFeeMinor,split.developerEarningMinor,pricing.currency])).rows[0];
   if(amount>0){
