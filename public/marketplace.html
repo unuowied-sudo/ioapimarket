@@ -179,7 +179,17 @@ html[data-theme="dark"] .menu-trigger,html[data-theme="dark"] .inbox-trigger,htm
 html[data-theme="dark"] .menu-panel a{color:#e4e4e7}html[data-theme="dark"] .menu-panel a:hover{background:#27272a;color:#6ee7b7}html[data-theme="dark"] .menu-divider{background:#303036}
 @media(max-width:520px){.app-header{padding:10px 13px}.header-left{gap:10px}.app-header .brand{font-size:15px}.menu-trigger,.inbox-trigger{width:38px;height:38px}}
 
-.current-account{padding:9px 10px 11px;border-bottom:1px solid #e4e4e7;margin-bottom:5px;min-width:190px}.current-account-label{font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:#71717a;margin-bottom:4px}.current-account-email{font-size:12px;font-weight:600;color:#27272a;overflow-wrap:anywhere;line-height:1.4}html[data-theme="dark"] .current-account{border-color:#303036}html[data-theme="dark"] .current-account-label{color:#a1a1aa}html[data-theme="dark"] .current-account-email{color:#fafafa}</style>
+.current-account{padding:9px 10px 11px;border-bottom:1px solid #e4e4e7;margin-bottom:5px;min-width:190px}.current-account-label{font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:#71717a;margin-bottom:4px}.current-account-email{font-size:12px;font-weight:600;color:#27272a;overflow-wrap:anywhere;line-height:1.4}html[data-theme="dark"] .current-account{border-color:#303036}html[data-theme="dark"] .current-account-label{color:#a1a1aa}html[data-theme="dark"] .current-account-email{color:#fafafa}
+.theme-toggle{width:100%;min-height:42px;display:flex;align-items:center;justify-content:space-between;gap:14px;padding:7px 10px;border:1px solid #e4e4e7;border-radius:10px;background:#fafafa;color:#27272a;cursor:pointer}
+.theme-mode-label{font-size:13px;font-weight:600}
+.theme-switch-track{position:relative;display:flex;align-items:center;justify-content:space-between;width:54px;height:28px;padding:0 6px;border-radius:999px;background:#d4d4d8;transition:background .18s ease;flex:none}
+.theme-icon{font-size:12px;line-height:1;z-index:1;color:#52525b}
+.theme-switch-thumb{position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.2);transition:transform .18s ease}
+.theme-toggle.is-dark .theme-switch-track{background:#315fcb}
+.theme-toggle.is-dark .theme-switch-thumb{transform:translateX(26px)}
+.theme-toggle.is-dark .theme-icon{color:#fff}
+html[data-theme="dark"] .theme-toggle{background:#202026;border-color:#3f3f46;color:#fafafa}
+</style>
 </head>
 <body>
 <header class="app-header">
@@ -190,7 +200,7 @@ html[data-theme="dark"] .menu-panel a{color:#e4e4e7}html[data-theme="dark"] .men
     <div class="current-account hidden" id="current-account"><div class="current-account-label">Signed in as</div><div class="current-account-email" id="current-account-email"></div></div>
     <a href="/">Admin</a><a href="/owner.html">Owner</a><a href="/seller.html">Seller</a><a href="/marketplace.html">Buyer</a>
     <div class="menu-divider"></div>
-    <button type="button" class="secondary theme-toggle" id="theme-toggle" aria-label="Switch color theme" title="Switch color theme">☾</button>
+    <button type="button" class="theme-toggle" id="theme-toggle" role="switch" aria-checked="false" aria-label="Switch to dark mode" title="Switch to dark mode"><span class="theme-mode-label">Appearance</span><span class="theme-switch-track"><span class="theme-icon theme-sun" aria-hidden="true">☀</span><span class="theme-icon theme-moon" aria-hidden="true">☾</span><span class="theme-switch-thumb"></span></span></button>
     <button type="button" id="logout" class="secondary hidden">Sign out</button>
    </div>
   </details>
