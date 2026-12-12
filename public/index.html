@@ -4,61 +4,176 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0b1020">
-  <title>IO API Market — Control Center</title>
+  <title>IO API Market — Marketing Control Center</title>
   <style>
-    :root{color-scheme:dark;--bg:#080d19;--panel:#111a2b;--line:#26344b;--muted:#8fa0ba;--text:#eef4ff;--accent:#73a7ff}
-    *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 85% 0%,#172747 0,transparent 40%),var(--bg);color:var(--text);font:15px/1.5 Inter,ui-sans-serif,system-ui,sans-serif}
-    header{display:flex;justify-content:space-between;align-items:center;padding:22px 5vw;border-bottom:1px solid var(--line)}
-    .brand{font-weight:750;letter-spacing:.04em}.brand span{color:var(--accent)}main{max-width:1100px;margin:42px auto;padding:0 22px}
-    .eyebrow{color:var(--accent);font-size:12px;letter-spacing:.16em;text-transform:uppercase}.hero{display:flex;justify-content:space-between;gap:20px;align-items:end;flex-wrap:wrap}
-    h1{font-size:clamp(30px,5vw,48px);line-height:1.08;margin:10px 0}.muted{color:var(--muted)}
-    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin:28px 0}
-    .card{background:linear-gradient(145deg,#141f33,#0f1727);border:1px solid var(--line);border-radius:16px;padding:20px}
-    .metric{font-size:30px;font-weight:700;margin-top:8px}.row{display:flex;justify-content:space-between;align-items:center;gap:10px}
-    button,input{font:inherit;border-radius:10px;padding:11px 13px;border:1px solid var(--line);background:#0a1221;color:var(--text)}
-    button{background:#2456a0;border-color:#3976ca;cursor:pointer}button:hover{filter:brightness(1.15)}
-    input{width:min(420px,100%)}.status{display:inline-block;border:1px solid #315a8b;color:#9ec5ff;border-radius:99px;padding:4px 9px;font-size:12px}
-    #message{min-height:24px;color:var(--muted);margin-top:10px}footer{padding:28px 5vw;color:var(--muted);border-top:1px solid var(--line);font-size:13px}
-    @media(max-width:600px){header{padding:18px 20px}main{margin:28px auto}.hero{align-items:start}}
+    :root{color-scheme:dark;--bg:#080d19;--panel:#111a2b;--line:#26344b;--muted:#8fa0ba;--text:#eef4ff;--accent:#73a7ff;--good:#77d9ad}
+    *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 85% 0%,#172747 0,transparent 40%),var(--bg);color:var(--text);font:14px/1.5 Inter,ui-sans-serif,system-ui,sans-serif}
+    header{display:flex;justify-content:space-between;align-items:center;padding:20px 5vw;border-bottom:1px solid var(--line)}.brand{font-weight:750;letter-spacing:.04em}.brand span{color:var(--accent)}
+    main{max-width:1160px;margin:34px auto;padding:0 22px}.eyebrow{color:var(--accent);font-size:11px;letter-spacing:.16em;text-transform:uppercase}
+    h1{font-size:clamp(28px,4vw,42px);line-height:1.1;margin:8px 0}.muted{color:var(--muted)}.small{font-size:12px}
+    .row{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;margin:22px 0}
+    .card{background:linear-gradient(145deg,#141f33,#0f1727);border:1px solid var(--line);border-radius:15px;padding:18px;margin:14px 0}
+    .metric{font-size:28px;font-weight:700;margin-top:6px}.status{display:inline-block;border:1px solid #315a8b;color:#9ec5ff;border-radius:99px;padding:3px 9px;font-size:11px}
+    input,select,textarea,button{font:inherit;border-radius:9px;padding:10px 12px;border:1px solid var(--line);background:#0a1221;color:var(--text);width:100%}
+    textarea{min-height:110px;resize:vertical}button{background:#2456a0;border-color:#3976ca;cursor:pointer;width:auto}button.secondary{background:#17243a;border-color:#344967}button.danger{background:#542c3b;border-color:#804457}button:disabled{opacity:.5;cursor:not-allowed}
+    label{display:block;color:#b8c6db;font-size:12px;margin:9px 0 5px}.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.span2{grid-column:1/-1}
+    .stack{display:grid;gap:10px}.item{border:1px solid var(--line);border-radius:11px;padding:13px;background:#0c1525}.item h3{font-size:15px;margin:0 0 6px}.item p{margin:5px 0;overflow-wrap:anywhere}
+    .actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}.actions button{font-size:12px;padding:7px 10px}
+    #message{min-height:22px;color:var(--muted);margin-top:9px}.hidden{display:none!important}.check{display:flex;gap:8px;align-items:center;margin:12px 0}.check input{width:auto}
+    footer{padding:24px 5vw;color:var(--muted);border-top:1px solid var(--line);font-size:12px}
+    @media(max-width:620px){header{padding:16px 20px}main{margin:24px auto}.form-grid{grid-template-columns:1fr}.span2{grid-column:auto}}
   </style>
 </head>
 <body>
-  <header><div class="brand">IO <span>API</span> MARKET</div><span class="status">Foundation · Milestone 01</span></header>
+  <header><div class="brand">IO <span>API</span> MARKET</div><div class="row"><span class="status" id="session-state">Not connected</span><button id="logout" class="secondary hidden">Log out</button></div></header>
   <main>
-    <div class="hero"><div><div class="eyebrow">Marketing operations control center</div><h1>One control plane.<br>Modular capabilities.</h1><p class="muted">Manage API campaigns, connected MCP skills and approval workflows from one place.</p></div></div>
-    <section class="card">
-      <div class="row"><strong>Admin connection</strong><span class="status" id="connection">Not connected</span></div>
-      <p class="muted">Enter the server admin token to load protected platform status. It is held in this browser tab only.</p>
-      <div class="row" style="flex-wrap:wrap"><input id="token" type="password" autocomplete="off" placeholder="Admin API token"><button id="connect">Connect</button></div>
-      <div id="message" role="status"></div>
+    <div class="row"><div><div class="eyebrow">Marketing operations</div><h1>Campaign control center</h1><p class="muted">Create campaign drafts, confirm channel authorization and route content through human review.</p></div><span class="status">Campaigns · Module 02</span></div>
+    <section class="card" id="login-card">
+      <strong>Admin sign in</strong><p class="muted small">Sessions are held in memory for this browser tab and expire server-side after 12 hours.</p>
+      <div class="form-grid"><div><label for="email">Email</label><input id="email" type="email" autocomplete="username" placeholder="admin@example.com"></div><div><label for="password">Password</label><input id="password" type="password" autocomplete="current-password" placeholder="Your password"></div></div>
+      <div class="actions"><button id="login">Sign in</button></div><div id="login-message" role="status" class="muted small"></div>
     </section>
-    <section class="grid">
-      <article class="card"><div class="muted">Registered MCP skills</div><div class="metric" id="mcps">—</div><div class="muted">Connections registered</div></article>
-      <article class="card"><div class="muted">Campaign drafts</div><div class="metric" id="drafts">—</div><div class="muted">Awaiting campaign module</div></article>
-      <article class="card"><div class="muted">Pending approvals</div><div class="metric" id="approvals">—</div><div class="muted">Human approval remains required</div></article>
-    </section>
-    <section class="card"><div class="row"><strong>Platform modules</strong><span class="status">Modular architecture</span></div><p class="muted">MCP Registry · Telegram Marketing · AI Content Studio · Partner Research · Campaign Approvals · Analytics</p><p class="muted">Modules will be enabled only after their server-side permissions and connection checks pass.</p></section>
+    <div id="workspace" class="hidden">
+      <section class="grid">
+        <article class="card"><div class="muted">Registered MCP skills</div><div class="metric" id="mcps">—</div></article>
+        <article class="card"><div class="muted">Campaign drafts</div><div class="metric" id="drafts">—</div></article>
+        <article class="card"><div class="muted">Pending review</div><div class="metric" id="approvals">—</div></article>
+        <article class="card"><div class="muted">Published</div><div class="metric" id="published">—</div></article>
+      </section>
+      <section class="card" id="campaign-form-card">
+        <div class="row"><strong>Create campaign draft</strong><span class="status">Draft only</span></div>
+        <form id="campaign-form" class="form-grid">
+          <div class="span2"><label for="campaign-title">Campaign title</label><input id="campaign-title" required minlength="3" maxlength="160" placeholder="e.g. Introducing IO Crypto Signals API"></div>
+          <div><label for="platform">Platform</label><select id="platform"><option value="telegram">Telegram</option><option value="discord">Discord</option><option value="x">X</option><option value="reddit">Reddit</option><option value="other">Other</option></select></div>
+          <div><label for="channel-id">Channel / community ID</label><input id="channel-id" required maxlength="180" placeholder="@channel or numeric ID"></div>
+          <div class="span2"><label for="objective">Campaign objective</label><input id="objective" maxlength="1000" placeholder="What should this campaign achieve?"></div>
+          <div class="span2"><label for="content">Draft content</label><textarea id="content" required maxlength="12000" placeholder="Write the content to be reviewed…"></textarea></div>
+          <div class="span2 actions"><button type="submit">Save draft</button></div>
+        </form>
+      </section>
+      <section class="card" id="channel-card">
+        <div class="row"><strong>Channel authorization registry</strong><span class="status">Admin-controlled</span></div>
+        <p class="muted small">An admin must confirm bot admin rights or an authorized partner placement. This is an explicit admin attestation, not an automatic Telegram API check.</p>
+        <form id="channel-form" class="form-grid">
+          <div><label for="channel-platform">Platform</label><select id="channel-platform"><option value="telegram">Telegram</option><option value="discord">Discord</option><option value="x">X</option><option value="reddit">Reddit</option><option value="other">Other</option></select></div>
+          <div><label for="channel-external-id">Channel / community ID</label><input id="channel-external-id" required maxlength="180"></div>
+          <div><label for="channel-name">Display name</label><input id="channel-name" required maxlength="160"></div>
+          <div><label for="channel-permission">Permission status</label><select id="channel-permission"><option value="unknown">Unknown</option><option value="bot_admin">Bot has admin rights</option><option value="partner_authorized">Authorized partner placement</option><option value="not_authorized">Not authorized</option></select></div>
+          <div class="span2 check"><input type="checkbox" id="channel-confirmed"><label for="channel-confirmed">I have checked this authorization and confirm it is valid.</label></div>
+          <div class="span2 actions"><button type="submit" class="secondary">Save channel permission</button></div>
+        </form>
+        <div id="channels" class="stack"></div>
+      </section>
+      <section class="card">
+        <div class="row"><strong>Campaigns</strong><button id="refresh" class="secondary">Refresh</button></div>
+        <div id="campaigns" class="stack"><p class="muted">No campaigns loaded.</p></div>
+      </section>
+    </div>
+    <div id="message" role="status"></div>
   </main>
-  <footer>IO API Market · Secure-by-design foundation · Do not expose publicly before production hardening.</footer>
+  <footer>IO API Market · Public publishing remains disabled until the connected publishing integration and approval controls are configured.</footer>
   <script>
     const $ = id => document.getElementById(id);
-    $('connect').addEventListener('click', async () => {
-      const token = $('token').value.trim();
-      $('message').textContent = 'Checking connection…';
+    let sessionToken = null;
+    let currentUser = null;
+    const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+    async function api(path, options = {}) {
+      const headers = {'Content-Type':'application/json', ...(options.headers || {})};
+      if (sessionToken) headers.Authorization = 'Bearer ' + sessionToken;
+      const response = await fetch(path, {...options, headers});
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || 'Request failed');
+      return data;
+    }
+    function statusPill(status) { return '<span class="status">' + esc(String(status).replaceAll('_',' ')) + '</span>'; }
+    async function loadWorkspace() {
+      const [overview, campaigns, channels] = await Promise.all([
+        api('/api/v1/overview'), api('/api/v1/campaigns'), api('/api/v1/marketing/channels')
+      ]);
+      $('mcps').textContent = overview.mcpConnections;
+      $('drafts').textContent = overview.campaigns.drafts;
+      $('approvals').textContent = overview.campaigns.pendingApproval;
+      $('published').textContent = overview.campaigns.published;
+      renderCampaigns(campaigns.items);
+      renderChannels(channels.items);
+    }
+    function renderCampaigns(items) {
+      $('campaigns').innerHTML = items.length ? items.map(item => {
+        const canReview = ['owner','admin'].includes(currentUser.role) && item.status === 'pending_approval' && item.created_by !== currentUser.id;
+        const canSubmit = ['owner','admin','operator'].includes(currentUser.role) && item.status === 'draft';
+        return '<article class="item"><div class="row"><h3>' + esc(item.title) + '</h3>' + statusPill(item.status) + '</div>' +
+          '<p class="muted small">' + esc(item.platform) + ' · ' + esc(item.external_channel_id) + ' · ' + esc(item.created_by_email || '') + '</p>' +
+          '<p>' + esc(item.objective || '') + '</p><p>' + esc(item.content) + '</p>' +
+          '<div class="actions">' + (canSubmit ? '<button data-action="submit" data-id="' + esc(item.id) + '">Submit for review</button>' : '') +
+          (canReview ? '<button data-action="approve" data-id="' + esc(item.id) + '">Approve</button><button class="danger" data-action="reject" data-id="' + esc(item.id) + '">Reject</button>' : '') +
+          '</div></article>';
+      }).join('') : '<p class="muted">No campaigns yet. Create a draft above.</p>';
+    }
+    function renderChannels(items) {
+      $('channels').innerHTML = items.length ? items.map(item =>
+        '<article class="item"><div class="row"><strong>' + esc(item.display_name) + '</strong>' + statusPill(item.permission_status) + '</div>' +
+        '<p class="muted small">' + esc(item.platform) + ' · ' + esc(item.external_channel_id) + '</p>' +
+        '<p class="muted small">' + (item.verification_method === 'admin_attestation' ? 'Admin-confirmed' : 'Not confirmed') + '</p></article>'
+      ).join('') : '<p class="muted small">No channel permissions registered.</p>';
+    }
+    function showWorkspace(user) {
+      currentUser = user;
+      $('login-card').classList.add('hidden');
+      $('workspace').classList.remove('hidden');
+      $('logout').classList.remove('hidden');
+      $('session-state').textContent = user.email + ' · ' + user.role;
+      if (!['owner','admin'].includes(user.role)) $('channel-card').classList.add('hidden');
+      if (user.role === 'viewer') $('campaign-form-card').classList.add('hidden');
+    }
+    $('login').addEventListener('click', async () => {
+      $('login-message').textContent = 'Signing in…';
       try {
-        const res = await fetch('/api/v1/overview', {headers:{Authorization:'Bearer '+token}});
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Connection failed');
-        $('connection').textContent = 'Connected';
-        $('mcps').textContent = data.mcpConnections;
-        $('drafts').textContent = data.campaigns.drafts;
-        $('approvals').textContent = data.campaigns.pendingApproval;
-        $('message').textContent = 'Connected to '+data.service+'.';
-      } catch (err) {
-        $('connection').textContent = 'Not connected';
-        $('message').textContent = err.message;
-      }
+        const data = await api('/api/v1/auth/login', {method:'POST',body:JSON.stringify({email:$('email').value,password:$('password').value})});
+        sessionToken = data.token;
+        showWorkspace(data.user);
+        await loadWorkspace();
+        $('login-message').textContent = '';
+      } catch (error) { $('login-message').textContent = error.message; }
     });
+    $('logout').addEventListener('click', async () => {
+      try { await api('/api/v1/auth/logout',{method:'POST',body:'{}'}); } catch {}
+      sessionToken = null; currentUser = null;
+      $('workspace').classList.add('hidden'); $('login-card').classList.remove('hidden');
+      $('logout').classList.add('hidden'); $('session-state').textContent = 'Not connected';
+      $('password').value = '';
+    });
+    $('campaign-form').addEventListener('submit', async event => {
+      event.preventDefault();
+      try {
+        await api('/api/v1/campaigns',{method:'POST',body:JSON.stringify({
+          title:$('campaign-title').value, objective:$('objective').value, platform:$('platform').value,
+          externalChannelId:$('channel-id').value, content:$('content').value
+        })});
+        $('campaign-form').reset(); await loadWorkspace(); $('message').textContent = 'Draft saved.';
+      } catch (error) { $('message').textContent = error.message; }
+    });
+    $('channel-form').addEventListener('submit', async event => {
+      event.preventDefault();
+      try {
+        await api('/api/v1/marketing/channels',{method:'POST',body:JSON.stringify({
+          platform:$('channel-platform').value, externalChannelId:$('channel-external-id').value,
+          displayName:$('channel-name').value, permissionStatus:$('channel-permission').value,
+          confirmed:$('channel-confirmed').checked
+        })});
+        $('channel-form').reset(); await loadWorkspace(); $('message').textContent = 'Channel permission saved.';
+      } catch (error) { $('message').textContent = error.message; }
+    });
+    $('campaigns').addEventListener('click', async event => {
+      const button = event.target.closest('button[data-action]');
+      if (!button) return;
+      const action = button.dataset.action, id = button.dataset.id;
+      try {
+        if (action === 'submit') await api('/api/v1/campaigns/' + encodeURIComponent(id) + '/submit',{method:'POST',body:'{}'});
+        else await api('/api/v1/campaigns/' + encodeURIComponent(id) + '/review',{method:'POST',body:JSON.stringify({decision:action === 'approve' ? 'approved' : 'rejected'})});
+        await loadWorkspace(); $('message').textContent = 'Campaign workflow updated.';
+      } catch (error) { $('message').textContent = error.message; }
+    });
+    $('refresh').addEventListener('click', async () => { try { await loadWorkspace(); $('message').textContent = 'Updated.'; } catch (error) { $('message').textContent = error.message; } });
   </script>
 </body>
 </html>
