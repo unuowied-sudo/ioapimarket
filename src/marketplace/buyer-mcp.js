@@ -34,12 +34,123 @@ export function openApiTools(listing) {
   return tools;
 }
 
+const SCHEMA_KEYS = new Set([
+ '$schema','title','description','default','examples','deprecated','readOnly','writeOnly',
+ 'type','properties','required','additionalProperties','items','enum','const',
+ 'minLength','maxLength','minimum','maximum','exclusiveMinimum','exclusiveMaximum',
+ 'multipleOf','minItems','maxItems','uniqueItems','minProperties','maxProperties'
+]);
+const hasType = (value,type) => {
+ if(type==='object')return value!==null&&typeof value==='object'&&!Array.isArray(value);
+ if(type==='array')return Array.isArray(value);
+ if(type==='integer')return typeof value==='number'&&Number.isSafeInteger(value);
+ if(type==='number')return typeof value==='number'&&Number.isFinite(value);
+ if(type==='null')return value===null;
+ return typeof value===type;
+};
+const jsonEqual=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+
+function validateSchemaValue(value,schema,path='
+export async function callOpenApiTool(listing, tool, args = {}) {
+  const safeBase = await assertPublicEndpoint(listing.base_url, process.env.MARKETPLACE_UPSTREAM_ALLOWED_HOSTS || '');
+  const path = tool.path.replace(/\{([^}]+)\}/g, (_, key) => {
+    const value = args[key];
+    if (value === undefined || value === null) throw new Error('Missing path parameter: ' + key);
+    return encodeURIComponent(String(value));
+  });
+  const basePath = safeBase.pathname.replace(/\/$/,'');
+  const target = new URL(path.replace(/^\//,''), safeBase.origin + basePath + '/');
+  if (target.origin !== safeBase.origin || !(target.pathname === basePath || target.pathname.startsWith(basePath + '/'))) {
+    throw new Error('OpenAPI operation escaped the registered upstream base path');
+  }
+  const headers = new Headers({ Accept:'application/json' });
+  const url = new URL(target);
+  let body;
+  for (const parameter of tool.parameters) {
+    if (!Object.hasOwn(args, parameter.name)) continue;
+    const value = args[parameter.name];
+    if (parameter.in === 'query') url.searchParams.set(parameter.name,String(value));
+    if (parameter.in === 'header') headers.set(parameter.name,String(value));
+  }
+  if (Object.hasOwn(args,'body')) { headers.set('Content-Type','application/json'); body=JSON.stringify(args.body); }
+  if (listing.upstream_auth_ref) {
+    const secret = process.env[listing.upstream_auth_ref];
+    if (!secret) throw new Error('Seller upstream credential is not configured');
+    headers.set('Authorization','Bearer ' + secret);
+  }
+  const response = await fetch(url, {
+    method:tool.method, headers, body:['GET','HEAD'].includes(tool.method)?undefined:body,
+    redirect:'error', signal:AbortSignal.timeout(Math.min(Math.max(Number(listing.timeout_ms)||15000,1000),120000))
+  });
+  const reader=response.body?.getReader();
+  let text='';
+  if(reader){
+    const decoder=new TextDecoder();let total=0;
+    while(true){
+      const chunk=await reader.read();if(chunk.done)break;
+      total+=chunk.value.byteLength;
+      if(total>1024*1024){await reader.cancel();throw new Error('Upstream response exceeded 1 MB');}
+      text+=decoder.decode(chunk.value,{stream:true});
+    }
+    text+=decoder.decode();
+  }
+  let data;
+  try { data = text ? JSON.parse(text) : null; } catch { data = { text:text.slice(0,16000) }; }
+  return { isError:!response.ok, structuredContent:data, content:[{type:'text',text:JSON.stringify({status:response.status,data}).slice(0,16000)}] };
+}
+,depth=0,budget={nodes:0}) {
+ if(depth>12||++budget.nodes>1000)return 'Tool schema exceeds validation limits';
+ if(!schema||typeof schema!=='object'||Array.isArray(schema))return 'Tool schema is invalid';
+ if(Object.keys(schema).some(key=>!SCHEMA_KEYS.has(key)))return 'Tool schema uses an unsupported validation keyword';
+ if(schema.type!==undefined){
+  const types=Array.isArray(schema.type)?schema.type:[schema.type];
+  if(!types.length||!types.every(type=>['object','array','string','number','integer','boolean','null'].includes(type)))return 'Tool schema declares an unsupported type';
+  if(!types.some(type=>hasType(value,type)))return path+' has an invalid type';
+ }
+ if(schema.enum!==undefined&&(!Array.isArray(schema.enum)||!schema.enum.some(item=>jsonEqual(item,value))))return path+' is not an allowed value';
+ if(Object.hasOwn(schema,'const')&&!jsonEqual(schema.const,value))return path+' does not match the required value';
+ if(typeof value==='string'){
+  const length=Array.from(value).length;
+  if(schema.minLength!==undefined&&length<schema.minLength)return path+' is shorter than allowed';
+  if(schema.maxLength!==undefined&&length>schema.maxLength)return path+' is longer than allowed';
+ }
+ if(typeof value==='number'){
+  if(!Number.isFinite(value))return path+' must be finite';
+  if(schema.minimum!==undefined&&value<schema.minimum)return path+' is below the minimum';
+  if(schema.maximum!==undefined&&value>schema.maximum)return path+' exceeds the maximum';
+  if(schema.exclusiveMinimum!==undefined&&value<=schema.exclusiveMinimum)return path+' must be greater than the exclusive minimum';
+  if(schema.exclusiveMaximum!==undefined&&value>=schema.exclusiveMaximum)return path+' must be less than the exclusive maximum';
+  if(schema.multipleOf!==undefined&&(!Number.isFinite(schema.multipleOf)||schema.multipleOf<=0||Math.abs(value/schema.multipleOf-Math.round(value/schema.multipleOf))>1e-10))return path+' is not a valid multiple';
+ }
+ if(Array.isArray(value)){
+  if(schema.minItems!==undefined&&value.length<schema.minItems)return path+' has too few items';
+  if(schema.maxItems!==undefined&&value.length>schema.maxItems)return path+' has too many items';
+  if(schema.uniqueItems&&new Set(value.map(item=>JSON.stringify(item))).size!==value.length)return path+' contains duplicate items';
+  if(schema.items!==undefined)for(let i=0;i<value.length;i++){const error=validateSchemaValue(value[i],schema.items,path+'['+i+']',depth+1,budget);if(error)return error;}
+ }
+ if(value!==null&&typeof value==='object'&&!Array.isArray(value)){
+  const keys=Object.keys(value),properties=schema.properties||{};
+  if(schema.minProperties!==undefined&&keys.length<schema.minProperties)return path+' has too few properties';
+  if(schema.maxProperties!==undefined&&keys.length>schema.maxProperties)return path+' has too many properties';
+  if(schema.required!==undefined&&(!Array.isArray(schema.required)||schema.required.some(key=>typeof key!=='string')))return 'Tool schema has an invalid required list';
+  for(const key of schema.required||[])if(!Object.hasOwn(value,key))return path+'.'+key+' is required';
+  for(const key of keys){
+   if(Object.hasOwn(properties,key)){const error=validateSchemaValue(value[key],properties[key],path+'.'+key,depth+1,budget);if(error)return error;}
+   else if(schema.additionalProperties===false)return path+'.'+key+' is not allowed';
+   else if(schema.additionalProperties&&typeof schema.additionalProperties==='object'){
+    const error=validateSchemaValue(value[key],schema.additionalProperties,path+'.'+key,depth+1,budget);if(error)return error;
+   }
+  }
+ }
+ return null;
+}
+
 export function validateOpenApiToolArgs(tool,args={}) {
-  if(!args||typeof args!=='object'||Array.isArray(args))return {ok:false,error:'Tool arguments must be an object'};
-  const allowed=new Set(Object.keys(tool.inputSchema?.properties||{}));
-  if(Object.keys(args).some(key=>!allowed.has(key)))return {ok:false,error:'Unknown tool argument'};
-  if((tool.inputSchema?.required||[]).some(key=>!Object.hasOwn(args,key)))return {ok:false,error:'Missing required tool argument'};
-  return {ok:true};
+ if(!args||typeof args!=='object'||Array.isArray(args))return {ok:false,error:'Tool arguments must be an object'};
+ const schema=tool?.inputSchema||{type:'object'};
+ if(schema.type!==undefined&&!['object',['object']].some(type=>Array.isArray(type)?type.includes(schema.type):schema.type===type)&&!(Array.isArray(schema.type)&&schema.type.includes('object')))return {ok:false,error:'Tool input schema must accept an object'};
+ const error=validateSchemaValue(args,schema);
+ return error?{ok:false,error}: {ok:true};
 }
 
 export async function callOpenApiTool(listing, tool, args = {}) {
