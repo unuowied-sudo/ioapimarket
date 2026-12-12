@@ -60,7 +60,7 @@ async function openDetail(slug){
    if(plan){
     $('detail-price').textContent=plan.charge_model==='per_skill'?money(plan.price_minor,plan.currency)+' / '+(plan.billing_interval==='month'?'month':'year'):money(plan.per_call_price_minor,plan.currency)+' / call';
     const quota=Number(plan.included_calls||0).toLocaleString();
-    const cap=plan.max_calls?Number(plan.max_calls).toLocaleString():'No hard cap';
+    const cap=plan.max_calls?Number(plan.max_calls).toLocaleString():(plan.charge_model==='per_skill'&&!plan.overage_enabled?'Included quota is the hard cap':'No hard cap');
     const over=plan.charge_model==='per_call'?'Calls are billed individually.':plan.overage_enabled?'Over-limit calls: '+money(plan.overage_price_minor,plan.currency)+' each.':'Over-limit calls are blocked.';
     $('detail-pricing-note').textContent=quota+' included calls · '+cap+' maximum · '+over+' '+(plan.billing_interval==='month'?'Monthly':'Yearly')+' access; renew manually at the end of the term.';
     $('buy-api').disabled=false;$('buy-api').textContent='Choose '+plan.tier.toUpperCase()+' plan';
