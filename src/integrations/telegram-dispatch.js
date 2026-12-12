@@ -1,6 +1,7 @@
 import {hashToken} from '../auth.js';
 export function validateClaimRequest(body){
- if(!body||typeof body.workerId!=='string'||body.workerId.trim().length<2||body.workerId.length>100)return {valid:false,field:'workerId'};
+ if(!body||typeof body.requestId!=='string'||!/^[A-Za-z0-9._:-]{8,120}$/.test(body.requestId))return {valid:false,field:'requestId'};
+ if(typeof body.workerId!=='string'||body.workerId.trim().length<2||body.workerId.length>100)return {valid:false,field:'workerId'};
  if(body.limit!==undefined&&(!Number.isInteger(body.limit)||body.limit<1||body.limit>20))return {valid:false,field:'limit'};
  return {valid:true};
 }
