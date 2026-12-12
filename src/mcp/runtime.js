@@ -8,7 +8,11 @@ export class McpRuntime {
   constructor({ logger }) { this.#logger = logger; }
 
   register(connection) {
-    if (this.#connections.has(connection.id)) throw new Error('Duplicate connection id');
+    const existing = this.#connections.get(connection.id);
+    if (existing) {
+      Object.assign(existing, connection, { tools: [], status: 'registered', enabled: false });
+      return this.#public(existing);
+    }
     this.#connections.set(connection.id, { ...connection, tools: [], status: 'registered', enabled: false });
     return this.#public(this.#connections.get(connection.id));
   }
@@ -32,7 +36,9 @@ export class McpRuntime {
     await this.disconnect(id);
 
     const headers = new Headers();
-    if (item.secretEnv) {
+    if (item.authToken) {
+      headers.set('Authorization', `Bearer ${item.authToken}`);
+    } else if (item.secretEnv) {
       const secret = process.env[item.secretEnv];
       if (typeof secret !== 'string' || !secret.length) throw new Error('MCP server secret reference is not configured');
       headers.set('Authorization', `Bearer ${secret}`);
@@ -92,7 +98,7 @@ export class McpRuntime {
   }
 
   #public(item) {
-    const { secretEnv, ...safe } = item;
-    return { ...safe, hasSecretReference: Boolean(secretEnv) };
+    const { secretEnv, authToken, ...safe } = item;
+    return { ...safe, hasSecretReference: Boolean(secretEnv || authToken) };
   }
 }
