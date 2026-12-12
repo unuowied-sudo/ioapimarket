@@ -13,4 +13,6 @@ test('rejects invalid commission and amount',()=>{
 test('calculates monthly and annual subscription expiry',()=>{
  assert.equal(subscriptionExpiry('2026-01-15T00:00:00.000Z','month').toISOString(),'2026-02-15T00:00:00.000Z');
  assert.equal(subscriptionExpiry('2026-01-15T00:00:00.000Z','year').toISOString(),'2027-01-15T00:00:00.000Z');
+ assert.equal(subscriptionExpiry('2026-01-31T00:00:00.000Z','month').toISOString(),'2026-02-28T00:00:00.000Z');
+ assert.equal(subscriptionExpiry('2024-02-29T00:00:00.000Z','year').toISOString(),'2025-02-28T00:00:00.000Z');
 });
