@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS marketplace_buyer_tool_usage (
  customer_id uuid NOT NULL REFERENCES marketplace_customers(id) ON DELETE RESTRICT,
  listing_id uuid NOT NULL REFERENCES api_listings(id) ON DELETE RESTRICT,
  tool_name text NOT NULL,
- outcome text NOT NULL CHECK(outcome IN ('success','failure')),
+ outcome text NOT NULL CHECK(outcome IN ('pending','success','failure')),
  duration_ms integer NOT NULL CHECK(duration_ms >= 0),
  occurred_at timestamptz NOT NULL DEFAULT now()
 );

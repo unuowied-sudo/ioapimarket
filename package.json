@@ -10,7 +10,7 @@
   "scripts": {
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
-    "check": "node --check src/server.js && node --check src/integrations/telegram-dispatch.js && node --check src/integrations/telegram-bridge.js && node --check src/analytics/performance.js && node --check src/ai/content-studio.js && node --check src/marketing/research.js && node --check src/marketplace/api-review.js && node --check src/auth.js && node --check src/db.js && node --check src/mcp/policy.js && node --check src/mcp/runtime.js && node --check src/mcp/permissions.js && node --check src/campaigns/policy.js && node --check public/app.js",
+    "check": "node --check src/server.js && node --check src/integrations/telegram-dispatch.js && node --check src/integrations/telegram-bridge.js && node --check src/analytics/performance.js && node --check src/ai/content-studio.js && node --check src/marketing/research.js && node --check src/marketplace/api-review.js && node --check src/marketplace/buyer-mcp.js && node --check src/auth.js && node --check src/db.js && node --check src/mcp/policy.js && node --check src/mcp/runtime.js && node --check src/mcp/permissions.js && node --check src/campaigns/policy.js && node --check public/app.js",
     "test": "node --test"
   },
   "dependencies": {

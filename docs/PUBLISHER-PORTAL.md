@@ -74,3 +74,26 @@ Trusted API gateway metering:
 - Popularity is computed from successful gateway calls in the rolling 30-day window. A signed event is trusted only if the secret is protected and the reporting gateway is the only holder.
 
 This stage creates the customer identity, entitlement and usage event foundations. A real checkout/payment webhook integration, email verification, customer session revocation endpoint, order management UI, and automated refund reconciliation remain required before opening paid buyer accounts to the public. Migration 012 adds database triggers that only allow entitlements to be granted against a paid order item belonging to the same customer and API listing, and automatically revoke active entitlements when an order is refunded, failed or cancelled. The schema alone does not prove a payment was collected.
+
+
+## Buyer MCP and Seller onboarding
+
+Migration `013_buyer_seller_mcp_gateway.sql` adds buyer API keys, seller-owned Remote MCP server records, tool usage audit and included-call quota fields.
+
+### Buyer MCP
+- Create a buyer account, purchase an API/Skill, then create a key with `POST /api/v1/customers/api-keys` using the customer session bearer token.
+- The raw `iom_live_` key is returned once. Only its hash is stored. List keys with `GET /api/v1/customers/api-keys`; revoke with `POST /api/v1/customers/api-keys/revoke`.
+- Connect an MCP client to `https://YOUR_MARKETPLACE_HOST/mcp/v1` using `Authorization: Bearer iom_live_...`.
+- The stateless Streamable HTTP-compatible endpoint implements initialize, ping, tools/list and tools/call. It exposes only approved listings with a paid, active buyer entitlement.
+- OpenAPI REST operations are converted to namespaced MCP tools. Seller Remote MCP tools are proxied through the marketplace runtime after the seller server and listing have both been approved.
+- Calls enforce the listing per-minute limit and reserve an included-call entitlement quota atomically. Failed upstream calls release the reserved call. Exhausted quotas are blocked. Pay-as-you-go wallet debit/top-up is not yet implemented and those entitlements receive no included calls until a billing integration is added.
+
+### Seller
+- Create/update a developer profile with `POST /api/v1/publisher/profile`.
+- Register REST/OpenAPI listings with `POST /api/v1/publisher/apis`. The seller supplies a public HTTPS base URL, same-origin health-check URL, OpenAPI document, rate limit, timeout and a server-side `MCP_SECRET_*` reference for upstream bearer authentication.
+- Alternatively register a Remote MCP server with `POST /api/v1/publisher/mcp-servers`, test discovery with `POST /api/v1/publisher/mcp-servers/:id/test`, then create a listing using `POST /api/v1/publisher/mcp-servers/:id/listing`.
+- Sellers cannot self-approve. An owner/admin must review the Remote MCP server and listing. API listing PASS requires reviewer-controlled evidence for SSRF/egress, TLS, upstream authentication and health check using `POST /api/v1/admin/apis/:id/review`.
+- Set `MARKETPLACE_UPSTREAM_ALLOWED_HOSTS` to a comma-separated allowlist of seller REST API hostnames. Configure `MCP_ALLOWED_HOSTS` for seller Remote MCP hostnames. Outbound network egress firewalling remains mandatory to mitigate DNS rebinding between validation and connection.
+
+### Important production limits
+The current implementation does not yet integrate checkout/payment webhooks, wallet deposits, pay-as-you-go balance debits, subscription renewal, or a production-grade network egress proxy. Buyer API keys are bearer secrets: store them in the buyer's secret manager, never in source control or browser local storage. A buyer can revoke a compromised key from the customer account.

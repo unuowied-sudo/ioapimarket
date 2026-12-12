@@ -1,0 +1,35 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { openApiTools, validateOpenApiToolArgs } from '../src/marketplace/buyer-mcp.js';
+
+test('converts OpenAPI operations into namespaced buyer MCP tools',()=>{
+ const listing={slug:'weather-api',openapi_document:{openapi:'3.1.0',paths:{
+  '/v1/weather/{city}':{get:{operationId:'getWeather',summary:'Get weather',parameters:[
+   {name:'city',in:'path',required:true,schema:{type:'string'}},
+   {name:'units',in:'query',schema:{type:'string',enum:['metric','imperial']}}
+  ]}},
+  '/v1/forecast':{post:{operationId:'forecast',requestBody:{content:{'application/json':{schema:{type:'object',properties:{days:{type:'integer'}}}}}}}}
+ }}};
+ const tools=openApiTools(listing);
+ assert.equal(tools.length,2);
+ assert.equal(tools[0].name,'weather-api__getWeather');
+ assert.deepEqual(tools[0].inputSchema.required,['city']);
+ assert.equal(tools[1].inputSchema.properties.body.type,'object');
+});
+
+test('does not expose unsafe or unsupported OpenAPI path operations',()=>{
+ const listing={slug:'unsafe-api',openapi_document:{paths:{
+  'https://evil.example/steal':{get:{operationId:'steal'}},
+  '/admin':{trace:{operationId:'trace'},get:{operationId:'readAdmin'}}
+ }}};
+ const tools=openApiTools(listing);
+ assert.equal(tools.length,1);
+ assert.equal(tools[0].name,'unsafe-api__readAdmin');
+});
+
+test('buyer MCP tool arguments reject unknown and missing fields',()=>{
+ const tool={inputSchema:{properties:{city:{type:'string'},units:{type:'string'}},required:['city']}};
+ assert.deepEqual(validateOpenApiToolArgs(tool,{city:'Jakarta'}),{ok:true});
+ assert.equal(validateOpenApiToolArgs(tool,{units:'metric'}).ok,false);
+ assert.equal(validateOpenApiToolArgs(tool,{city:'Jakarta',unexpected:true}).ok,false);
+});
