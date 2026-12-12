@@ -632,7 +632,7 @@ app.post('/api/v1/admin/seller-mcp-servers/:id/review',{schema:{body:{type:'obje
 app.post('/api/v1/publisher/mcp-servers',{schema:{body:{type:'object',additionalProperties:false,required:['name','endpoint'],properties:{name:{type:'string',minLength:2,maxLength:120},endpoint:{type:'string',format:'uri',maxLength:2048},authType:{type:'string',enum:['none','bearer']},bearerToken:{type:'string',minLength:1,maxLength:8192},secretRef:{type:'string',pattern:'^MCP_SECRET_[A-Z0-9_]{1,64}
 app.get('/api/v1/publisher/mcp-servers',async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
- const {rows}=await pool.query("SELECT s.id,s.name,s.endpoint,s.status,s.discovered_tools,s.last_connected_at,s.last_error_code,s.created_at FROM seller_mcp_servers s JOIN developer_profiles d ON d.id=s.developer_id WHERE d.owner_user_id=$1 ORDER BY s.created_at DESC",[req.user.id]);
+ const {rows}=await pool.query("SELECT s.id,s.name,s.endpoint,s.status,s.auth_type,(s.credential_ciphertext IS NOT NULL OR s.secret_ref IS NOT NULL) AS has_credential,s.discovered_tools,s.last_connected_at,s.last_error_code,s.created_at FROM seller_mcp_servers s JOIN developer_profiles d ON d.id=s.developer_id WHERE d.owner_user_id=$1 ORDER BY s.created_at DESC",[req.user.id]);
  return {items:rows};
 });
 app.post('/api/v1/publisher/mcp-servers/:id/test',async(req,reply)=>{
@@ -1507,7 +1507,9 @@ for (const signal of ['SIGINT','SIGTERM']) {
  const endpoint=validateRemoteEndpoint(req.body.endpoint,process.env.MCP_ALLOWED_HOSTS||'');
  if(!endpoint.ok)return reply.code(400).send({error:endpoint.error});
  const authType=req.body.authType|| (req.body.secretRef?'bearer':'none');
+ if(!['none','bearer'].includes(authType))return reply.code(400).send({error:'Unsupported MCP authentication type'});
  if(authType==='bearer'&&!req.body.bearerToken&&!req.body.secretRef)return reply.code(400).send({error:'Bearer token is required for bearer authentication'});
+ if(authType==='none'&&(req.body.bearerToken||req.body.secretRef))return reply.code(400).send({error:'Credentials are not accepted when authentication is disabled'});
  if(req.body.secretRef&&!validateSecretEnvName(req.body.secretRef))return reply.code(400).send({error:'Invalid seller secret reference'});
  let encrypted=null;
  if(req.body.bearerToken){
