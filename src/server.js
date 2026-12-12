@@ -113,8 +113,7 @@ async function finishGoogleOAuth(type,req,reply) {
   const db=await pool.connect();let account,session=randomSecret(),csrf=randomSecret();
   try {
    await db.query('BEGIN');
-   const prior=(await db.query("SELECT account_type,buyer_customer_id,seller_user_id FROM marketplace_auth_identities WHERE provider='google' AND subject=$1 FOR UPDATE",[identity.subject])).rows[0];
-   if(prior&&prior.account_type!==type)throw new Error('Google account already belongs to another account type');
+   const prior=(await db.query("SELECT account_type,buyer_customer_id,seller_user_id FROM marketplace_auth_identities WHERE provider='google' AND subject=$1 AND account_type=$2 FOR UPDATE",[identity.subject,type])).rows[0];
    if(prior&&type==='buyer')account=(await db.query("SELECT id,email,display_name FROM marketplace_customers WHERE id=$1 AND is_active=true",[prior.buyer_customer_id])).rows[0];
    if(prior&&type==='seller')account=(await db.query("SELECT id,email,role FROM admin_users WHERE id=$1 AND is_active=true AND role='seller'",[prior.seller_user_id])).rows[0];
    if(prior&&!account)throw new Error('Linked account is inactive');
@@ -135,7 +134,7 @@ async function finishGoogleOAuth(type,req,reply) {
    }
    if(type==='buyer')await db.query("INSERT INTO marketplace_customer_sessions(customer_id,token_hash,expires_at) VALUES($1,$2,now()+interval '30 days')",[account.id,hashToken(session)]);
    else await db.query("INSERT INTO admin_sessions(user_id,token_hash,expires_at) VALUES($1,$2,now()+interval '12 hours')",[account.id,hashToken(session)]);
-   await db.query("UPDATE marketplace_auth_identities SET last_authenticated_at=now(),email=$2 WHERE provider='google' AND subject=$1",[identity.subject,identity.email]);
+   await db.query("UPDATE marketplace_auth_identities SET last_authenticated_at=now(),email=$3 WHERE provider='google' AND subject=$1 AND account_type=$2",[identity.subject,type,identity.email]);
    await db.query('COMMIT');
   }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
   reply.header('Set-Cookie',[clearCookie(stateCookie),cookie(type==='buyer'?buyerCookieName:sellerCookieName,session,{httpOnly:true,maxAge:type==='buyer'?2592000:43200}),cookie(csrfCookieName,csrf,{httpOnly:false,maxAge:type==='buyer'?2592000:43200,sameSite:'Strict'})]);
