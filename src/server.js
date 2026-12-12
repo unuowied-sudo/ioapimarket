@@ -5,7 +5,7 @@ import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
 import rawBody from 'fastify-raw-body';
-import { randomUUID, createHmac, timingSafeEqual } from 'node:crypto';
+import { randomUUID, createHmac, createHash, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { pool, initDatabase } from './db.js';
@@ -182,7 +182,7 @@ app.post('/api/v1/customers/wallet/alternative-topups',{schema:{body:{type:'obje
  const isWise=method==='wise_transfer',walletCurrency=isWise?'IDR':'USD',assetCode=method==='usdt_bep20'?'USDT':method==='usdc_solana'?'USDC':isWise?'IDR':'USD';
  if(isWise&&amount<10000)return reply.code(400).send({error:'Wise transfer minimum is IDR 10,000'});
  if(!isWise&&amount<1000)return reply.code(400).send({error:'Minimum PayPal or stablecoin top-up is USD 10.00'});
- const now=new Date(),expires=new Date(now.getTime()+30*60*1000),reference='alt-'+randomUUID();
+ const now=new Date(),expires=new Date(now.getTime()+(isWise?24*60*60*1000:30*60*1000)),reference='alt-'+randomUUID();
  let config={};
  if(method==='paypal'&&(!process.env.PAYPAL_CLIENT_ID||!process.env.PAYPAL_CLIENT_SECRET))return reply.code(503).send({error:'PayPal is not configured'});
  if(method==='usdt_bep20'){
@@ -195,7 +195,7 @@ app.post('/api/v1/customers/wallet/alternative-topups',{schema:{body:{type:'obje
  }
  if(isWise&&(!process.env.WISE_RECEIVING_BANK_NAME||!process.env.WISE_RECEIVING_ACCOUNT_NAME||!process.env.WISE_RECEIVING_ACCOUNT_NUMBER))return reply.code(503).send({error:'Wise bank transfer instructions are not configured'});
  const {rows}=await pool.query("INSERT INTO marketplace_alt_payment_intents(customer_id,payment_method,wallet_currency,amount_minor,asset_code,asset_amount,provider_reference,status,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,payment_method,wallet_currency,amount_minor,asset_code,asset_amount,status,expires_at",
- [customer.id,method,walletCurrency,amount,assetCode,isWise?(amount/100).toFixed(2):(amount/100).toFixed(2),reference,method==='paypal'?'pending':'awaiting_payment',expires]);
+ [customer.id,method,walletCurrency,amount,assetCode,isWise?String(amount):(amount/100).toFixed(2),reference,method==='paypal'?'pending':'awaiting_payment',expires]);
  const intent=rows[0];
  if(method==='paypal'){
   try{
@@ -241,7 +241,7 @@ app.post('/api/v1/customers/wallet/alternative-topups/tx',{schema:{body:{type:'o
   const clearingId=await ensureBillingAccount(client,{type:'psp_clearing',currency:'USD',normalBalance:'debit'});
   await postBalancedTransaction(client,{idempotencyKey:'alt-wallet-topup:'+locked.id,source:'wallet_topup',description:'Verified stablecoin wallet top-up',metadata:{method:locked.payment_method,transactionReference:req.body.transactionReference},postings:[{accountId:clearingId,debit:locked.amount_minor},{accountId:walletId,credit:locked.amount_minor}]});
   await client.query("UPDATE marketplace_alt_payment_intents SET status='paid',transaction_reference=$1,paid_at=now(),updated_at=now() WHERE id=$2",[req.body.transactionReference,locked.id]);
-  await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,$2,$3,$4,$5,'verified') ON CONFLICT(provider,external_event_id) DO NOTHING",[locked.id,locked.payment_method,req.body.transactionReference,createHmac('sha256',process.env.MARKETPLACE_METERING_SECRET||'development-only').update(req.body.transactionReference).digest('hex'),locked.payment_method==='usdt_bep20'?'bsc_rpc':'solana_rpc']);
+  await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,$2,$3,$4,$5,'verified') ON CONFLICT(provider,external_event_id) DO NOTHING",[locked.id,locked.payment_method,req.body.transactionReference,createHash('sha256').update(req.body.transactionReference).digest('hex'),locked.payment_method==='usdt_bep20'?'bsc_rpc':'solana_rpc']);
   await client.query('COMMIT');return {success:true,status:'paid',walletCurrency:'USD',amountMinor:locked.amount_minor};
  }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Transaction has already been claimed'});throw error;}finally{client.release();}
 });
@@ -261,7 +261,7 @@ app.post('/api/v1/customers/wallet/paypal/capture',{schema:{body:{type:'object',
   const clearingId=await ensureBillingAccount(client,{type:'psp_clearing',currency:'USD',normalBalance:'debit'});
   await postBalancedTransaction(client,{idempotencyKey:'alt-wallet-topup:'+intent.id,source:'wallet_topup',description:'PayPal wallet top-up',metadata:{orderId:intent.provider_reference,captureId:capture.captureId},postings:[{accountId:clearingId,debit:intent.amount_minor},{accountId:walletId,credit:intent.amount_minor}]});
   await client.query("UPDATE marketplace_alt_payment_intents SET status='paid',transaction_reference=$1,paid_at=now(),updated_at=now() WHERE id=$2",[capture.captureId,intent.id]);
-  await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,'paypal',$2,$3,'paypal_api_capture','verified') ON CONFLICT(provider,external_event_id) DO NOTHING",[intent.id,capture.captureId,createHmac('sha256',intent.id).update(capture.captureId).digest('hex')]);
+  await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,'paypal',$2,$3,'paypal_api_capture','verified') ON CONFLICT(provider,external_event_id) DO NOTHING",[intent.id,capture.captureId,createHash('sha256').update(capture.captureId).digest('hex')]);
   await client.query('COMMIT');return {success:true,status:'paid',walletCurrency:'USD',amountMinor:intent.amount_minor};
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
@@ -276,7 +276,7 @@ app.post('/api/v1/admin/wallet-payments/:id/confirm',{schema:{body:{type:'object
   const clearingId=await ensureBillingAccount(client,{type:'psp_clearing',currency:'IDR',normalBalance:'debit'});
   await postBalancedTransaction(client,{idempotencyKey:'alt-wallet-topup:'+intent.id,source:'wallet_topup',description:'Wise bank transfer wallet top-up',metadata:{bankStatementReference:req.body.bankStatementReference,note:req.body.note||null},createdBy:req.user.id,postings:[{accountId:clearingId,debit:intent.amount_minor},{accountId:walletId,credit:intent.amount_minor}]});
   await client.query("UPDATE marketplace_alt_payment_intents SET status='paid',transaction_reference=$1,paid_at=now(),updated_at=now() WHERE id=$2",[req.body.bankStatementReference,intent.id]);
-  await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,'wise_transfer',$2,$3,'manual_bank_review','verified') ON CONFLICT(provider,external_event_id) DO NOTHING",[intent.id,req.body.bankStatementReference,createHmac('sha256',intent.id).update(req.body.bankStatementReference).digest('hex')]);
+  await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,'wise_transfer',$2,$3,'manual_bank_review','verified') ON CONFLICT(provider,external_event_id) DO NOTHING",[intent.id,req.body.bankStatementReference,createHash('sha256').update(req.body.bankStatementReference).digest('hex')]);
   await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.wise_transfer_confirmed','wallet_payment_intent',$2,$3::jsonb)",[req.user.id,intent.id,JSON.stringify({bankStatementReference:req.body.bankStatementReference,note:req.body.note||null})]);
   await client.query('COMMIT');return {id:intent.id,status:'paid'};
  }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Bank statement reference has already been used'});throw error;}finally{client.release();}
