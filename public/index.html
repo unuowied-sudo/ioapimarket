@@ -415,6 +415,11 @@ html[data-theme="dark"] .portal-login-links{
         <div class="row"><strong>Connected skills & discovered tools</strong><button id="mcp-refresh" class="secondary">Refresh MCP</button></div>
         <div id="mcp-connections" class="stack"><p class="muted small">No MCP connections loaded.</p></div>
       </section>
+      <section class="card hidden" id="refund-review-card">
+        <div class="row"><strong>Marketplace refund reconciliation</strong><button id="refund-refresh" class="secondary" type="button">Refresh queue</button></div>
+        <p class="muted small">Admin-only review. Unknown upstream outcomes must be checked against the provider before refunding. Never paste credentials or raw request arguments into review notes.</p>
+        <div id="refund-review-items" class="stack"><p class="muted small">Queue not loaded.</p></div>
+      </section>
       <section class="card" id="mcp-approvals-card">
         <div class="row"><strong>MCP Tool Approvals</strong><span class="status">Human review</span></div>
         <div class="row"><select id="mcp-approval-status"><option value="pending">Pending</option><option value="approved">Approved / ready</option><option value="executed">Executed</option><option value="rejected">Rejected</option><option value="failed">Failed</option></select><button id="mcp-approval-refresh" class="secondary">Refresh queue</button></div>
