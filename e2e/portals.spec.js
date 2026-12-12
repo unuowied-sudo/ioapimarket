@@ -16,6 +16,10 @@ for(const portal of portals){
   await expect(page.locator('header .brand')).toContainText('Market');
   const menu=page.locator('.app-menu');
   await menu.locator('summary').click();
+  const menuBox=await menu.locator('.menu-panel').boundingBox();
+  expect(menuBox?.width).toBeLessThanOrEqual(260);
+  const inboxBox=await page.locator('.inbox-panel').evaluate(el=>getComputedStyle(el).width);
+  expect(Number.parseFloat(inboxBox)).toBeLessThanOrEqual(218);
   const toggle=page.locator('#theme-toggle');
   await expect(toggle).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-theme','light');
