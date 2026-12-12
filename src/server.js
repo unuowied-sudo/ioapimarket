@@ -1619,6 +1619,26 @@ app.post('/api/v1/integrations/settlements/wise-business/webhook',{config:{rawBo
  }
  return {accepted:true,duplicate:!result.rowCount,processing:'manual_review'};
 });
+app.get('/api/v1/admin/marketplace-refunds',async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
+ const jobs=(await pool.query("SELECT usage_id,entitlement_id,amount_minor,currency,status,attempts,last_error,created_at,updated_at FROM marketplace_call_refund_jobs WHERE status IN ('awaiting_result','manual_review','pending') ORDER BY CASE status WHEN 'manual_review' THEN 1 WHEN 'awaiting_result' THEN 2 ELSE 3 END,created_at ASC LIMIT 100")).rows;
+ return {jobs};
+});
+app.post('/api/v1/admin/marketplace-refunds/:usageId/resolve',{schema:{body:{type:'object',additionalProperties:false,required:['decision','note'],properties:{decision:{type:'string',enum:['refund','no_refund']},note:{type:'string',minLength:8,maxLength:500}}}}},async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const job=(await client.query("SELECT usage_id,status FROM marketplace_call_refund_jobs WHERE usage_id=$1 FOR UPDATE",[req.params.usageId])).rows[0];
+  if(!job||!['awaiting_result','manual_review'].includes(job.status)){await client.query('ROLLBACK');return reply.code(409).send({error:'Refund job is not awaiting manual review'});}
+  const status=req.body.decision==='refund'?'pending':'not_required';
+  await client.query("UPDATE marketplace_call_refund_jobs SET status=$1,attempts=0,next_attempt_at=now(),last_error=$2,updated_at=now() WHERE usage_id=$3",[status,'Admin review: '+req.body.note,job.usage_id]);
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.marketplace_refund_reviewed','marketplace_call_refund',$2,$3::jsonb)",[req.user.id,job.usage_id,JSON.stringify({decision:req.body.decision,note:req.body.note})]);
+  await client.query('COMMIT');
+  if(status==='pending')processDueMarketplaceRefunds(pool,req.log,{limit:1}).catch(error=>req.log.error({err:error,usageId:job.usage_id},'Admin-approved refund attempt failed'));
+  return {usageId:job.usage_id,status};
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+});
 app.setNotFoundHandler((req,reply)=>req.url.startsWith('/api/')?reply.code(404).send({error:'Not found'}):reply.code(404).type('text/plain').send('Not found'));
 app.addHook('onClose', async()=>{ if(refundWorkerTimer)clearInterval(refundWorkerTimer); await runtime.closeAll(); if(pool) await pool.end(); });
 try {
