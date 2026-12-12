@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { encryptBankAccount, decryptBankAccount, bankAccountFingerprint, postBalancedTransaction } from '../src/marketplace/billing.js';
+import { encryptBankAccount, decryptBankAccount, bankAccountFingerprint, postBalancedTransaction, verifyXenditCallbackToken, validateXenditPaymentSessionEvent } from '../src/marketplace/billing.js';
 
 test('encrypts and decrypts a bank account using AES-256-GCM',()=>{
  process.env.MARKETPLACE_PAYOUT_ENCRYPTION_KEY=Buffer.alloc(32,7).toString('base64');
@@ -23,4 +23,18 @@ test('ledger posting helper refuses unbalanced entries before writing',async()=>
  await assert.rejects(()=>postBalancedTransaction(client,{idempotencyKey:'x',source:'manual_adjustment',description:'test',postings:[
   {accountId:'a',debit:100},{accountId:'b',credit:99}
  ]}),/equal non-zero debit and credit/);
+});
+
+test('Xendit callback token comparison rejects invalid and short tokens',()=>{
+ assert.equal(verifyXenditCallbackToken('correct-long-token-123','correct-long-token-123'),true);
+ assert.equal(verifyXenditCallbackToken('wrong-long-token-123','correct-long-token-123'),false);
+ assert.equal(verifyXenditCallbackToken('short','short'),false);
+});
+test('Xendit payment session callback must match session, merchant reference, amount and currency',()=>{
+ const intent={provider_reference:'ps-session-12345678901234567890',merchant_reference:'wallet-order-1',amount_minor:'50000',currency:'IDR'};
+ const body={event:'payment_session.completed',data:{payment_session_id:intent.provider_reference,reference_id:intent.merchant_reference,amount:50000,currency:'IDR',session_type:'PAY',status:'COMPLETED',payment_id:'py-123'}};
+ assert.deepEqual(validateXenditPaymentSessionEvent(body,intent),{ok:true});
+ assert.equal(validateXenditPaymentSessionEvent({...body,data:{...body.data,amount:50001}},intent).ok,false);
+ assert.equal(validateXenditPaymentSessionEvent({...body,data:{...body.data,currency:'USD'}},intent).ok,false);
+ assert.equal(validateXenditPaymentSessionEvent({...body,data:{...body.data,reference_id:'forged'}},intent).ok,false);
 });

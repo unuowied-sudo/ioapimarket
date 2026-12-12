@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
 function encryptionKey() {
   const raw=process.env.MARKETPLACE_PAYOUT_ENCRYPTION_KEY||'';
@@ -61,4 +61,18 @@ export async function getBillingBalance(client,{type,ownerRef=null,currency='IDR
  if(!rows[0])return '0';
  const debit=BigInt(rows[0].debit),credit=BigInt(rows[0].credit);
  return (rows[0].normal_balance==='credit'?credit-debit:debit-credit).toString();
+}
+
+export function verifyXenditCallbackToken(supplied,expected) {
+  if(typeof supplied!=='string'||typeof expected!=='string'||expected.length<16||supplied.length!==expected.length)return false;
+  return timingSafeEqual(Buffer.from(supplied),Buffer.from(expected));
+}
+export function validateXenditPaymentSessionEvent(body,intent) {
+  const data=body?.data||{};
+  if(!['payment_session.completed','payment_session.expired'].includes(body?.event))return {ok:false,error:'Unsupported payment session event'};
+  if(data.payment_session_id!==intent.provider_reference)return {ok:false,error:'Payment session mismatch'};
+  if(data.reference_id!==intent.merchant_reference)return {ok:false,error:'Payment reference mismatch'};
+  if(data.amount!==Number(intent.amount_minor)||data.currency!==intent.currency||data.session_type!=='PAY')return {ok:false,error:'Payment amount or currency mismatch'};
+  if(body.event==='payment_session.completed'&&(data.status!=='COMPLETED'||typeof data.payment_id!=='string'))return {ok:false,error:'Payment session is not completed'};
+  return {ok:true};
 }

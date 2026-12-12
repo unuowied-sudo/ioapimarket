@@ -19,7 +19,7 @@ import { calculatePerformance, validateMetricInput } from './analytics/performan
 import { verifyBridgeSignature, validateTelegramBridgeEvent, payloadHash } from './integrations/telegram-bridge.js';
 import { validateClaimRequest, validatePublishResult, deriveClaimToken } from './integrations/telegram-dispatch.js';
 import { openApiTools, callOpenApiTool, validateOpenApiToolArgs } from './marketplace/buyer-mcp.js';
-import { encryptBankAccount, bankAccountFingerprint, ensureBillingAccount, postBalancedTransaction, getBillingBalance } from './marketplace/billing.js';
+import { encryptBankAccount, bankAccountFingerprint, ensureBillingAccount, postBalancedTransaction, getBillingBalance, verifyXenditCallbackToken, validateXenditPaymentSessionEvent } from './marketplace/billing.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const app = Fastify({ logger: { level: process.env.LOG_LEVEL || 'info' }, bodyLimit: 256 * 1024, trustProxy: process.env.TRUST_PROXY === 'true' });
@@ -34,7 +34,7 @@ await app.register(cors, { origin(origin, cb) { if (!origin || origins.includes(
 await app.register(rateLimit, { max: 120, timeWindow: '1 minute' });
 await app.register(fastifyStatic, { root: path.resolve(here, '../public'), prefix: '/' });
 
-const publicApiPaths = new Set(['/api/v1/auth/login','/api/v1/integrations/telegram/events','/api/v1/integrations/telegram/campaigns/claim','/api/v1/integrations/telegram/campaigns/result','/api/v1/storefront/categories','/api/v1/storefront/apis','/api/v1/storefront/apis/popular','/api/v1/customers/register','/api/v1/customers/login','/api/v1/customers/logout','/api/v1/customers/api-keys','/api/v1/customers/api-keys/revoke','/api/v1/integrations/gateway/usage','/mcp/v1']);
+const publicApiPaths = new Set(['/api/v1/auth/login','/api/v1/integrations/telegram/events','/api/v1/integrations/telegram/campaigns/claim','/api/v1/integrations/telegram/campaigns/result','/api/v1/storefront/categories','/api/v1/storefront/apis','/api/v1/storefront/apis/popular','/api/v1/customers/register','/api/v1/customers/login','/api/v1/customers/logout','/api/v1/customers/api-keys','/api/v1/customers/api-keys/revoke','/api/v1/customers/wallet','/api/v1/customers/wallet/topups','/api/v1/integrations/gateway/usage','/api/v1/integrations/xendit/payment-sessions','/mcp/v1']);
 app.decorateRequest('user', null);
 app.addHook('onRequest', async (req,reply)=>{
  if(req.url==='/health'||!req.url.startsWith('/api/')||publicApiPaths.has(req.url.split('?')[0])||(req.method==='POST'&&/^\/api\/v1\/storefront\/apis\/[^/]+\/reviews$/.test(req.url.split('?')[0]))||(req.method==='GET'&&req.url.split('?')[0].startsWith('/api/v1/storefront/')))return;
@@ -129,6 +129,73 @@ app.post('/api/v1/customers/api-keys/revoke',{schema:{body:{type:'object',additi
  return {success:true};
 });
 app.get('/mcp/v1',async(req,reply)=>reply.code(405).header('Allow','POST').send({error:'Use Streamable HTTP POST for MCP requests'}));
+
+app.get('/api/v1/customers/wallet',async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const customer=await getMarketplaceCustomer(req);if(!customer)return reply.code(401).send({error:'Customer authentication required'});
+ const balance=await getBillingBalance(pool,{type:'buyer_wallet',ownerRef:customer.id});
+ const topups=(await pool.query("SELECT id,amount_minor,currency,status,provider_reference,checkout_url,expires_at,paid_at,created_at FROM marketplace_payment_intents WHERE customer_id=$1 ORDER BY created_at DESC LIMIT 50",[customer.id])).rows;
+ return {availableBalanceMinor:balance,currency:'IDR',topups};
+});
+app.post('/api/v1/customers/wallet/topups',{schema:{body:{type:'object',additionalProperties:false,required:['amountIdr'],properties:{amountIdr:{type:'integer',minimum:10000,maximum:50000000}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const customer=await getMarketplaceCustomer(req);if(!customer)return reply.code(401).send({error:'Customer authentication required'});
+ const apiKey=process.env.XENDIT_SECRET_KEY,callbackToken=process.env.XENDIT_CALLBACK_TOKEN,publicUrl=process.env.APP_PUBLIC_URL;
+ if(!apiKey||!callbackToken||!publicUrl)return reply.code(503).send({error:'Xendit payment integration is not configured'});
+ let base;try{base=new URL(publicUrl);}catch{return reply.code(503).send({error:'APP_PUBLIC_URL is invalid'});}
+ if(base.protocol!=='https:'||base.username||base.password)return reply.code(503).send({error:'APP_PUBLIC_URL must be a public HTTPS URL'});
+ const referenceId='wallet-'+randomUUID();
+ const payload={reference_id:referenceId,session_type:'PAY',mode:'PAYMENT_LINK',amount:req.body.amountIdr,currency:'IDR',country:'ID',locale:'id',
+  customer:{reference_id:customer.id,type:'INDIVIDUAL',email:customer.email,individual_detail:{given_names:customer.display_name}},
+  description:'IO API Market wallet top-up',success_return_url:new URL('/wallet/success',base).toString(),cancel_return_url:new URL('/wallet/cancel',base).toString()};
+ let response;
+ try{
+  response=await fetch('https://api.xendit.co/sessions',{method:'POST',headers:{Authorization:'Basic '+Buffer.from(apiKey+':').toString('base64'),'Content-Type':'application/json'},body:JSON.stringify(payload),signal:AbortSignal.timeout(15000)});
+ }catch(error){req.log.warn({err:error},'Xendit payment session request failed');return reply.code(502).send({error:'Payment provider is temporarily unavailable'});}
+ const provider=await response.json().catch(()=>null);
+ if(!response.ok||!provider?.payment_session_id||!provider?.payment_link_url||provider.amount!==req.body.amountIdr||provider.currency!=='IDR'){
+  req.log.warn({status:response.status,code:provider?.error_code},'Xendit rejected wallet top-up session');
+  return reply.code(502).send({error:'Could not create payment session'});
+ }
+ const {rows}=await pool.query("INSERT INTO marketplace_payment_intents(customer_id,provider,provider_reference,merchant_reference,amount_minor,currency,status,checkout_url,expires_at) VALUES($1,'xendit',$2,$3,$4,'IDR','pending',$5,$6) RETURNING id,amount_minor,currency,status,checkout_url,expires_at,created_at",
+ [customer.id,provider.payment_session_id,referenceId,req.body.amountIdr,provider.payment_link_url,provider.expires_at||null]);
+ return reply.code(201).send(rows[0]);
+});
+app.post('/api/v1/integrations/xendit/payment-sessions',async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const expected=process.env.XENDIT_CALLBACK_TOKEN||'';
+ const supplied=String(req.headers['x-callback-token']||'');
+ if(!verifyXenditCallbackToken(supplied,expected))return reply.code(401).send({error:'Invalid payment provider callback'});
+ const body=req.body||{},data=body.data||{};
+ if(!['payment_session.completed','payment_session.expired'].includes(body.event)||typeof data.payment_session_id!=='string'||data.payment_session_id.length>80)return reply.code(400).send({error:'Unsupported payment session event'});
+ const eventId=body.event+':'+data.payment_session_id;
+ const payloadHash=createHmac('sha256',expected).update(JSON.stringify(body)).digest('hex');
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const intent=(await client.query("SELECT * FROM marketplace_payment_intents WHERE provider='xendit' AND provider_reference=$1 FOR UPDATE",[data.payment_session_id])).rows[0];
+  if(!intent){await client.query('ROLLBACK');return reply.code(404).send({error:'Payment session not found'});}
+  const validation=validateXenditPaymentSessionEvent(body,intent);
+  if(!validation.ok){await client.query('ROLLBACK');return reply.code(400).send({error:validation.error});}
+  const event=await client.query("INSERT INTO marketplace_payment_webhook_events(provider,provider_event_id,payload_hash) VALUES('xendit',$1,$2) ON CONFLICT(provider,provider_event_id) DO NOTHING RETURNING id",[eventId,payloadHash]);
+  if(!event.rowCount){
+   const existing=(await client.query("SELECT payload_hash FROM marketplace_payment_webhook_events WHERE provider='xendit' AND provider_event_id=$1",[eventId])).rows[0];
+   if(!existing){await client.query('ROLLBACK');return reply.code(409).send({error:'Payment event conflict'});}
+   await client.query('COMMIT');return {success:true,duplicate:true};
+  }
+  if(body.event==='payment_session.expired'){
+   await client.query("UPDATE marketplace_payment_intents SET status='expired',updated_at=now() WHERE id=$1 AND status='pending'",[intent.id]);
+  }else{
+   if(intent.status==='paid'){await client.query('COMMIT');return {success:true,duplicate:true};}
+   if(intent.status!=='pending'){await client.query('ROLLBACK');return reply.code(409).send({error:'Payment intent is no longer payable'});}
+   const walletId=await ensureBillingAccount(client,{type:'buyer_wallet',ownerRef:intent.customer_id,currency:'IDR',normalBalance:'credit'});
+   const clearingId=await ensureBillingAccount(client,{type:'psp_clearing',currency:'IDR',normalBalance:'debit'});
+   await postBalancedTransaction(client,{idempotencyKey:'wallet-topup:'+intent.id,source:'wallet_topup',description:'Buyer wallet top-up',metadata:{paymentSessionId:data.payment_session_id,paymentId:data.payment_id},postings:[{accountId:clearingId,debit:intent.amount_minor},{accountId:walletId,credit:intent.amount_minor}]});
+   await client.query("UPDATE marketplace_payment_intents SET status='paid',paid_at=now(),updated_at=now() WHERE id=$1",[intent.id]);
+  }
+  await client.query('COMMIT');return {success:true};
+ }catch(error){await client.query('ROLLBACK');req.log.error({err:error},'Xendit payment webhook processing failed');return reply.code(500).send({error:'Payment webhook processing failed'});}finally{client.release();}
+});
 app.post('/mcp/v1',async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Marketplace database is unavailable'});
  if(!process.env.MARKETPLACE_METERING_SECRET)return reply.code(503).send({error:'Marketplace metering is not configured'});
