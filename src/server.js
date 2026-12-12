@@ -4,6 +4,7 @@ import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
+import rawBody from 'fastify-raw-body';
 import { randomUUID, createHmac, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -20,6 +21,7 @@ import { verifyBridgeSignature, validateTelegramBridgeEvent, payloadHash } from 
 import { validateClaimRequest, validatePublishResult, deriveClaimToken } from './integrations/telegram-dispatch.js';
 import { openApiTools, callOpenApiTool, validateOpenApiToolArgs } from './marketplace/buyer-mcp.js';
 import { encryptBankAccount, bankAccountFingerprint, ensureBillingAccount, postBalancedTransaction, getBillingBalance, verifyXenditCallbackToken, validateXenditPaymentSessionEvent } from './marketplace/billing.js';
+import { verifyLemonSqueezyWebhook, verifyWiseWebhook, providerWebhookPayloadHash, settlementEventIdentity } from './integrations/settlement-webhooks.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const app = Fastify({ logger: { level: process.env.LOG_LEVEL || 'info' }, bodyLimit: 256 * 1024, trustProxy: process.env.TRUST_PROXY === 'true' });
@@ -29,6 +31,7 @@ const host = process.env.HOST || '127.0.0.1';
 const origins = (process.env.CORS_ORIGINS || '').split(',').map(x => x.trim()).filter(Boolean);
 const runtime = new McpRuntime({ logger: app.log });
 
+await app.register(rawBody, { field:'rawBody', global:false, encoding:'utf8', runFirst:true });
 await app.register(helmet, { contentSecurityPolicy: { directives: { defaultSrc: ["'self'"], scriptSrc: ["'self'"], styleSrc: ["'self'", "'unsafe-inline'"], imgSrc: ["'self'", 'data:', 'https:'], connectSrc: ["'self'"], objectSrc: ["'none'"], baseUri: ["'self'"], frameAncestors: ["'none'"] } } });
 await app.register(cors, { origin(origin, cb) { if (!origin || origins.includes(origin)) return cb(null, true); cb(new Error('Origin not allowed'), false); }, methods: ['GET','POST','PATCH','DELETE'], allowedHeaders: ['Authorization','Content-Type','MCP-Protocol-Version','Last-Event-ID','Accept'] });
 await app.register(rateLimit, { max: 120, timeWindow: '1 minute' });
@@ -1091,6 +1094,80 @@ app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additio
   await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_settled','payout_request',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({status:req.body.status,providerReference:req.body.providerReference})]);
   await client.query('COMMIT');return {id:payout.id,status:req.body.status};
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+});
+
+app.post('/api/v1/owner/settlement-accounts',{schema:{body:{type:'object',additionalProperties:false,required:['provider','payoutMethod','accountLabel','settlementCurrency'],properties:{provider:{type:'string',enum:['lemon_squeezy','wise_business']},payoutMethod:{type:'string',enum:['bank_transfer','paypal','wise_balance']},accountLabel:{type:'string',minLength:2,maxLength:120},externalAccountReference:{type:'string',maxLength:200},accountEmail:{type:'string',format:'email',maxLength:254},settlementCurrency:{type:'string',pattern:'^[A-Z]{3}$'}}}}},async(req,reply)=>{
+ if(req.user.role!=='owner')return reply.code(403).send({error:'Owner role required'});
+ const profile=(await pool.query("SELECT entity_type,merchant_verification_status FROM marketplace_owner_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
+ if(!profile||profile.entity_type!=='perseroan_perorangan'||profile.merchant_verification_status!=='verified')return reply.code(409).send({error:'Verified PT Perorangan merchant profile required'});
+ if(req.body.provider==='lemon_squeezy'&&req.body.payoutMethod==='wise_balance')return reply.code(400).send({error:'Invalid Lemon Squeezy payout method'});
+ if(req.body.provider==='wise_business'&&req.body.payoutMethod!=='wise_balance')return reply.code(400).send({error:'Wise Business settlement accounts use Wise balance as the source'});
+ const {rows}=await pool.query("INSERT INTO marketplace_owner_settlement_accounts(owner_user_id,provider,payout_method,account_label,external_account_reference,account_email,settlement_currency) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(owner_user_id,provider,payout_method,settlement_currency) DO UPDATE SET account_label=EXCLUDED.account_label,external_account_reference=EXCLUDED.external_account_reference,account_email=EXCLUDED.account_email,eligibility_status='pending',verification_status='pending',updated_at=now() RETURNING id,provider,payout_method,account_label,external_account_reference,account_email,settlement_currency,eligibility_status,verification_status,created_at",[req.user.id,req.body.provider,req.body.payoutMethod,req.body.accountLabel.trim(),req.body.externalAccountReference||null,req.body.accountEmail||null,req.body.settlementCurrency]);
+ return reply.code(201).send(rows[0]);
+});
+app.get('/api/v1/owner/settlement-accounts',async(req,reply)=>{
+ if(req.user.role!=='owner')return reply.code(403).send({error:'Owner role required'});
+ const accounts=(await pool.query("SELECT id,provider,payout_method,account_label,external_account_reference,account_email,settlement_currency,eligibility_status,verification_status,verified_at,review_note,created_at FROM marketplace_owner_settlement_accounts WHERE owner_user_id=$1 ORDER BY created_at DESC",[req.user.id])).rows;
+ const settlements=(await pool.query("SELECT id,settlement_account_id,provider,external_payout_reference,gross_amount_minor,fee_amount_minor,net_amount_minor,currency,status,expected_arrival_at,settled_at,bank_statement_reference,evidence_reference,created_at FROM marketplace_owner_settlement_records WHERE owner_user_id=$1 ORDER BY created_at DESC LIMIT 100",[req.user.id])).rows;
+ return {accounts,settlements};
+});
+app.post('/api/v1/admin/settlement-accounts/:id/review',{schema:{body:{type:'object',additionalProperties:false,required:['eligibilityStatus','verificationStatus'],properties:{eligibilityStatus:{type:'string',enum:['eligible','ineligible','disabled']},verificationStatus:{type:'string',enum:['verified','rejected']},note:{type:'string',maxLength:500}}}}},async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
+ if(req.body.eligibilityStatus==='eligible'&&req.body.verificationStatus!=='verified')return reply.code(400).send({error:'Eligible accounts must be independently verified'});
+ const result=await pool.query("UPDATE marketplace_owner_settlement_accounts SET eligibility_status=$1,verification_status=$2,verified_at=CASE WHEN $2='verified' THEN now() ELSE NULL END,review_note=$3,updated_at=now() WHERE id=$4 RETURNING id,provider,eligibility_status,verification_status,verified_at",[req.body.eligibilityStatus,req.body.verificationStatus,req.body.note||null,req.params.id]);
+ if(!result.rowCount)return reply.code(404).send({error:'Settlement account not found'});
+ await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.settlement_account_reviewed','owner_settlement_account',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({eligibilityStatus:req.body.eligibilityStatus,verificationStatus:req.body.verificationStatus,note:req.body.note||null})]);
+ return result.rows[0];
+});
+app.post('/api/v1/admin/settlement-records',{schema:{body:{type:'object',additionalProperties:false,required:['settlementAccountId','externalPayoutReference','grossAmountMinor','feeAmountMinor','netAmountMinor','currency','idempotencyKey'],properties:{settlementAccountId:{type:'string',format:'uuid'},externalPayoutReference:{type:'string',minLength:2,maxLength:200},grossAmountMinor:{type:'integer',minimum:1},feeAmountMinor:{type:'integer',minimum:0},netAmountMinor:{type:'integer',minimum:1},currency:{type:'string',pattern:'^[A-Z]{3}$'},idempotencyKey:{type:'string',minLength:8,maxLength:200},expectedArrivalAt:{type:'string',format:'date-time'},evidenceReference:{type:'string',maxLength:500}}}}},async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Admin role required'});
+ if(req.body.grossAmountMinor-req.body.feeAmountMinor!==req.body.netAmountMinor)return reply.code(400).send({error:'Net settlement must equal gross less fees'});
+ const account=(await pool.query("SELECT id,owner_user_id,provider,settlement_currency,eligibility_status,verification_status FROM marketplace_owner_settlement_accounts WHERE id=$1",[req.body.settlementAccountId])).rows[0];
+ if(!account)return reply.code(404).send({error:'Settlement account not found'});
+ if(account.eligibility_status!=='eligible'||account.verification_status!=='verified')return reply.code(409).send({error:'Settlement account is not eligible and verified'});
+ if(account.provider==='wise_business')return reply.code(409).send({error:'Wise Business is not enabled for this PT entity until Wise confirms onboarding eligibility and the account is verified'});
+ if(account.settlement_currency!==req.body.currency)return reply.code(400).send({error:'Settlement currency mismatch'});
+ const {rows}=await pool.query("INSERT INTO marketplace_owner_settlement_records(owner_user_id,settlement_account_id,provider,external_payout_reference,gross_amount_minor,fee_amount_minor,net_amount_minor,currency,status,expected_arrival_at,evidence_reference,idempotency_key,recorded_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'reported',$9,$10,$11,$12) ON CONFLICT(idempotency_key) DO NOTHING RETURNING id,provider,external_payout_reference,gross_amount_minor,fee_amount_minor,net_amount_minor,currency,status,created_at",[account.owner_user_id,account.id,account.provider,req.body.externalPayoutReference,req.body.grossAmountMinor,req.body.feeAmountMinor,req.body.netAmountMinor,req.body.currency,req.body.expectedArrivalAt||null,req.body.evidenceReference||null,req.body.idempotencyKey,req.user.id]);
+ if(!rows[0])return reply.code(409).send({error:'Duplicate settlement record or idempotency key'});
+ await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.settlement_recorded','owner_settlement_record',$2,$3::jsonb)",[req.user.id,rows[0].id,JSON.stringify({provider:account.provider,externalPayoutReference:req.body.externalPayoutReference,netAmountMinor:req.body.netAmountMinor,currency:req.body.currency})]);
+ return reply.code(201).send(rows[0]);
+});
+app.post('/api/v1/admin/settlement-records/:id/reconcile',{schema:{body:{type:'object',additionalProperties:false,required:['bankStatementReference'],properties:{bankStatementReference:{type:'string',minLength:3,maxLength:200},settledAt:{type:'string',format:'date-time'}}}}},async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin reconciliation required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const record=(await client.query("SELECT * FROM marketplace_owner_settlement_records WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  if(!record||!['reported','in_transit'].includes(record.status)){await client.query('ROLLBACK');return reply.code(409).send({error:'Settlement record is not reconcilable'});}
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('owner-settlement'),hashtext($1))",[record.owner_user_id]);
+  const receivableId=await ensureBillingAccount(client,{type:'settlement_receivable',ownerRef:record.owner_user_id,currency:record.currency,normalBalance:'debit'});
+  const bankId=await ensureBillingAccount(client,{type:'bank_cash',ownerRef:record.owner_user_id,currency:record.currency,normalBalance:'debit'});
+  const receivable=BigInt(await getBillingBalance(client,{type:'settlement_receivable',ownerRef:record.owner_user_id,currency:record.currency}));
+  if(receivable<BigInt(record.net_amount_minor)){await client.query('ROLLBACK');return reply.code(409).send({error:'Insufficient recorded provider receivable; do not reconcile funds that have not been recognized'});}
+  await postBalancedTransaction(client,{idempotencyKey:'settlement-reconciled:'+record.id,source:'manual_adjustment',description:'Provider payout reconciled to PT bank account',metadata:{provider:record.provider,externalPayoutReference:record.external_payout_reference,bankStatementReference:req.body.bankStatementReference},createdBy:req.user.id,postings:[{accountId:bankId,debit:record.net_amount_minor},{accountId:receivableId,credit:record.net_amount_minor}]});
+  await client.query("UPDATE marketplace_owner_settlement_records SET status='reconciled',bank_statement_reference=$1,settled_at=$2,updated_at=now() WHERE id=$3",[req.body.bankStatementReference,req.body.settledAt||new Date().toISOString(),record.id]);
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.settlement_reconciled','owner_settlement_record',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({bankStatementReference:req.body.bankStatementReference})]);
+  await client.query('COMMIT');return {id:record.id,status:'reconciled'};
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+});
+app.post('/api/v1/integrations/settlements/lemon-squeezy/webhook',{config:{rawBody:true}},async(req,reply)=>{
+ const secret=process.env.LEMON_SQUEEZY_WEBHOOK_SECRET||'';
+ if(!verifyLemonSqueezyWebhook(req.rawBody,req.headers['x-signature'],secret))return reply.code(401).send({error:'Invalid Lemon Squeezy webhook signature'});
+ let body;try{body=JSON.parse(req.rawBody);}catch{return reply.code(400).send({error:'Invalid webhook JSON'});}
+ const hash=providerWebhookPayloadHash(req.rawBody),eventId=settlementEventIdentity('lemon_squeezy',body,null,hash);
+ if(!eventId)return reply.code(400).send({error:'Missing Lemon Squeezy event identity'});
+ const result=await pool.query("INSERT INTO marketplace_provider_webhook_events(provider,external_event_id,event_type,payload_hash,signature_scheme,signature_valid,processing_status) VALUES('lemon_squeezy',$1,$2,$3,'hmac_sha256',true,'manual_review') ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[eventId,body.meta.event_name,hash]);
+ return {accepted:true,duplicate:!result.rowCount,processing:'manual_review'};
+});
+app.post('/api/v1/integrations/settlements/wise-business/webhook',{config:{rawBody:true}},async(req,reply)=>{
+ const publicKey=(process.env.WISE_WEBHOOK_PUBLIC_KEY||'').replace(/\\n/g,'\n');
+ if(!verifyWiseWebhook(req.rawBody,req.headers['x-signature-sha256'],publicKey))return reply.code(401).send({error:'Invalid Wise webhook signature'});
+ let body;try{body=JSON.parse(req.rawBody);}catch{return reply.code(400).send({error:'Invalid webhook JSON'});}
+ const deliveryId=String(req.headers['x-delivery-id']||'');
+ if(!/^[0-9a-f-]{36}$/i.test(deliveryId))return reply.code(400).send({error:'Missing Wise delivery ID'});
+ const eventId=settlementEventIdentity('wise_business',body,deliveryId,providerWebhookPayloadHash(req.rawBody));
+ const result=await pool.query("INSERT INTO marketplace_provider_webhook_events(provider,external_event_id,event_type,payload_hash,signature_scheme,signature_valid,processing_status) VALUES('wise_business',$1,$2,$3,'rsa_sha256',true,'manual_review') ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[eventId,body.event_type||'unknown',providerWebhookPayloadHash(req.rawBody)]);
+ return {accepted:true,duplicate:!result.rowCount,processing:'manual_review'};
 });
 app.setNotFoundHandler((req,reply)=>req.url.startsWith('/api/')?reply.code(404).send({error:'Not found'}):reply.code(404).type('text/plain').send('Not found'));
 app.addHook('onClose', async()=>{ await runtime.closeAll(); if(pool) await pool.end(); });
