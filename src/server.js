@@ -682,6 +682,10 @@ app.post('/api/v1/admin/apis/:id/review',{schema:{body:{type:'object',additional
   await client.query('BEGIN');
   const listing=(await client.query("SELECT id,seller_mcp_server_id FROM api_listings WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
   if(!listing){await client.query('ROLLBACK');return reply.code(404).send({error:'API listing not found'});}
+  if(req.body.decision==='pass'){
+   const configured=await client.query("SELECT (EXISTS(SELECT 1 FROM api_listing_plans WHERE listing_id=$1 AND is_active=true) OR EXISTS(SELECT 1 FROM api_listing_pricing WHERE listing_id=$1 AND is_active=true)) AS ok",[listing.id]);
+   if(!configured.rows[0].ok){await client.query('ROLLBACK');return reply.code(409).send({error:'A listing must have at least one active pricing plan before approval'});}
+  }
   const status=req.body.decision==='pass'?'approved':req.body.decision==='conditional'?'reviewing':'rejected';
   await client.query("INSERT INTO api_listing_reviews(listing_id,reviewer_id,decision,checklist,findings,evidence_url) VALUES($1,$2,$3,$4::jsonb,$5::jsonb,$6)",
    [listing.id,req.user.id,req.body.decision,JSON.stringify(req.body.checklist),JSON.stringify(req.body.findings||[]),req.body.evidenceUrl||null]);
