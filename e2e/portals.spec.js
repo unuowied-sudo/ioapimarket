@@ -18,10 +18,18 @@ for(const portal of portals){
   await menu.locator('summary').click();
   const menuBox=await menu.locator('.menu-panel').boundingBox();
   expect(menuBox?.width).toBeLessThanOrEqual(260);
-  const inboxBox=await page.locator('.inbox-panel').evaluate(el=>getComputedStyle(el).width);
-  expect(Number.parseFloat(inboxBox)).toBeLessThanOrEqual(218);
-  const inboxTrigger=await page.locator('.inbox-trigger').boundingBox();
-  expect(inboxTrigger?.width).toBeLessThanOrEqual(34);
+  if(portal.path==='/'){
+   await expect(menu.locator('a')).toHaveCount(0);
+   await expect(menu.locator('#logout')).toHaveCount(0);
+   await expect(menu.locator('.current-account')).toHaveCount(0);
+   await expect(menu.locator('.theme-toggle')).toHaveCount(1);
+   await expect(page.locator('.inbox-menu')).toHaveCount(0);
+  }else{
+   const inboxBox=await page.locator('.inbox-panel').evaluate(el=>getComputedStyle(el).width);
+   expect(Number.parseFloat(inboxBox)).toBeLessThanOrEqual(218);
+   const inboxTrigger=await page.locator('.inbox-trigger').boundingBox();
+   expect(inboxTrigger?.width).toBeLessThanOrEqual(34);
+  }
   const toggle=page.locator('#theme-toggle');
   await expect(toggle).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-theme','light');
