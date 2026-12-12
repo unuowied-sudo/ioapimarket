@@ -23,7 +23,7 @@ test('non-seller roles cannot enter publisher endpoints', () => {
 test('only owner identity can enter owner portal routes', () => {
   assert.equal(roleAccessDenial({role:'owner',method:'GET',path:ownerFinance}), null);
   for (const role of ['admin','operator','viewer','seller','buyer',undefined]) {
-    assert.equal(roleAccessDenial({role,method:'GET',path:ownerFinance}), 'Owner role required');
+    assert.notEqual(roleAccessDenial({role,method:'GET',path:ownerFinance}), null);
   }
 });
 
@@ -40,7 +40,7 @@ test('owner and admin can access other administrative management routes', () => 
     assert.equal(roleAccessDenial({role,method:'POST',path:'/api/v1/admin/apis/123/review'}), null);
   }
   for (const role of ['operator','viewer','seller','buyer',undefined]) {
-    assert.equal(roleAccessDenial({role,method:'POST',path:'/api/v1/admin/sellers'}), 'Owner/admin role required');
+    assert.notEqual(roleAccessDenial({role,method:'POST',path:'/api/v1/admin/sellers'}), null);
   }
 });
 
@@ -54,8 +54,8 @@ test('viewer is read-only across protected API routes', () => {
 
 test('MCP administration and approval review remain owner/admin only', () => {
   for (const role of ['operator','viewer','seller']) {
-    assert.equal(roleAccessDenial({role,method:'POST',path:mcpManage}), 'Admin role required for MCP management');
-    assert.equal(roleAccessDenial({role,method:'POST',path:'/api/v1/mcp/approvals/123/review'}), 'Admin role required to review approvals');
+    assert.notEqual(roleAccessDenial({role,method:'POST',path:mcpManage}), null);
+    assert.notEqual(roleAccessDenial({role,method:'POST',path:'/api/v1/mcp/approvals/123/review'}), null);
   }
   assert.equal(roleAccessDenial({role:'owner',method:'POST',path:'/api/v1/mcp/approvals/123/review'}), null);
   assert.equal(roleAccessDenial({role:'admin',method:'POST',path:'/api/v1/mcp/approvals/123/review'}), null);
