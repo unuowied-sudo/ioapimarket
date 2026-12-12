@@ -202,9 +202,9 @@ async function buyerTools(customerId,req) {
  for(const listing of listings) {
   if(listing.seller_mcp_server_id) {
    const server=(await pool.query("SELECT id,status,endpoint,secret_ref,auth_type,credential_ciphertext,credential_nonce,credential_tag,credential_version FROM seller_mcp_servers WHERE id=$1",[listing.seller_mcp_server_id])).rows[0];
-   const connectionId='seller-mcp:'+server?.id;
+   const connectionId='seller-mcp:'+listing.seller_mcp_server_id;
    if(!server||server.status!=='approved'){
-    if(server?.id)await runtime.deactivate(connectionId);
+    await runtime.deactivate(connectionId);
     continue;
    }
    let authToken=null;
