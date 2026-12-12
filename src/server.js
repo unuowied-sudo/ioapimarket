@@ -171,7 +171,7 @@ app.post('/mcp/v1',async(req,reply)=>{
   const duration=Math.max(0,Date.now()-started);
   const duration=Math.max(0,Date.now()-started);
   await pool.query("UPDATE marketplace_buyer_tool_usage SET outcome=$1,duration_ms=$2 WHERE id=$3",[outcome,duration,usageId]);
-  const fingerprint='sha256:'+createHmac('sha256',process.env.MARKETPLACE_METERING_SECRET).update(key.id).digest('hex');
+  const fingerprint='sha256:'+createHmac('sha256',process.env.MARKETPLACE_METERING_SECRET).update(key.customer_id).digest('hex');
   if(outcome==='failure')await pool.query("UPDATE api_purchase_entitlements SET calls_used=GREATEST(calls_used-1,0) WHERE id=$1",[entitlementId]);
   await pool.query("INSERT INTO api_usage_events(event_id,listing_id,outcome,buyer_fingerprint,occurred_at) VALUES($1,$2,$3,$4,now()) ON CONFLICT(event_id) DO NOTHING",[randomUUID(),tool.listingId,outcome,fingerprint]);
   await pool.query("INSERT INTO api_listing_usage_daily(listing_id,usage_date) VALUES($1,current_date) ON CONFLICT DO NOTHING",[tool.listingId]);
@@ -236,6 +236,13 @@ app.post('/api/v1/admin/apis/:id/review',{schema:{body:{type:'object',additional
   await client.query('COMMIT');
   return {id:listing.id,status,decision:req.body.decision};
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+});
+app.post('/api/v1/admin/publisher-profiles/:id/review',{schema:{body:{type:'object',additionalProperties:false,required:['decision'],properties:{decision:{type:'string',enum:['verified','rejected','suspended']},notes:{type:'string',maxLength:1000}}}}},async(req,reply)=>{
+ if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin review required'});
+ const result=await pool.query("UPDATE developer_profiles SET verification_status=$1,verification_notes=$2,updated_at=now() WHERE id=$3 RETURNING id,verification_status",[req.body.decision,req.body.notes||null,req.params.id]);
+ if(!result.rowCount)return reply.code(404).send({error:'Developer profile not found'});
+ await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'publisher.profile_reviewed','developer_profile',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({decision:req.body.decision,notes:req.body.notes||null})]);
+ return result.rows[0];
 });
 app.post('/api/v1/admin/seller-mcp-servers/:id/review',{schema:{body:{type:'object',additionalProperties:false,required:['decision'],properties:{decision:{type:'string',enum:['approved','rejected','suspended']},notes:{type:'string',maxLength:1000}}}}},async(req,reply)=>{
  if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin review required'});
