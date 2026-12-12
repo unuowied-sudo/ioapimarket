@@ -208,7 +208,13 @@ app.post('/api/v1/integrations/gateway/usage',async(req,reply)=>{
   const inserted=(await client.query(`INSERT INTO api_usage_events(event_id,listing_id,outcome,buyer_fingerprint,occurred_at)
    VALUES($1,$2,$3,$4,$5) ON CONFLICT(event_id) DO NOTHING RETURNING id`,
    [body.eventId,listing.id,body.outcome,body.buyerFingerprint,occurredAt])).rows[0];
-  if(!inserted){await client.query('COMMIT');return {accepted:true,duplicate:true};}
+  if(!inserted){
+   const prior=(await client.query("SELECT listing_id,outcome,buyer_fingerprint,occurred_at FROM api_usage_events WHERE event_id=$1",[body.eventId])).rows[0];
+   const same=prior&&prior.listing_id===listing.id&&prior.outcome===body.outcome&&prior.buyer_fingerprint===body.buyerFingerprint&&new Date(prior.occurred_at).getTime()===occurredAt.getTime();
+   await client.query('COMMIT');
+   if(!same)return reply.code(409).send({error:'Event ID was already used with a different payload'});
+   return {accepted:true,duplicate:true};
+  }
   const day=occurredAt.toISOString().slice(0,10);
   await client.query(`INSERT INTO api_listing_usage_daily(listing_id,usage_date,successful_calls,failed_calls)
    VALUES($1,$2,$3,$4) ON CONFLICT(listing_id,usage_date) DO UPDATE SET
