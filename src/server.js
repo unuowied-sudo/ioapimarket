@@ -32,7 +32,7 @@ await app.register(cors, { origin(origin, cb) { if (!origin || origins.includes(
 await app.register(rateLimit, { max: 120, timeWindow: '1 minute' });
 await app.register(fastifyStatic, { root: path.resolve(here, '../public'), prefix: '/' });
 
-const publicApiPaths = new Set(['/api/v1/auth/login','/api/v1/integrations/telegram/events','/api/v1/integrations/telegram/campaigns/claim','/api/v1/integrations/telegram/campaigns/result']);
+const publicApiPaths = new Set(['/api/v1/auth/login','/api/v1/integrations/telegram/events','/api/v1/integrations/telegram/campaigns/claim','/api/v1/integrations/telegram/campaigns/result','/api/v1/storefront/categories','/api/v1/storefront/apis','/api/v1/storefront/apis/popular']);
 app.decorateRequest('user', null);
 app.addHook('onRequest', async (req,reply)=>{
  if(req.url==='/health'||!req.url.startsWith('/api/')||publicApiPaths.has(req.url.split('?')[0]))return;
@@ -67,6 +67,93 @@ app.get('/health', async () => {
   if (pool) { try { await pool.query('SELECT 1'); database = 'ok'; } catch { database = 'error'; } }
   return { status: database === 'error' ? 'degraded' : 'ok', database, service: 'ioapimarket-api', timestamp: new Date().toISOString() };
 });
+// Public API marketplace discovery. Only approved/published listings are visible.
+app.get('/api/v1/storefront/categories', async (req, reply) => {
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const {rows}=await pool.query(`SELECT category,count(*)::int AS listing_count
+  FROM api_listings WHERE status='approved' GROUP BY category ORDER BY lower(category)`);
+ return {items:rows};
+});
+app.get('/api/v1/storefront/apis', async (req, reply) => {
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const q=String(req.query.q||'').trim().slice(0,120);
+ const category=String(req.query.category||'').trim().slice(0,80);
+ const sort=String(req.query.sort||'popular');
+ const orderBy={popular:'usage_count DESC,average_rating DESC',rating:'average_rating DESC,review_count DESC',newest:'published_at DESC',name:'lower(name) ASC'}[sort];
+ if(!orderBy)return reply.code(400).send({error:'Invalid sort option'});
+ const limit=Math.min(Math.max(Number.parseInt(req.query.limit||'24',10)||24,1),100);
+ const offset=Math.max(Number.parseInt(req.query.offset||'0',10)||0,0);
+ const {rows}=await pool.query(`SELECT l.id,l.slug,l.name,l.category,l.description,l.use_cases,l.icon_url,
+  p.model AS pricing_model,p.currency,p.unit_amount_minor,p.billing_interval,p.included_calls,p.price_per_call_minor,p.free_calls,
+  COALESCE(u.usage_count,0)::bigint AS usage_count,COALESCE(r.average_rating,0)::numeric(3,2) AS average_rating,
+  COALESCE(r.review_count,0)::int AS review_count,l.published_at
+  FROM api_listings l
+  LEFT JOIN LATERAL (SELECT model,currency,unit_amount_minor,billing_interval,included_calls,price_per_call_minor,free_calls
+   FROM api_listing_pricing WHERE listing_id=l.id AND is_active=true ORDER BY created_at DESC LIMIT 1) p ON true
+  LEFT JOIN (SELECT listing_id,sum(successful_calls)::bigint AS usage_count FROM api_listing_usage_daily
+   WHERE usage_date >= current_date-30 GROUP BY listing_id) u ON u.listing_id=l.id
+  LEFT JOIN (SELECT listing_id,avg(rating)::numeric(3,2) AS average_rating,count(*)::int AS review_count
+   FROM api_listing_reviews WHERE status='published' GROUP BY listing_id) r ON r.listing_id=l.id
+  WHERE l.status='approved' AND ($1='' OR l.category ILIKE $1) AND
+   ($2='' OR l.name ILIKE '%'||$2||'%' OR l.description ILIKE '%'||$2||'%')
+  ORDER BY ${orderBy} LIMIT $3 OFFSET $4`,[category,q,limit,offset]);
+ const total=(await pool.query(`SELECT count(*)::int AS total FROM api_listings WHERE status='approved'
+  AND ($1='' OR category ILIKE $1) AND ($2='' OR name ILIKE '%'||$2||'%' OR description ILIKE '%'||$2||'%')`,[category,q])).rows[0].total;
+ return {items:rows,total,limit,offset,sort};
+});
+app.get('/api/v1/storefront/apis/popular', async (req, reply) => {
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const limit=Math.min(Math.max(Number.parseInt(req.query.limit||'10',10)||10,1),50);
+ const {rows}=await pool.query(`SELECT l.id,l.slug,l.name,l.category,l.description,l.icon_url,
+  COALESCE(u.usage_count,0)::bigint AS usage_count,COALESCE(r.average_rating,0)::numeric(3,2) AS average_rating,
+  COALESCE(r.review_count,0)::int AS review_count
+  FROM api_listings l
+  LEFT JOIN (SELECT listing_id,sum(successful_calls)::bigint AS usage_count FROM api_listing_usage_daily
+   WHERE usage_date >= current_date-30 GROUP BY listing_id) u ON u.listing_id=l.id
+  LEFT JOIN (SELECT listing_id,avg(rating)::numeric(3,2) AS average_rating,count(*)::int AS review_count
+   FROM api_listing_reviews WHERE status='published' GROUP BY listing_id) r ON r.listing_id=l.id
+  WHERE l.status='approved' ORDER BY usage_count DESC,average_rating DESC,review_count DESC LIMIT $1`,[limit]);
+ return {items:rows,periodDays:30,ranking:'successful_api_calls_then_rating'};
+});
+app.get('/api/v1/storefront/apis/:slug', async (req, reply) => {
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const {rows}=await pool.query(`SELECT l.id,l.slug,l.name,l.category,l.description,l.use_cases,l.icon_url,
+  p.model AS pricing_model,p.currency,p.unit_amount_minor,p.billing_interval,p.included_calls,p.price_per_call_minor,p.free_calls,
+  COALESCE(r.average_rating,0)::numeric(3,2) AS average_rating,COALESCE(r.review_count,0)::int AS review_count,l.published_at
+  FROM api_listings l LEFT JOIN LATERAL (SELECT model,currency,unit_amount_minor,billing_interval,included_calls,price_per_call_minor,free_calls
+   FROM api_listing_pricing WHERE listing_id=l.id AND is_active=true ORDER BY created_at DESC LIMIT 1) p ON true
+  LEFT JOIN (SELECT listing_id,avg(rating)::numeric(3,2) AS average_rating,count(*)::int AS review_count
+   FROM api_listing_reviews WHERE status='published' GROUP BY listing_id) r ON r.listing_id=l.id
+  WHERE l.slug=$1 AND l.status='approved'`,[req.params.slug]);
+ if(!rows[0])return reply.code(404).send({error:'API listing not found'});
+ return rows[0];
+});
+app.get('/api/v1/storefront/apis/:slug/reviews', async (req, reply) => {
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const listing=(await pool.query("SELECT id FROM api_listings WHERE slug=$1 AND status='approved'",[req.params.slug])).rows[0];
+ if(!listing)return reply.code(404).send({error:'API listing not found'});
+ const limit=Math.min(Math.max(Number.parseInt(req.query.limit||'20',10)||20,1),100);
+ const offset=Math.max(Number.parseInt(req.query.offset||'0',10)||0,0);
+ const {rows}=await pool.query(`SELECT r.id,r.rating,r.title,r.body,r.created_at,u.email AS reviewer
+  FROM api_listing_reviews r JOIN admin_users u ON u.id=r.reviewer_id
+  WHERE r.listing_id=$1 AND r.status='published' ORDER BY r.created_at DESC LIMIT $2 OFFSET $3`,[listing.id,limit,offset]);
+ return {items:rows,limit,offset};
+});
+app.post('/api/v1/storefront/apis/:slug/reviews',{schema:{body:{type:'object',additionalProperties:false,required:['rating','title','body'],properties:{
+ rating:{type:'integer',minimum:1,maximum:5},title:{type:'string',minLength:3,maxLength:120},body:{type:'string',minLength:10,maxLength:3000}
+}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const listing=(await pool.query("SELECT id FROM api_listings WHERE slug=$1 AND status='approved'",[req.params.slug])).rows[0];
+ if(!listing)return reply.code(404).send({error:'API listing not found'});
+ const {rows}=await pool.query(`INSERT INTO api_listing_reviews(listing_id,reviewer_id,rating,title,body)
+  VALUES($1,$2,$3,$4,$5) ON CONFLICT(listing_id,reviewer_id) DO UPDATE SET
+  rating=EXCLUDED.rating,title=EXCLUDED.title,body=EXCLUDED.body,status='published',updated_at=now()
+  RETURNING id,rating,title,body,status,created_at`,[listing.id,req.user.id,req.body.rating,req.body.title.trim(),req.body.body.trim()]);
+ await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'storefront.review.upserted','api_listing_review',$2,$3::jsonb)",
+ [req.user.id,rows[0].id,JSON.stringify({listingId:listing.id,rating:req.body.rating})]);
+ return reply.code(201).send(rows[0]);
+});
+
 app.get('/api/v1/overview', async () => {
   const mcpConnections = Number((await pool.query('SELECT count(*)::int AS n FROM mcp_connections')).rows[0].n);
   const counts = (await pool.query("SELECT count(*) FILTER (WHERE status='draft')::int AS drafts, count(*) FILTER (WHERE status='pending_approval')::int AS \"pendingApproval\", count(*) FILTER (WHERE status='published')::int AS published FROM campaigns")).rows[0];
