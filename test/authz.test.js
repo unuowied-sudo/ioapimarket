@@ -5,6 +5,7 @@ import { roleAccessDenial } from '../src/authz.js';
 const publisher = '/api/v1/publisher/overview';
 const ownerFinance = '/api/v1/owner/finance';
 const adminPayoutReview = '/api/v1/admin/payouts/123/review';
+const independentAdminPaths = ['/api/v1/admin/wallet-payments/123/confirm','/api/v1/admin/owner-profiles/123/review','/api/v1/admin/payout-destinations/123/review','/api/v1/admin/payouts/123/review','/api/v1/admin/settlement-accounts/123/review','/api/v1/admin/settlement-records/123/reconcile'];
 const mcpManage = '/api/v1/mcp/connections';
 
 test('seller is confined to publisher portal routes', () => {
