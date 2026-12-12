@@ -15,8 +15,9 @@ export function subscriptionExpiry(startedAt,billingInterval) {
   end.setUTCDate(Math.min(day,lastDay));
  }else{
   const targetYear=end.getUTCFullYear()+1,month=end.getUTCMonth();
+  end.setUTCDate(1);end.setUTCFullYear(targetYear);
   const lastDay=new Date(Date.UTC(targetYear,month+1,0)).getUTCDate();
-  end.setUTCFullYear(targetYear);end.setUTCDate(Math.min(day,lastDay));
+  end.setUTCDate(Math.min(day,lastDay));
  }
  return end;
 }
