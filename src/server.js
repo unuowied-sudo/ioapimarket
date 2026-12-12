@@ -26,7 +26,7 @@ import { validateClaimRequest, validatePublishResult, deriveClaimToken } from '.
 import { openApiTools, callOpenApiTool, validateOpenApiToolArgs } from './marketplace/buyer-mcp.js';
 import { encryptBankAccount, bankAccountFingerprint, ensureBillingAccount, postBalancedTransaction, getBillingBalance, verifyXenditCallbackToken, validateXenditPaymentSessionEvent } from './marketplace/billing.js';
 import { createPayPalOrder, capturePayPalOrder, verifyBep20Payment, verifySolanaPayment, uniqueStablecoinAmount } from './marketplace/alternative-payments.js';
-import { calculateRevenueSplit, subscriptionExpiry } from './marketplace/purchases.js';
+import { calculateRevenueSplit, subscriptionExpiry, decideUsageCharge } from './marketplace/purchases.js';
 import { verifyLemonSqueezyWebhook, verifyWiseWebhook, providerWebhookPayloadHash, settlementEventIdentity } from './integrations/settlement-webhooks.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -539,14 +539,11 @@ app.post('/mcp/v1',async(req,reply)=>{
    if(rate>=limit){await reservation.query('ROLLBACK');return {jsonrpc:'2.0',id,error:{code:-32005,message:'Marketplace rate limit exceeded for this Skill'}};}
    const ent=(await reservation.query("SELECT e.*,l.developer_id FROM api_purchase_entitlements e JOIN api_listings l ON l.id=e.listing_id WHERE e.id=$1 AND e.status='active' AND (e.expires_at IS NULL OR e.expires_at>now()) FOR UPDATE OF e",[entitlementId])).rows[0];
    if(!ent){await reservation.query('ROLLBACK');return {jsonrpc:'2.0',id,error:{code:-32003,message:'Skill entitlement is inactive or expired'}};}
-   const used=BigInt(ent.calls_used||0),included=BigInt(ent.included_calls||ent.call_limit||0),maxCalls=ent.max_calls===null?null:BigInt(ent.max_calls);
-   if(maxCalls!==null&&used>=maxCalls){await reservation.query('ROLLBACK');return {jsonrpc:'2.0',id,error:{code:-32003,message:'Your plan maximum call limit has been reached'}};}
-   let charge=0n;
-   if(used>=included){
-    if(ent.charge_model==='per_call')charge=BigInt(ent.per_call_price_minor||0);
-    else if(ent.overage_enabled)charge=BigInt(ent.overage_price_minor||0);
-    else {await reservation.query('ROLLBACK');return {jsonrpc:'2.0',id,error:{code:-32003,message:'Included calls exhausted. Upgrade your plan or enable paid over-limit usage.'}};}
-   }
+   let usageDecision;
+   try{usageDecision=decideUsageCharge({callsUsed:ent.calls_used,includedCalls:ent.included_calls??ent.call_limit,maxCalls:ent.max_calls,chargeModel:ent.charge_model,perCallPriceMinor:ent.per_call_price_minor,overageEnabled:ent.overage_enabled,overagePriceMinor:ent.overage_price_minor});}
+   catch(error){req.log.error({err:error,entitlementId},'Invalid marketplace usage pricing configuration');await reservation.query('ROLLBACK');return {jsonrpc:'2.0',id,error:{code:-32003,message:'Skill usage pricing is invalid; contact the publisher'}};}
+   if(!usageDecision.allowed){await reservation.query('ROLLBACK');return {jsonrpc:'2.0',id,error:{code:-32003,message:usageDecision.reason==='maximum_calls_reached'?'Your plan maximum call limit has been reached':'Included calls exhausted. Upgrade your plan or enable paid over-limit usage.'}};}
+   const charge=BigInt(usageDecision.chargeMinor);
    usageId=randomUUID();
    if(charge>0n){
     const currency=ent.currency||'IDR',walletId=await ensureBillingAccount(reservation,{type:'buyer_wallet',ownerRef:key.customer_id,currency,normalBalance:'credit'});
