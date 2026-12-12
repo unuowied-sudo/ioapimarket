@@ -53,6 +53,18 @@ All `/api` routes except `/health` and `POST /api/v1/auth/login` require a datab
 
 Roles are `owner`, `admin`, `operator`, and `viewer`. Viewers are read-only. MCP connection and permission management and approval review/execution are restricted to owner/admin. Operators have read-only registry visibility and may request read/draft tools when explicitly permitted; viewers cannot access MCP registry details or execute tools.
 
+## Buyer AI Agent / MCP client access
+
+Buyers can create named, revocable MCP API keys from the Buyer workspace after Google sign-in. The raw key is shown once; only its SHA-256 hash is stored. The key is scoped to that buyer and exposes only currently active, paid API entitlements.
+
+- Streamable HTTP endpoint: `POST https://<your-domain>/mcp/v1`
+- Authentication: `Authorization: Bearer iom_live_...`
+- Supported MCP methods include `initialize`, `ping`, `tools/list`, and `tools/call`.
+- Tool calls are checked against the buyer's active purchase entitlement, remaining call quota, and per-listing rate limit.
+- Revoke a key from Buyer workspace to immediately prevent further use.
+- For Claude Desktop, the dashboard generates a client configuration using `mcp-remote`. Keep the generated API key private; anyone holding it can use the buyer's entitled tools until it expires or is revoked.
+- A buyer API key does not grant access to admin, owner, seller, or unpublished listing tools.
+
 ## MCP API
 
 - `POST /api/v1/auth/login`, `GET /api/v1/auth/me`, `POST /api/v1/auth/logout`
