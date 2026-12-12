@@ -20,6 +20,8 @@ for(const portal of portals){
   expect(menuBox?.width).toBeLessThanOrEqual(260);
   const inboxBox=await page.locator('.inbox-panel').evaluate(el=>getComputedStyle(el).width);
   expect(Number.parseFloat(inboxBox)).toBeLessThanOrEqual(218);
+  const inboxTrigger=await page.locator('.inbox-trigger').boundingBox();
+  expect(inboxTrigger?.width).toBeLessThanOrEqual(34);
   const toggle=page.locator('#theme-toggle');
   await expect(toggle).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-theme','light');
