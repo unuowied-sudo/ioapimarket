@@ -18,7 +18,7 @@ import { scoreCommunityFit, validateResearchUrl } from './marketing/research.js'
 import { calculatePerformance, validateMetricInput } from './analytics/performance.js';
 import { verifyBridgeSignature, validateTelegramBridgeEvent, payloadHash } from './integrations/telegram-bridge.js';
 import { validateClaimRequest, validatePublishResult, deriveClaimToken } from './integrations/telegram-dispatch.js';
-import { openApiTools, callOpenApiTool } from './marketplace/buyer-mcp.js';
+import { openApiTools, callOpenApiTool, validateOpenApiToolArgs } from './marketplace/buyer-mcp.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const app = Fastify({ logger: { level: process.env.LOG_LEVEL || 'info' }, bodyLimit: 256 * 1024, trustProxy: process.env.TRUST_PROXY === 'true' });
@@ -127,6 +127,7 @@ app.post('/api/v1/customers/api-keys/revoke',{schema:{body:{type:'object',additi
  if(!result.rowCount)return reply.code(404).send({error:'Active API key not found'});
  return {success:true};
 });
+app.get('/mcp/v1',async(req,reply)=>reply.code(405).header('Allow','POST').send({error:'Use Streamable HTTP POST for MCP requests'}));
 app.post('/mcp/v1',async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Marketplace database is unavailable'});
  if(!process.env.MARKETPLACE_METERING_SECRET)return reply.code(503).send({error:'Marketplace metering is not configured'});
@@ -144,6 +145,9 @@ app.post('/mcp/v1',async(req,reply)=>{
   const name=message.params?.name,args=message.params?.arguments||{};
   if(typeof name!=='string'||!args||typeof args!=='object'||Array.isArray(args))return {jsonrpc:'2.0',id,error:{code:-32602,message:'Invalid tool call parameters'}};
   const tools=await buyerTools(key.customer_id,req),tool=tools.find(item=>item.name===name);
+  const safeArgs=validateToolRequest(name,args);
+  if(!safeArgs.ok)return {jsonrpc:'2.0',id,error:{code:-32602,message:safeArgs.error}};
+  if(tool&&!tool.remoteConnectionId){const valid=validateOpenApiToolArgs(tool,args);if(!valid.ok)return {jsonrpc:'2.0',id,error:{code:-32602,message:valid.error}};}
   if(!tool)return {jsonrpc:'2.0',id,error:{code:-32602,message:'Tool is unavailable or not purchased'}};
   const listingForLimits=tool.listing|| (await getBuyerEntitledListings(key.customer_id)).find(item=>item.id===tool.listingId);
   const limit=Number(listingForLimits?.rate_limit_per_minute||60);
