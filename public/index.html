@@ -64,6 +64,37 @@
         </form>
         <div id="channels" class="stack"></div>
       </section>
+      <section class="card" id="content-studio-card">
+        <div class="row"><strong>AI Content Studio</strong><span class="status">Draft generation only</span></div>
+        <p class="muted small">Generate campaign copy from supplied facts. Generated content is saved as a draft and must be reviewed before use.</p>
+        <form id="content-form" class="form-grid">
+          <div><label for="ai-product">Product / API name</label><input id="ai-product" required maxlength="120" placeholder="ioCryptoBot Signals API"></div>
+          <div><label for="ai-platform">Platform</label><select id="ai-platform"><option value="telegram">Telegram</option><option value="discord">Discord</option><option value="x">X</option><option value="reddit">Reddit</option><option value="other">Other</option></select></div>
+          <div><label for="ai-objective">Objective</label><input id="ai-objective" required maxlength="1000" placeholder="Introduce the API to developers"></div>
+          <div><label for="ai-audience">Target audience</label><input id="ai-audience" required maxlength="300" placeholder="Crypto developers and traders"></div>
+          <div><label for="ai-language">Language</label><select id="ai-language"><option>English</option><option>Indonesian</option><option>Bilingual</option></select></div>
+          <div><label for="ai-format">Format</label><select id="ai-format"><option value="educational_post">Educational post</option><option value="product_intro">Product introduction</option><option value="community_announcement">Community announcement</option><option value="short_thread">Short thread</option><option value="partner_pitch">Partner pitch</option></select></div>
+          <div class="span2"><label for="ai-campaign">Attach to campaign (optional)</label><select id="ai-campaign"><option value="">Standalone draft</option></select></div>
+          <div class="span2"><label for="ai-facts">Verified product facts (one per line)</label><textarea id="ai-facts" placeholder="Realtime signal API&#10;Supports demo and live MetaTrader connections"></textarea></div>
+          <div class="span2 actions"><button type="submit">Generate draft</button></div>
+        </form><div id="content-drafts" class="stack"></div>
+      </section>
+      <section class="card" id="research-card">
+        <div class="row"><strong>Community & Partner Research</strong><span class="status">Candidate tracker</span></div>
+        <p class="muted small">Add communities you have identified. Fit score is a transparent heuristic, not verified reach or engagement.</p>
+        <form id="research-form" class="form-grid">
+          <div><label for="research-name">Community name</label><input id="research-name" required maxlength="160"></div>
+          <div><label for="research-platform">Platform</label><select id="research-platform"><option value="telegram">Telegram</option><option value="discord">Discord</option><option value="x">X</option><option value="reddit">Reddit</option><option value="other">Other</option></select></div>
+          <div class="span2"><label for="research-url">Public community URL (HTTPS)</label><input id="research-url" type="url" required maxlength="500" placeholder="https://t.me/example"></div>
+          <div><label for="research-size">Estimated audience size</label><input id="research-size" type="number" min="0" max="100000000"></div>
+          <div><label for="research-engagement">Estimated engagement (%)</label><input id="research-engagement" type="number" min="0" max="100" step="0.01"></div>
+          <div><label for="research-language">Language</label><input id="research-language" required maxlength="20" placeholder="English"></div>
+          <div><label for="research-region">Region</label><input id="research-region" maxlength="80" placeholder="Global"></div>
+          <div class="span2"><label for="research-topics">Topics (comma-separated)</label><input id="research-topics" required maxlength="1000" placeholder="crypto, trading, API, developers"></div>
+          <div class="span2"><label for="research-notes">Notes / placement terms</label><textarea id="research-notes" maxlength="2000"></textarea></div>
+          <div class="span2 actions"><button type="submit" class="secondary">Add research candidate</button></div>
+        </form><div id="research-items" class="stack"></div>
+      </section>
       <section class="card">
         <div class="row"><strong>Campaigns</strong><button id="refresh" class="secondary">Refresh</button></div>
         <div id="campaigns" class="stack"><p class="muted">No campaigns loaded.</p></div>
@@ -88,8 +119,8 @@
     }
     function statusPill(status) { return '<span class="status">' + esc(String(status).replaceAll('_',' ')) + '</span>'; }
     async function loadWorkspace() {
-      const [overview, campaigns, channels] = await Promise.all([
-        api('/api/v1/overview'), api('/api/v1/campaigns'), api('/api/v1/marketing/channels')
+      const [overview, campaigns, channels, contentDrafts, researchItems] = await Promise.all([
+        api('/api/v1/overview'), api('/api/v1/campaigns'), api('/api/v1/marketing/channels'), api('/api/v1/content/drafts'), api('/api/v1/research/communities')
       ]);
       $('mcps').textContent = overview.mcpConnections;
       $('drafts').textContent = overview.campaigns.drafts;
@@ -97,6 +128,8 @@
       $('published').textContent = overview.campaigns.published;
       renderCampaigns(campaigns.items);
       renderChannels(channels.items);
+      renderContentDrafts(contentDrafts.items);
+      renderResearchItems(researchItems.items);
     }
     function renderCampaigns(items) {
       $('campaigns').innerHTML = items.length ? items.map(item => {
@@ -118,6 +151,12 @@
         '<p class="muted small">' + esc(item.platform) + ' · ' + esc(item.external_channel_id) + '</p>' +
         '<p class="muted small">' + (item.verification_method === 'admin_attestation' ? 'Admin-confirmed' : 'Not confirmed') + '</p></article>'
       ).join('') : '<p class="muted small">No channel permissions registered.</p>';
+    }
+    function renderContentDrafts(items) {
+      $('content-drafts').innerHTML = items.length ? items.map(item => '<article class="item"><div class="row"><strong>' + esc(item.output.headline) + '</strong>' + statusPill(item.status) + '</div><p class="muted small">' + esc(item.platform) + ' · ' + esc(item.model) + '</p><p>' + esc(item.output.body) + '</p>' + (item.output.missingFacts?.length ? '<p class="muted small">Needs verification: ' + esc(item.output.missingFacts.join('; ')) + '</p>' : '') + '<p class="muted small">' + esc((item.output.hashtags || []).join(' ')) + '</p></article>').join('') : '<p class="muted small">No generated drafts yet.</p>';
+    }
+    function renderResearchItems(items) {
+      $('research-items').innerHTML = items.length ? items.map(item => '<article class="item"><div class="row"><strong>' + esc(item.community_name) + '</strong>' + statusPill(item.fit_tier + ' · ' + item.fit_score + '/100') + '</div><p class="muted small">' + esc(item.platform) + ' · ' + esc(item.language) + ' · ' + esc(item.audience_size ?? 'Audience unknown') + ' members</p><p><a href="' + esc(item.source_url) + '" target="_blank" rel="noopener noreferrer">' + esc(item.source_url) + '</a></p><p class="muted small">' + esc((item.topics || []).join(', ')) + ' · ' + esc(item.status) + '</p></article>').join('') : '<p class="muted small">No community candidates yet.</p>';
     }
     function showWorkspace(user) {
       currentUser = user;
@@ -164,6 +203,21 @@
           confirmed:$('channel-confirmed').checked
         })});
         $('channel-form').reset(); await loadWorkspace(); $('message').textContent = 'Channel permission saved.';
+      } catch (error) { $('message').textContent = error.message; }
+    });
+    $('content-form').addEventListener('submit', async event => {
+      event.preventDefault();
+      const facts = $('ai-facts').value.split('\n').map(x => x.trim()).filter(Boolean);
+      try {
+        await api('/api/v1/content/generate',{method:'POST',body:JSON.stringify({productName:$('ai-product').value,objective:$('ai-objective').value,platform:$('ai-platform').value,audience:$('ai-audience').value,language:$('ai-language').value,format:$('ai-format').value,facts})});
+        await loadWorkspace(); $('message').textContent = 'AI draft generated and saved. Review all factual claims before use.';
+      } catch (error) { $('message').textContent = error.message; }
+    });
+    $('research-form').addEventListener('submit', async event => {
+      event.preventDefault();
+      try {
+        await api('/api/v1/research/communities',{method:'POST',body:JSON.stringify({platform:$('research-platform').value,communityName:$('research-name').value,sourceUrl:$('research-url').value,audienceSize:$('research-size').value===''?null:Number($('research-size').value),engagementRate:$('research-engagement').value===''?null:Number($('research-engagement').value),language:$('research-language').value,region:$('research-region').value,topics:$('research-topics').value.split(',').map(x=>x.trim()).filter(Boolean),notes:$('research-notes').value})});
+        $('research-form').reset(); await loadWorkspace(); $('message').textContent = 'Research candidate saved and scored.';
       } catch (error) { $('message').textContent = error.message; }
     });
     $('campaigns').addEventListener('click', async event => {

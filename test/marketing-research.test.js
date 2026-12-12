@@ -1,0 +1,4 @@
+import test from 'node:test';import assert from 'node:assert/strict';import{scoreCommunityFit,validateResearchUrl}from'../src/marketing/research.js';
+test('community score rewards relevant topic/audience/engagement/language',()=>{const r=scoreCommunityFit({topics:['Crypto','Trading','API'],audienceSize:12000,engagementRate:5,language:'English'});assert.equal(r.score,90);assert.equal(r.tier,'high');});
+test('unknown community metrics are scored conservatively',()=>{const r=scoreCommunityFit({topics:['cooking'],audienceSize:0,language:'Japanese'});assert.equal(r.score,15);assert.equal(r.tier,'low');});
+test('source URLs must use HTTPS and cannot contain credentials',()=>{assert.equal(validateResearchUrl('https://t.me/example'),true);assert.equal(validateResearchUrl('http://t.me/example'),false);assert.equal(validateResearchUrl('https://a:b@example.com'),false);});

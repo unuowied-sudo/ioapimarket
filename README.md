@@ -72,3 +72,13 @@ Apply `sql/migrations/005_campaign_management.sql` after the existing security m
 - `POST /api/v1/campaigns/:id/review` allows a different owner/admin to approve or reject a submitted campaign.
 - `GET/POST /api/v1/marketing/channels` manages channel authorization. Marking a channel authorized is an explicit admin attestation and is audited; it is not an automatic Telegram API check.
 - Public publishing is intentionally not implemented in this module. The existing Telegram bot remains a separate integration target and should be connected through the MCP permission/approval layer.
+
+
+## AI Content Studio and Community Research
+
+Apply `sql/migrations/006_ai_content_community_research.sql` after migration 005. Configure `OPENAI_API_KEY` server-side for content generation.
+
+- `POST /api/v1/content/generate`, `GET /api/v1/content/drafts`, `POST /api/v1/content/drafts/:id/apply`.
+- `GET/POST /api/v1/research/communities`, `PATCH /api/v1/research/communities/:id/status`.
+- Generated copy is saved as a draft; it never publishes. Unsupported claims are omitted and flagged for verification.
+- Community fit is a transparent heuristic using topic relevance, estimated audience, engagement, language and region. Candidate data is manually supplied; the module does not scrape communities or send unsolicited messages.
