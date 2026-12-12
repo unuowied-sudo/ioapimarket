@@ -53,6 +53,10 @@
     function renderMcpConnections(items) {
       $('mcp-connections').innerHTML = items.length ? items.map(item => '<article class="item" data-connection-id="' + esc(item.id) + '"><div class="row"><strong>' + esc(item.name) + '</strong>' + statusPill(item.status || (item.enabled ? 'connected' : 'registered')) + '</div><p class="muted small">' + esc(item.transport) + ' · ' + esc(item.endpoint || 'Local connection') + '</p><div class="actions">' + (item.status === 'connected' || item.enabled ? '<button class="secondary" data-mcp-action="disconnect" data-id="' + esc(item.id) + '">Disconnect</button>' : '<button data-mcp-action="connect" data-id="' + esc(item.id) + '">Connect & discover tools</button>') + '<button class="secondary" data-mcp-action="tools" data-id="' + esc(item.id) + '">Refresh tools</button></div><div id="mcp-tools-' + esc(item.id) + '" class="stack"></div></article>').join('') : '<p class="muted small">No MCP skills registered. Add a remote MCP endpoint above.</p>';
     }
+    async function refreshMcpTools(connectionId) {
+      const [tools, permissions] = await Promise.all([api('/api/v1/mcp/connections/' + encodeURIComponent(connectionId) + '/tools'),api('/api/v1/mcp/connections/' + encodeURIComponent(connectionId) + '/permissions')]);
+      renderMcpTools(connectionId,tools.items,permissions.items);
+    }
     function renderMcpTools(connectionId, tools, permissions) {
       const permissionMap = Object.fromEntries(permissions.map(x => [x.tool_name,x]));
       const host = $('mcp-tools-' + connectionId);
@@ -134,11 +138,9 @@
       try {
         if (action === 'connect') await api('/api/v1/mcp/connections/' + encodeURIComponent(id) + '/connect',{method:'POST',body:'{}'});
         if (action === 'disconnect') await api('/api/v1/mcp/connections/' + encodeURIComponent(id) + '/disconnect',{method:'POST',body:'{}'});
-        if (action === 'tools' || action === 'connect') {
-          const [tools, permissions] = await Promise.all([api('/api/v1/mcp/connections/' + encodeURIComponent(id) + '/tools'),api('/api/v1/mcp/connections/' + encodeURIComponent(id) + '/permissions')]);
-          renderMcpTools(id,tools.items,permissions.items);
-        }
-        await loadWorkspace(); $('message').textContent = action === 'connect' ? 'MCP connected and tools discovered.' : action === 'disconnect' ? 'MCP disconnected.' : 'MCP tools refreshed.';
+        await loadWorkspace();
+        if (action === 'tools' || action === 'connect') await refreshMcpTools(id);
+        $('message').textContent = action === 'connect' ? 'MCP connected and tools discovered.' : action === 'disconnect' ? 'MCP disconnected.' : 'MCP tools refreshed.';
       } catch (error) { $('message').textContent = error.message; }
     });
     $('mcp-connections').addEventListener('click', async event => {
@@ -148,13 +150,13 @@
       try {
         if (button.dataset.toolAction === 'save') {
           await api('/api/v1/mcp/connections/' + encodeURIComponent(connectionId) + '/permissions/' + encodeURIComponent(toolName),{method:'PUT',body:JSON.stringify({permission:card.querySelector('[data-tool-permission]').value,requiresApproval:card.querySelector('[data-tool-approval]').checked})});
-          $('message').textContent = 'Tool permission saved.';
+          await refreshMcpTools(connectionId); $('message').textContent = 'Tool permission saved.';
         } else {
           let args; try { args = JSON.parse(card.querySelector('[data-tool-arguments]').value || '{}'); } catch { throw new Error('Tool arguments must be valid JSON.'); }
           if (!args || Array.isArray(args) || typeof args !== 'object') throw new Error('Tool arguments must be a JSON object.');
           const result = await api('/api/v1/mcp/connections/' + encodeURIComponent(connectionId) + '/tools/' + encodeURIComponent(toolName) + '/call',{method:'POST',body:JSON.stringify({arguments:args})});
           $('message').textContent = result.approval ? 'Tool request queued for admin approval: ' + result.approval.id : 'Tool executed. Result: ' + JSON.stringify(result.result).slice(0,1200);
-          await loadWorkspace();
+          await loadWorkspace(); await refreshMcpTools(connectionId);
         }
       } catch (error) { $('message').textContent = error.message; }
     });
