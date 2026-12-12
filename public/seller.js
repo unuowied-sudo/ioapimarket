@@ -20,7 +20,7 @@ function buildListingPlans(){
  for(const tier of ['basic','plus','pro']){
   const model=$('plan-'+tier+'-model').value,currency=$('plan-'+tier+'-currency').value;
   const includedCalls=model==='per_call'?0:Number($('plan-'+tier+'-included').value||0),rawMax=$('plan-'+tier+'-max').value.trim(),maxCalls=rawMax?Number(rawMax):null;
-  const perCallPriceMinor=Number($('plan-'+tier+'-percall').value||0),overageEnabled=$('plan-'+tier+'-overage-on').checked,overagePriceMinor=Number($('plan-'+tier+'-overage').value||0);
+  const perCallPriceMinor=Number($('plan-'+tier+'-percall').value||0),overageEnabled=model==='per_skill'&&$('plan-'+tier+'-overage-on').checked,overagePriceMinor=Number($('plan-'+tier+'-overage').value||0);
   for(const interval of ['month','year']){
    const priceMinor=Number($('plan-'+tier+'-'+interval).value||0);
    if(model==='per_skill'&&priceMinor<=0)throw new Error(tier.toUpperCase()+' needs a positive monthly and yearly per-skill price.');
