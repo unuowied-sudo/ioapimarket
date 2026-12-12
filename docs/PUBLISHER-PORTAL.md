@@ -37,3 +37,17 @@ psql "$DATABASE_URL" -f sql/migrations/010_publisher_marketplace_foundation.sql
 ```
 
 This migration establishes data structures only. API routes, UI, provider integrations, live payout execution and production controls remain separate implementation stages.
+
+
+## Public storefront discovery and reviews
+
+- `GET /api/v1/storefront/categories` returns categories represented by approved listings.
+- `GET /api/v1/storefront/apis?q=&category=&sort=&limit=&offset=` supports search, category filtering and sorting by popularity, rating, newest or name.
+- `GET /api/v1/storefront/apis/popular` ranks approved listings using successful calls over the last 30 days, then rating and review count.
+- `GET /api/v1/storefront/apis/:slug` returns public listing details and pricing.
+- `GET /api/v1/storefront/apis/:slug/reviews` returns published reviews.
+- `POST /api/v1/storefront/apis/:slug/reviews` accepts a 1–5 star rating, title and review body from an authenticated account. One review per account/listing is allowed; subsequent submissions update that review.
+
+The popularity metric reads `api_listing_usage_daily`. It is not a live usage counter until the API gateway records successful calls, unique buyers and revenue into this table. Reviews currently use the platform's authenticated account identity; before opening buyer reviews publicly, implement a dedicated marketplace-customer identity and verified-purchase entitlement so staff/admin accounts cannot masquerade as customers and only genuine buyers can review.
+
+Apply migration `011_storefront_discovery_reviews.sql` after migration 010.
