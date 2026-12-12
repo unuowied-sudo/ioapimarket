@@ -24,3 +24,5 @@ export function validateToolRequest(toolName, args) {
   if (!scan(args)) return { ok: false, error: 'Do not pass credentials in tool arguments; configure secrets through the MCP secret reference' };
   return { ok: true };
 }
+
+export function canReadMcpRegistry(role) { return ['owner','admin','operator'].includes(role); }
