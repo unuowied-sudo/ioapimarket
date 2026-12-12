@@ -34,7 +34,7 @@ The bootstrap owner is created only when no admin user exists. Use a unique pass
 
 All `/api` routes except `/health` and `POST /api/v1/auth/login` require a database-backed bearer session. Login returns an opaque token; only its SHA-256 hash is stored in PostgreSQL. Sessions expire after 12 hours.
 
-Roles are `owner`, `admin`, `operator`, and `viewer`. Viewers are read-only. MCP connection and permission management and approval review/execution are restricted to owner/admin. Operators may request read/draft tools when explicitly permitted.
+Roles are `owner`, `admin`, `operator`, and `viewer`. Viewers are read-only. MCP connection and permission management and approval review/execution are restricted to owner/admin. Operators have read-only registry visibility and may request read/draft tools when explicitly permitted; viewers cannot access MCP registry details or execute tools.
 
 ## MCP API
 
