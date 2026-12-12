@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { roleAccessDenial } from './authz.js';
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
@@ -53,13 +54,8 @@ app.addHook('onRequest', async (req,reply)=>{
 app.addHook('preHandler',async(req,reply)=>{
  const path=req.url.split('?')[0];
  if(!path.startsWith('/api/')||publicApiPaths.has(path)||path==='/api/v1/auth/me'||path==='/api/v1/auth/logout')return;
- if(path.startsWith('/api/v1/publisher/')&&req.user?.role!=='seller')return reply.code(403).send({error:'Seller role required'});
- if(req.user?.role==='seller'&&!path.startsWith('/api/v1/publisher/'))return reply.code(403).send({error:'Seller accounts may only access seller portal resources'});
- if(req.user?.role==='viewer'&&!['GET','HEAD'].includes(req.method))return reply.code(403).send({error:'Insufficient role'});
- if(path.startsWith('/api/v1/mcp/') && !path.includes('/tools/') && !path.includes('/approvals') && !(req.method==='GET' && canReadMcpRegistry(req.user?.role)) && !['owner','admin'].includes(req.user?.role))return reply.code(403).send({error:'Admin role required for MCP management'});
- if(path.includes('/approvals') && !['owner','admin'].includes(req.user?.role))return reply.code(403).send({error:'Admin role required to review approvals'});
- if(path.startsWith('/api/v1/campaigns/') && path.endsWith('/review') && !['owner','admin'].includes(req.user?.role))return reply.code(403).send({error:'Admin role required to review campaigns'});
- if(path.startsWith('/api/v1/marketing/channels') && req.method !== 'GET' && !['owner','admin'].includes(req.user?.role))return reply.code(403).send({error:'Admin role required to manage channel authorization'});
+ const denial=roleAccessDenial({role:req.user?.role,method:req.method,path,canReadRegistry:canReadMcpRegistry(req.user?.role)});
+ if(denial)return reply.code(403).send({error:denial});
 });
 app.post('/api/v1/auth/login',{config:{rateLimit:{max:5,timeWindow:'15 minutes'}},schema:{body:{type:'object',additionalProperties:false,required:['email','password'],properties:{email:{type:'string',format:'email',maxLength:254},password:{type:'string',minLength:1,maxLength:256}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is not configured'});
