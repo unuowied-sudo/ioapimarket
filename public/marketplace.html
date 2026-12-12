@@ -80,10 +80,56 @@ footer{border-color:#27272a;color:#71717a;padding:22px clamp(15px,4vw,56px)}
 @media(max-width:760px){header{padding:12px 15px}main{padding:18px 14px 42px}.hero,.detail,.auth{grid-template-columns:1fr}.hero{padding:22px 0 24px;gap:10px}.filters{grid-template-columns:1fr 1fr}.filters input{grid-column:1/-1}.filters button{grid-column:1/-1}.form-grid{grid-template-columns:1fr}.form-grid .wide{grid-column:auto}.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.api-card{padding:14px;min-height:215px}.panel{padding:15px}.section-title{margin:23px 0 10px}}
 @media(max-width:420px){.grid{grid-template-columns:1fr}.api-card{min-height:unset}.card-bottom{margin-top:16px}}
 
+
+/* PRIMARY PRESET: Pure Daylight. Obsidian remains available as the alternate theme. */
+:root{color-scheme:light;--bg:#fafafa;--panel:#fff;--panel2:#f7f7f8;--line:#e4e4e7;--muted:#71717a;--text:#09090b;--accent:#315fcb;--good:#0b9870;--warn:#946b20}
+html,body{background:#fafafa;color:#09090b}
+body{background:#fafafa;font-family:"Geist","Inter",ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+header{background:rgba(255,255,255,.94);border-color:#e4e4e7}
+.brand span,.eyebrow,a{color:#315fcb}
+.muted,.small,.meta{color:#71717a}
+.panel,.api-card{background:#fff;border:1px solid #e4e4e7;box-shadow:0 1px 2px rgba(9,9,11,.035)}
+.api-card:hover{border-color:rgba(49,95,203,.45);box-shadow:0 10px 28px rgba(9,9,11,.08)}
+.api-card h3{color:#09090b}
+.tag{background:#eff4ff;border-color:#dbe6ff;color:#315fcb}
+.price{color:#09090b}
+button,input,select,textarea{background:#fff;color:#09090b;border-color:#d4d4d8}
+input::placeholder,textarea::placeholder{color:#a1a1aa}
+input:focus,select:focus,textarea:focus{border-color:#315fcb;box-shadow:0 0 0 3px rgba(49,95,203,.12)}
+button{background:#315fcb;border-color:#315fcb;color:#fff}
+button:hover{background:#244fae;border-color:#244fae}
+button.secondary,.tabs button.secondary{background:#fff;color:#27272a;border-color:#d4d4d8}
+button.secondary:hover,.tabs button.secondary:hover{background:#f4f4f5}
+.tabs button.active{background:#315fcb;color:#fff;border-color:#315fcb}
+label{color:#52525b}
+.review{background:#fafafa;border-color:#e4e4e7}
+.empty{border-color:#d4d4d8;color:#71717a}
+#notice{background:#fff;color:#18181b;border-color:#e4e4e7;box-shadow:0 12px 35px rgba(9,9,11,.12)}
+footer{border-color:#e4e4e7;color:#71717a}
+.theme-toggle{display:inline-flex;align-items:center;gap:7px;width:auto;white-space:nowrap}
+html[data-theme="dark"]{color-scheme:dark;--bg:#09090b;--panel:#121215;--panel2:#17171b;--line:#27272a;--muted:#a1a1aa;--text:#fafafa;--accent:#10b981;--good:#10b981;--warn:#fbbf24}
+html[data-theme="dark"],html[data-theme="dark"] body{background:radial-gradient(ellipse at 50% -25%,rgba(16,185,129,.10),transparent 50%),#09090b;color:#fafafa}
+html[data-theme="dark"] header{background:rgba(9,9,11,.88);border-color:#3f3f46}
+html[data-theme="dark"] .brand span,html[data-theme="dark"] .eyebrow,html[data-theme="dark"] a{color:#6ee7b7}
+html[data-theme="dark"] .muted,html[data-theme="dark"] .small,html[data-theme="dark"] .meta{color:#a1a1aa}
+html[data-theme="dark"] .panel,html[data-theme="dark"] .api-card{background:linear-gradient(145deg,#18181b,#121215);border-color:#27272a;box-shadow:0 8px 32px rgba(0,0,0,.16)}
+html[data-theme="dark"] .api-card h3,html[data-theme="dark"] .price{color:#fafafa}
+html[data-theme="dark"] .tag{background:rgba(16,185,129,.08);border-color:rgba(16,185,129,.25);color:#6ee7b7}
+html[data-theme="dark"] button,html[data-theme="dark"] input,html[data-theme="dark"] select,html[data-theme="dark"] textarea{background:#0c0c0f;color:#fafafa;border-color:#303036}
+html[data-theme="dark"] button{background:#10b981;border-color:#10b981;color:#04130e}
+html[data-theme="dark"] button.secondary,html[data-theme="dark"] .tabs button.secondary{background:#1b1b20;color:#e4e4e7;border-color:#35353b}
+html[data-theme="dark"] .tabs button.active{background:#10b981;color:#04130e;border-color:#10b981}
+html[data-theme="dark"] label{color:#a1a1aa}
+html[data-theme="dark"] .review{background:#101014;border-color:#2c2c32}
+html[data-theme="dark"] .empty{border-color:#3f3f46;color:#a1a1aa}
+html[data-theme="dark"] #notice{background:#17171b;color:#f4f4f5;border-color:#3f3f46}
+html[data-theme="dark"] footer{border-color:#27272a;color:#71717a}
+@media(max-width:760px){.theme-toggle{padding:7px 9px;font-size:11px}}
+
 </style>
 </head>
 <body>
-<header><div class="brand">IO <span>API</span> MARKET</div><div class="row"><span id="auth-state" class="tag">Guest browsing</span><button id="logout" class="secondary hidden">Sign out</button></div></header>
+<header><div class="brand">IO <span>API</span> MARKET</div><div class="row"><span id="auth-state" class="tag">Guest browsing</span><button type="button" class="secondary theme-toggle" id="theme-toggle" aria-label="Switch color theme">☾ Dark mode</button><button id="logout" class="secondary hidden">Sign out</button></div></header>
 <main>
 <section class="hero">
  <div><div class="eyebrow">Developer API marketplace</div><h1>Discover APIs.<br>Build without limits.</h1><p class="muted">Browse reviewed APIs, compare pricing, explore usage popularity and read verified buyer reviews. Connect your purchase to your own API key or AI agent workflow.</p></div>
