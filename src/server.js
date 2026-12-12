@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { roleAccessDenial } from './authz.js';
+import { getRuntimeConfig } from './config.js';
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
@@ -27,15 +28,27 @@ import { calculateRevenueSplit, subscriptionExpiry } from './marketplace/purchas
 import { verifyLemonSqueezyWebhook, verifyWiseWebhook, providerWebhookPayloadHash, settlementEventIdentity } from './integrations/settlement-webhooks.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const app = Fastify({ logger: { level: process.env.LOG_LEVEL || 'info' }, bodyLimit: 256 * 1024, trustProxy: process.env.TRUST_PROXY === 'true' });
-const port = Number.parseInt(process.env.PORT || '3000', 10);
-const host = process.env.HOST || '127.0.0.1';
-
-const origins = (process.env.CORS_ORIGINS || '').split(',').map(x => x.trim()).filter(Boolean);
+const runtimeConfig = getRuntimeConfig(process.env);
+const app = Fastify({
+ logger: {
+  level: process.env.LOG_LEVEL || 'info',
+  redact: {
+   paths: ['req.headers.authorization','req.headers.cookie','req.headers.x-callback-token',
+    'req.headers.x-platform-signature','req.body.password','req.body.token','req.body.apiKey',
+    'req.body.secret','req.body.webhookSecret'],
+   censor: '[REDACTED]'
+  }
+ },
+ bodyLimit: 256 * 1024,
+ trustProxy: runtimeConfig.trustProxyHops
+});
+const port = runtimeConfig.port;
+const host = runtimeConfig.host;
+const origins = runtimeConfig.origins;
 const runtime = new McpRuntime({ logger: app.log });
 
 await app.register(rawBody, { field:'rawBody', global:false, encoding:'utf8', runFirst:true });
-await app.register(helmet, { contentSecurityPolicy: { directives: { defaultSrc: ["'self'"], scriptSrc: ["'self'"], styleSrc: ["'self'", "'unsafe-inline'"], imgSrc: ["'self'", 'data:', 'https:'], connectSrc: ["'self'"], objectSrc: ["'none'"], baseUri: ["'self'"], frameAncestors: ["'none'"] } } });
+await app.register(helmet, { hsts: runtimeConfig.production ? { maxAge: 31536000, includeSubDomains: true, preload: false } : false, contentSecurityPolicy: { directives: { defaultSrc: ["'self'"], scriptSrc: ["'self'"], styleSrc: ["'self'", "'unsafe-inline'"], imgSrc: ["'self'", 'data:', 'https:'], connectSrc: ["'self'"], objectSrc: ["'none'"], baseUri: ["'self'"], frameAncestors: ["'none'"] } } });
 await app.register(cors, { origin(origin, cb) { if (!origin || origins.includes(origin)) return cb(null, true); cb(new Error('Origin not allowed'), false); }, methods: ['GET','POST','PUT','PATCH','DELETE'], allowedHeaders: ['Authorization','Content-Type','MCP-Protocol-Version','Last-Event-ID','Accept'] });
 await app.register(rateLimit, { max: 120, timeWindow: '1 minute' });
 await app.register(fastifyStatic, { root: path.resolve(here, '../public'), prefix: '/' });
@@ -81,10 +94,16 @@ app.post('/api/v1/admin/sellers',{schema:{body:{type:'object',additionalProperti
 });
 app.get('/api/v1/auth/me',async req=>({user:req.user}));
 app.post('/api/v1/auth/logout',async(req)=>{const m=/^Bearer\s+([A-Za-z0-9_-]{32,})$/i.exec(req.headers.authorization||'');if(m)await pool.query('DELETE FROM admin_sessions WHERE token_hash=$1',[hashToken(m[1])]);return{success:true};});
-app.get('/health', async () => {
-  let database = 'not-configured';
-  if (pool) { try { await pool.query('SELECT 1'); database = 'ok'; } catch { database = 'error'; } }
-  return { status: database === 'error' ? 'degraded' : 'ok', database, service: 'ioapimarket-api', timestamp: new Date().toISOString() };
+app.get('/health', async () => ({ status:'ok', service:'ioapimarket-api', timestamp:new Date().toISOString() }));
+app.get('/health/ready', async (req,reply) => {
+ if (!pool) return reply.code(503).send({status:'not_ready',reason:'database_not_configured'});
+ try {
+  await pool.query('SELECT 1');
+  return {status:'ready',database:'ok',service:'ioapimarket-api',timestamp:new Date().toISOString()};
+ } catch (error) {
+  req.log.error({err:error},'Readiness check failed');
+  return reply.code(503).send({status:'not_ready',reason:'database_unavailable'});
+ }
 });
 // Public API marketplace discovery. Only approved/published listings are visible.
 
@@ -1415,6 +1434,27 @@ app.post('/api/v1/integrations/settlements/wise-business/webhook',{config:{rawBo
 app.setNotFoundHandler((req,reply)=>req.url.startsWith('/api/')?reply.code(404).send({error:'Not found'}):reply.code(404).type('text/plain').send('Not found'));
 app.addHook('onClose', async()=>{ await runtime.closeAll(); if(pool) await pool.end(); });
 try {
-  if (pool) { await initDatabase(); const email=process.env.BOOTSTRAP_ADMIN_EMAIL,password=process.env.BOOTSTRAP_ADMIN_PASSWORD; if(email&&password){ const n=Number((await pool.query('SELECT count(*)::int AS n FROM admin_users')).rows[0].n); if(n===0)await pool.query("INSERT INTO admin_users(email,password_hash,role) VALUES(lower($1),$2,'owner')",[email,await hashPassword(password)]); } const saved=(await pool.query("SELECT id,name,transport,endpoint,secret_ref AS \"secretEnv\",enabled,status,created_at AS \"createdAt\" FROM mcp_connections WHERE transport='streamable-http' AND endpoint IS NOT NULL")).rows; for (const row of saved) { try { runtime.register({...row,secretEnv:row.secretEnv,enabled:false,status:'registered'}); } catch {} } }
+  if (pool) {
+    await initDatabase();
+    const email=process.env.BOOTSTRAP_ADMIN_EMAIL,password=process.env.BOOTSTRAP_ADMIN_PASSWORD;
+    const existingAdmins=Number((await pool.query('SELECT count(*)::int AS n FROM admin_users')).rows[0].n);
+    if(existingAdmins===0&&email&&password) {
+      await pool.query("INSERT INTO admin_users(email,password_hash,role) VALUES(lower($1),$2,'owner')",[email,await hashPassword(password)]);
+    }
+    const adminCount=Number((await pool.query('SELECT count(*)::int AS n FROM admin_users WHERE is_active=true')).rows[0].n);
+    if(runtimeConfig.production&&adminCount===0)throw new Error('Production startup blocked: create an active owner/admin identity before release.');
+    const saved=(await pool.query("SELECT id,name,transport,endpoint,secret_ref AS \"secretEnv\",enabled,status,created_at AS \"createdAt\" FROM mcp_connections WHERE transport='streamable-http' AND endpoint IS NOT NULL")).rows;
+    for (const row of saved) { try { runtime.register({...row,secretEnv:row.secretEnv,enabled:false,status:'registered'}); } catch {} }
+  } else if(runtimeConfig.production) {
+    throw new Error('Production startup blocked: DATABASE_URL is required.');
+  }
   await app.listen({ port, host });
 } catch (error) { app.log.error(error); process.exit(1); }
+
+for (const signal of ['SIGINT','SIGTERM']) {
+ process.once(signal, async () => {
+  app.log.info({signal},'Graceful shutdown requested');
+  try { await app.close(); process.exit(0); }
+  catch (error) { app.log.error({err:error},'Graceful shutdown failed'); process.exit(1); }
+ });
+}

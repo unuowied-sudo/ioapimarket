@@ -27,6 +27,8 @@ jobs:
         run: |
           npm run check
           npm test
+      - name: Build production container
+        run: docker build --pull -t ioapimarket:ci .
       - name: Dependency vulnerability audit
         run: npm audit --audit-level=high
       - name: Build source release artifact

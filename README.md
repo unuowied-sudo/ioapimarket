@@ -18,12 +18,10 @@ MCP-first marketing operations platform for API products.
 cp .env.example .env
 npm install
 # Configure DATABASE_URL, BOOTSTRAP_ADMIN_EMAIL and BOOTSTRAP_ADMIN_PASSWORD.
-# Apply the base schema and migrations in order before starting the service.
-psql "$DATABASE_URL" -f sql/schema.sql
-psql "$DATABASE_URL" -f sql/migrations/002_mcp_registry_indexes.sql
-psql "$DATABASE_URL" -f sql/migrations/003_admin_sessions.sql
-psql "$DATABASE_URL" -f sql/migrations/004_mcp_tool_approvals.sql
-# Continue with migrations 005 through 011 in numeric order.
+# Preview and apply the numbered migration sequence on a fresh database.
+npm run db:migrate:dry-run
+npm run db:migrate
+# Existing databases without a migration ledger must be inventoried and baselined manually after backup.
 npm run check
 npm test
 npm run dev
@@ -73,9 +71,13 @@ This is a security baseline, not a claim of OWASP ASVS compliance or a guarantee
 - Configure protected branches and require the security workflow to pass before merge. The repository's branch protection must be enabled in GitHub settings.
 - Verify the GitHub artifact attestation for every release artifact before deployment. A successful workflow is not, by itself, proof of ASVS compliance.
 
+## Production readiness
+
+See [`docs/PRODUCTION-READINESS.md`](docs/PRODUCTION-READINESS.md) for production environment requirements, database release sequencing, provider boundaries and the explicit NO-GO checklist. Production startup requires PostgreSQL TLS, HTTPS CORS origins, a valid HTTPS public URL and an active owner/admin account.
+
 ## CI
 
-The workflow at `.github/workflows/security-baseline.yml` runs syntax checks across the server/security modules, tests, `npm audit --audit-level=high`, builds a source archive and generates a GitHub build-provenance attestation.
+The workflow at `.github/workflows/security-baseline.yml` runs syntax checks, unit tests, Chromium desktop/mobile portal smoke tests and `npm audit --audit-level=high`. Build provenance is generated only after a successful push to `main`; pull-request jobs do not receive attestation write permissions.
 
 
 ## Campaign management (first feature module)
