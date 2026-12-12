@@ -50,7 +50,7 @@ This migration establishes data structures only. API routes, UI, provider integr
 
 The popularity metric reads `api_listing_usage_daily`. It is not a live usage counter until the API gateway records successful calls, unique buyers and revenue into this table. Reviews currently use the platform's authenticated account identity; before opening buyer reviews publicly, implement a dedicated marketplace-customer identity and verified-purchase entitlement so staff/admin accounts cannot masquerade as customers and only genuine buyers can review.
 
-Apply migration `011_storefront_discovery_reviews.sql` after migration 010.
+Apply migration `011_storefront_discovery_reviews.sql` after migration 010, then migration `012_purchase_entitlement_integrity.sql`.
 
 
 ## Buyer accounts, verified reviews and API metering
@@ -58,6 +58,7 @@ Apply migration `011_storefront_discovery_reviews.sql` after migration 010.
 Buyer identities are separate from admin/operator accounts:
 - POST /api/v1/customers/register creates a marketplace customer (password minimum 14 characters) and returns a 30-day bearer session.
 - POST /api/v1/customers/login authenticates a marketplace customer.
+- POST /api/v1/customers/logout revokes the current customer bearer session.
 - POST /api/v1/storefront/apis/:slug/reviews requires a customer bearer token and an active entitlement linked to an order whose payment status is paid. An admin account cannot submit a buyer review.
 - Public review reads use api_customer_reviews; internal API security decisions remain in api_listing_reviews.
 
@@ -72,4 +73,4 @@ Trusted API gateway metering:
 - Events are idempotent by event ID; duplicate deliveries do not inflate counts. Buyer fingerprints must be keyed/pseudonymized by the gateway and must never contain raw email, IP address, API key or payment identifiers.
 - Popularity is computed from successful gateway calls in the rolling 30-day window. A signed event is trusted only if the secret is protected and the reporting gateway is the only holder.
 
-This stage creates the customer identity, entitlement and usage event foundations. A real checkout/payment webhook integration, email verification, customer session revocation endpoint, order management UI, and automated refund reconciliation remain required before opening paid buyer accounts to the public. The schema alone does not prove a payment was collected.
+This stage creates the customer identity, entitlement and usage event foundations. A real checkout/payment webhook integration, email verification, customer session revocation endpoint, order management UI, and automated refund reconciliation remain required before opening paid buyer accounts to the public. Migration 012 adds database triggers that only allow entitlements to be granted against a paid order item belonging to the same customer and API listing, and automatically revoke active entitlements when an order is refunded, failed or cancelled. The schema alone does not prove a payment was collected.
