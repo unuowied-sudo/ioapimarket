@@ -274,6 +274,9 @@ html[data-theme="dark"] .mcp-key-item{border-color:#303036}
 .mcp-endpoint-row button{flex:none;padding:6px 9px;font-size:10px}
 @media(max-width:560px){.mcp-endpoint-row{align-items:flex-start;flex-direction:column}.mcp-endpoint-row button{width:100%}}
 
+
+#plan-select{box-sizing:border-box;max-width:100%;padding:9px;border:1px solid #d4d4d8;border-radius:8px;background:#fff;color:#18181b;font-size:12px}
+html[data-theme="dark"] #plan-select{background:#17171b;border-color:#303036;color:#f4f4f5}
 </style>
 </head>
 <body>
@@ -357,7 +360,7 @@ html[data-theme="dark"] .mcp-key-item{border-color:#303036}
    <div class="section-title"><strong>Buyer reviews</strong><span id="detail-rating" class="stars"></span></div><div id="reviews" class="stack"></div>
    <form id="review-form" class="panel hidden"><strong>Write a verified-purchase review</strong><div class="form-grid"><div><label>Rating</label><select id="review-rating"><option value="5">5 — Excellent</option><option value="4">4 — Good</option><option value="3">3 — Average</option><option value="2">2 — Poor</option><option value="1">1 — Bad</option></select></div><div><label>Title</label><input id="review-title" minlength="3" maxlength="120" required></div><div class="wide"><label>Review</label><textarea id="review-body" minlength="10" maxlength="3000" required></textarea></div><div class="wide"><button>Submit review</button></div></div></form>
   </div>
-  <aside class="panel"><div class="muted small">Pricing</div><div id="detail-price" style="font-size:24px;font-weight:800;margin:6px 0"></div><div id="detail-pricing-note" class="muted small"></div><button id="buy-api" style="width:100%;margin-top:16px">Purchase API</button><p class="muted small" id="buy-note">Sign in to purchase. Subscription purchases use your matching IDR or USD wallet balance.</p></aside>
+  <aside class="panel"><div class="muted small">Choose a package</div><label for="plan-select" class="small">Plan and billing cycle</label><select id="plan-select" style="width:100%;margin-top:5px"></select><div id="detail-price" style="font-size:24px;font-weight:800;margin:10px 0 6px"></div><div id="detail-pricing-note" class="muted small"></div><button id="buy-api" style="width:100%;margin-top:16px">Purchase API</button><p class="muted small" id="buy-note">Sign in to purchase. Subscription purchases use your matching IDR or USD wallet balance.</p></aside>
  </div>
 </section>
 <div id="notice" role="status"></div>
