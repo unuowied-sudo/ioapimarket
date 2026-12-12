@@ -169,7 +169,6 @@ app.post('/mcp/v1',async(req,reply)=>{
    if(result?.isError)outcome='failure';
   } catch(error) {outcome='failure';result={isError:true,content:[{type:'text',text:'Upstream tool call failed: '+String(error.message||'unknown error').slice(0,300)}]};}
   const duration=Math.max(0,Date.now()-started);
-  const duration=Math.max(0,Date.now()-started);
   await pool.query("UPDATE marketplace_buyer_tool_usage SET outcome=$1,duration_ms=$2 WHERE id=$3",[outcome,duration,usageId]);
   const fingerprint='sha256:'+createHmac('sha256',process.env.MARKETPLACE_METERING_SECRET).update(key.customer_id).digest('hex');
   if(outcome==='failure')await pool.query("UPDATE api_purchase_entitlements SET calls_used=GREATEST(calls_used-1,0) WHERE id=$1",[entitlementId]);
