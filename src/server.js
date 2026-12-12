@@ -784,12 +784,19 @@ app.get('/api/v1/storefront/apis', async (req, reply) => {
  const limit=Math.min(Math.max(Number.parseInt(req.query.limit||'24',10)||24,1),100);
  const offset=Math.max(Number.parseInt(req.query.offset||'0',10)||0,0);
  const {rows}=await pool.query(`SELECT l.id,l.slug,l.name,l.category,l.description,l.use_cases,l.icon_url,
-  p.model AS pricing_model,p.currency,p.unit_amount_minor,p.billing_interval,p.included_calls,p.price_per_call_minor,p.free_calls,
+  COALESCE(CASE WHEN pl.charge_model='per_skill' THEN 'subscription' WHEN pl.charge_model='per_call' THEN 'pay_as_you_go' END,p.model) AS pricing_model,
+  COALESCE(pl.currency,p.currency) AS currency,COALESCE(pl.price_minor,p.unit_amount_minor) AS unit_amount_minor,
+  COALESCE(pl.billing_interval,p.billing_interval) AS billing_interval,COALESCE(pl.included_calls,p.included_calls) AS included_calls,
+  COALESCE(pl.per_call_price_minor,p.price_per_call_minor) AS price_per_call_minor,p.free_calls,
+  pl.tier AS plan_tier,pl.charge_model,
   COALESCE(u.usage_count,0)::bigint AS usage_count,COALESCE(r.average_rating,0)::numeric(3,2) AS average_rating,
   COALESCE(r.review_count,0)::int AS review_count,l.published_at
   FROM api_listings l
   LEFT JOIN LATERAL (SELECT model,currency,unit_amount_minor,billing_interval,included_calls,price_per_call_minor,free_calls
    FROM api_listing_pricing WHERE listing_id=l.id AND is_active=true ORDER BY created_at DESC LIMIT 1) p ON true
+  LEFT JOIN LATERAL (SELECT tier,charge_model,currency,billing_interval,price_minor,included_calls,per_call_price_minor
+   FROM api_listing_plans WHERE listing_id=l.id AND is_active=true
+   ORDER BY CASE tier WHEN 'basic' THEN 1 WHEN 'plus' THEN 2 ELSE 3 END,billing_interval='month' DESC LIMIT 1) pl ON true
   LEFT JOIN (SELECT listing_id,sum(successful_calls)::bigint AS usage_count FROM api_listing_usage_daily
    WHERE usage_date >= current_date-30 GROUP BY listing_id) u ON u.listing_id=l.id
   LEFT JOIN (SELECT listing_id,avg(rating)::numeric(3,2) AS average_rating,count(*)::int AS review_count
