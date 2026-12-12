@@ -145,12 +145,8 @@ html[data-theme="dark"] .portal-nav a:hover{background:#10231d;color:#6ee7b7}
 </section>
 <section class="panel" id="auth-panel">
  <div class="row"><strong>Buyer account</strong><span class="tag">Customer access</span></div>
- <div class="auth">
-  <form id="login-form"><h3>Sign in</h3><label>Email</label><input id="login-email" type="email" required autocomplete="username"><label>Password</label><input id="login-password" type="password" required autocomplete="current-password"><div style="margin-top:12px"><button>Sign in</button></div></form>
-  <form id="register-form"><h3>Create account</h3><label>Display name</label><input id="register-name" required minlength="2" maxlength="80"><label>Email</label><input id="register-email" type="email" required><label>Password (14+ characters)</label><input id="register-password" type="password" required minlength="14" maxlength="256"><div style="margin-top:12px"><button class="secondary">Create account</button></div></form>
- </div>
- <p class="muted small">Your customer session is held in memory for this browser tab. Sign in again after refreshing the page.</p>
-</section>
+ <div class="panel" style="margin-top:14px"><p class="muted small">Secure sign-in with your Google account. Buyer access is assigned automatically.</p><a href="/api/v1/auth/google/buyer/start"><button type="button">Continue with Google</button></a></div>
+ </section>
 <section class="panel hidden" id="buyer-panel">
  <div class="row"><div><strong>Buyer workspace</strong><div class="muted small" id="buyer-email"></div></div><button id="refresh-buyer" class="secondary">Refresh wallet & orders</button></div>
  <div class="grid">
