@@ -48,7 +48,7 @@ export async function verifyGoogleIdToken(idToken,{clientId,expectedNonce,fetchI
     if(!Array.isArray(data.keys)) throw new Error('Invalid Google signing-key response');
     jwksCache=data.keys;
     const cacheControl=response.headers?.get?.('cache-control')||'';
-    const maxAge=Number(/max-age=(\\d+)/i.exec(cacheControl)?.[1]||3600);
+    const maxAge=Number(/max-age=(\d+)/i.exec(cacheControl)?.[1]||3600);
     jwksCacheUntil=now+Math.min(Math.max(maxAge,60),86400)*1000;
   }
   const jwk=jwksCache.find(key=>key.kid===header.kid&&key.kty==='RSA'&&(!key.use||key.use==='sig'));
