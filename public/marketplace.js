@@ -1,11 +1,12 @@
 let customerToken=null,customer=null,currentListing=null,activeTab='browse';
+function cookieValue(name){const row=document.cookie.split('; ').find(x=>x.startsWith(name+'='));return row?decodeURIComponent(row.slice(name.length+1)):'';}
 const $=id=>document.getElementById(id);
 function escapeHtml(value){return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function notice(message){$('notice').textContent=message;$('notice').style.display='block';clearTimeout(notice.timer);notice.timer=setTimeout(()=>$('notice').style.display='none',6500);}
 async function api(path,options={}) {
  const headers={'Content-Type':'application/json',...(options.headers||{})};
- if(customerToken)headers.Authorization='Bearer '+customerToken;
- const response=await fetch(path,{...options,headers});
+ const csrf=cookieValue('iom_csrf');if(csrf&&options.method&&options.method!=='GET')headers['x-csrf-token']=csrf;
+ const response=await fetch(path,{...options,headers,credentials:'same-origin'});
  const body=await response.json().catch(()=>({}));
  if(!response.ok)throw new Error(body.error||'Request failed ('+response.status+')');
  return body;
@@ -60,7 +61,7 @@ async function openDetail(slug){
  }catch(error){notice(error.message);}
 }
 function setCustomer(data){
- customerToken=data.token;customer=data.customer;
+ customerToken='cookie';customer=data.customer;
 
  $('auth-panel').classList.add('hidden');$('buyer-panel').classList.remove('hidden');$('logout').classList.remove('hidden');
  if(currentListing){$('buy-note').textContent='Signed in as '+customer.email+'.';$('review-form').classList.remove('hidden');}
@@ -86,14 +87,7 @@ $('tab-browse').addEventListener('click',()=>loadBrowse().catch(e=>notice(e.mess
 $('tab-popular').addEventListener('click',()=>loadPopular().catch(e=>notice(e.message)));
 $('api-grid').addEventListener('click',e=>{const b=e.target.closest('[data-open]');if(b)openDetail(b.dataset.open);});
 $('close-detail').addEventListener('click',()=>{$('detail-panel').classList.add('hidden');currentListing=null;});
-$('login-form').addEventListener('submit',async e=>{
- e.preventDefault();try{const data=await api('/api/v1/customers/login',{method:'POST',body:JSON.stringify({email:$('login-email').value,password:$('login-password').value})});setCustomer(data);notice('Signed in successfully.');}
- catch(error){notice(error.message);}
-});
-$('register-form').addEventListener('submit',async e=>{
- e.preventDefault();try{const data=await api('/api/v1/customers/register',{method:'POST',body:JSON.stringify({email:$('register-email').value,password:$('register-password').value,displayName:$('register-name').value})});setCustomer(data);notice('Account created. Welcome to IO API Market.');}
- catch(error){notice(error.message);}
-});
+async function restoreBuyer(){try{const data=await api('/api/v1/customers/me');setCustomer(data);}catch{customerToken=null;customer=null;}}
 $('logout').addEventListener('click',async()=>{
  try{await api('/api/v1/customers/logout',{method:'POST',body:'{}'});}catch{}
  customerToken=null;customer=null;$('auth-panel').classList.remove('hidden');$('buyer-panel').classList.add('hidden');$('logout').classList.add('hidden');$('review-form').classList.add('hidden');if(currentListing)$('buy-note').textContent='Sign in to purchase or activate an API.';
@@ -116,6 +110,7 @@ $('review-form').addEventListener('submit',async e=>{
  }catch(error){notice(error.message);}
 });
 Promise.all([loadCategories(),loadListings()]).catch(e=>notice(e.message));
+const params=new URLSearchParams(location.search);if(params.get('login')==='success'){history.replaceState({},'',location.pathname);notice('Google sign-in successful.');}restoreBuyer();
 
 
 /* Shared theme preference: Pure Daylight by default, Obsidian optional. */
