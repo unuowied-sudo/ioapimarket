@@ -33,3 +33,22 @@ test('buyer MCP tool arguments reject unknown and missing fields',()=>{
  assert.equal(validateOpenApiToolArgs(tool,{units:'metric'}).ok,false);
  assert.equal(validateOpenApiToolArgs(tool,{city:'Jakarta',unexpected:true}).ok,false);
 });
+
+test('buyer MCP arguments enforce JSON schema types, enums, ranges and nested properties',()=>{
+ const tool={inputSchema:{type:'object',additionalProperties:false,required:['city','days'],properties:{
+  city:{type:'string',minLength:2,maxLength:40,enum:['Jakarta','Bandung']},
+  days:{type:'integer',minimum:1,maximum:7},
+  options:{type:'object',additionalProperties:false,properties:{units:{type:'string',enum:['metric','imperial']}}}
+ }}};
+ assert.equal(validateOpenApiToolArgs(tool,{city:'Jakarta',days:3,options:{units:'metric'}}).ok,true);
+ assert.equal(validateOpenApiToolArgs(tool,{city:'Jakarta',days:'3'}).ok,false);
+ assert.equal(validateOpenApiToolArgs(tool,{city:'Surabaya',days:3}).ok,false);
+ assert.equal(validateOpenApiToolArgs(tool,{city:'Jakarta',days:8}).ok,false);
+ assert.equal(validateOpenApiToolArgs(tool,{city:'Jakarta',days:3,extra:true}).ok,false);
+ assert.equal(validateOpenApiToolArgs(tool,{city:'Jakarta',days:3,options:{admin:true}}).ok,false);
+});
+
+test('buyer MCP schema validation fails closed on unsupported validation keywords',()=>{
+ const tool={inputSchema:{type:'object',properties:{value:{type:'string',pattern:'^(a+)+$'}}}};
+ assert.equal(validateOpenApiToolArgs(tool,{value:'aaaa'}).ok,false);
+});
