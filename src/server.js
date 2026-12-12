@@ -204,7 +204,7 @@ async function buyerTools(customerId,req) {
    const server=(await pool.query("SELECT id,status,endpoint,secret_ref,auth_type,credential_ciphertext,credential_nonce,credential_tag,credential_version FROM seller_mcp_servers WHERE id=$1",[listing.seller_mcp_server_id])).rows[0];
    const connectionId='seller-mcp:'+server?.id;
    if(!server||server.status!=='approved'){
-    if(server?.id)await runtime.disconnect(connectionId);
+    if(server?.id)await runtime.deactivate(connectionId);
     continue;
    }
    let authToken=null;
@@ -720,7 +720,7 @@ app.post('/api/v1/admin/seller-mcp-servers/:id/review',{schema:{body:{type:'obje
  if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin review required'});
  const result=await pool.query("UPDATE seller_mcp_servers SET status=$1,updated_at=now() WHERE id=$2 RETURNING id,status",[req.body.decision,req.params.id]);
  if(!result.rowCount)return reply.code(404).send({error:'Seller MCP server not found'});
- if(req.body.decision!=='approved')await runtime.disconnect('seller-mcp:'+req.params.id);
+ if(req.body.decision!=='approved')await runtime.deactivate('seller-mcp:'+req.params.id);
  await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'seller_mcp.reviewed','seller_mcp_server',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({decision:req.body.decision,notes:req.body.notes||null})]);
  return result.rows[0];
 });
@@ -773,7 +773,7 @@ app.post('/api/v1/publisher/mcp-servers/:id/test',async(req,reply)=>{
    try{authToken=decryptMcpCredential({ciphertext:server.credential_ciphertext,nonce:server.credential_nonce,tag:server.credential_tag,version:server.credential_version});}
    catch(error){req.log.error({err:error,serverId:server.id},'MCP credential decryption failed');return reply.code(503).send({error:'MCP credential vault cannot decrypt this connection'});}
   }
-  runtime.register({id:connectionId,name:server.name,transport:'streamable-http',endpoint:server.endpoint,secretEnv:server.secret_ref,authToken});
+  await runtime.sync({id:connectionId,name:server.name,transport:'streamable-http',endpoint:server.endpoint,secretEnv:server.secret_ref,authToken});
   const connected=await runtime.connect(connectionId);
   await pool.query("UPDATE seller_mcp_servers SET discovered_tools=$1::jsonb,last_connected_at=now(),last_error_code=NULL,updated_at=now() WHERE id=$2",[JSON.stringify(connected.tools),server.id]);
   return {status:'connected',toolCount:connected.tools.length,tools:connected.tools};
