@@ -1277,24 +1277,25 @@ app.post('/api/v1/admin/payouts/:id/review',{schema:{body:{type:'object',additio
   await client.query('COMMIT');return {id:payout.id,status:req.body.decision==='approve'?'approved':'cancelled'};
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
-app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additionalProperties:false,required:['status','providerReference'],properties:{status:{type:'string',enum:['paid','failed']},providerReference:{type:'string',minLength:3,maxLength:200},failureCode:{type:'string',maxLength:80}}}}},async(req,reply)=>{
+app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additionalProperties:false,required:['status','providerReference','evidenceReference'],properties:{status:{type:'string',enum:['paid','failed']},providerReference:{type:'string',minLength:3,maxLength:200},evidenceReference:{type:'string',minLength:8,maxLength:500},failureCode:{type:'string',maxLength:80}}}}},async(req,reply)=>{
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
  const client=await pool.connect();
  try{
   await client.query('BEGIN');
   const payout=(await client.query("SELECT * FROM marketplace_payout_requests WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
   if(!payout||payout.status!=='approved'){await client.query('ROLLBACK');return reply.code(409).send({error:'Only approved payouts can be settled'});}
+  if(payout.reviewed_by===req.user.id){await client.query('ROLLBACK');return reply.code(403).send({error:'A different administrator must settle a payout approved by another administrator'});}
   const clearingId=await ensureBillingAccount(client,{type:'payout_clearing',currency:payout.currency,normalBalance:'credit'});
   if(req.body.status==='paid'){
    const cashId=await ensureBillingAccount(client,{type:'psp_clearing',currency:payout.currency,normalBalance:'debit'});
    await postBalancedTransaction(client,{idempotencyKey:'payout-paid:'+payout.id,source:payout.beneficiary_type==='owner'?'owner_payout':'seller_payout',description:'Payout settled '+payout.id,metadata:{providerReference:req.body.providerReference},createdBy:req.user.id,postings:[{accountId:clearingId,debit:payout.amount_minor},{accountId:cashId,credit:payout.amount_minor}]});
-   await client.query("UPDATE marketplace_payout_requests SET status='paid',provider_reference=$1,processed_at=now() WHERE id=$2",[req.body.providerReference,payout.id]);
+   await client.query("UPDATE marketplace_payout_requests SET status='paid',provider_reference=$1,settlement_evidence_reference=$2,settled_by=$3,processed_at=now() WHERE id=$4",[req.body.providerReference,req.body.evidenceReference,req.user.id,payout.id]);
   }else{
    const accountId=await ensureBillingAccount(client,{type:payout.beneficiary_type==='owner'?'owner_payable':'seller_payable',ownerRef:payout.beneficiary_id,currency:payout.currency,normalBalance:'credit'});
    await postBalancedTransaction(client,{idempotencyKey:'payout-failed:'+payout.id,source:payout.beneficiary_type==='owner'?'owner_payout':'seller_payout',description:'Release failed payout '+payout.id,metadata:{failureCode:req.body.failureCode||'PAYOUT_FAILED'},createdBy:req.user.id,postings:[{accountId:clearingId,debit:payout.amount_minor},{accountId,credit:payout.amount_minor}]});
-   await client.query("UPDATE marketplace_payout_requests SET status='failed',failure_code=$1,processed_at=now() WHERE id=$2",[req.body.failureCode||'PAYOUT_FAILED',payout.id]);
+   await client.query("UPDATE marketplace_payout_requests SET status='failed',failure_code=$1,settlement_evidence_reference=$2,settled_by=$3,processed_at=now() WHERE id=$4",[req.body.failureCode||'PAYOUT_FAILED',req.body.evidenceReference,req.user.id,payout.id]);
   }
-  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_settled','payout_request',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({status:req.body.status,providerReference:req.body.providerReference})]);
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_settled','payout_request',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({status:req.body.status,providerReference:req.body.providerReference,evidenceReference:req.body.evidenceReference})]);
   await client.query('COMMIT');return {id:payout.id,status:req.body.status};
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
