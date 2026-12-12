@@ -22,6 +22,6 @@ test('uses Wise delivery UUID and stable Lemon Squeezy payload identity',()=>{
  const body={meta:{event_name:'order_created'},data:{id:'123'}};
  const hash=providerWebhookPayloadHash(JSON.stringify(body));
  assert.equal(settlementEventIdentity('wise_business',body,'delivery-uuid',hash),'delivery-uuid');
- assert.equal(settlementEventIdentity('lemon_squeezy',body,null,hash),'order_created:123:'+hash);
+ assert.equal(settlementEventIdentity('lemon_squeezy',body,null,hash),'order_created:123');
  assert.equal(settlementEventIdentity('lemon_squeezy',{},null,hash),null);
 });
