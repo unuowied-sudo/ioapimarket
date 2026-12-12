@@ -538,6 +538,9 @@ app.post('/mcp/v1',async(req,reply)=>{
  if(message.method==='tools/call') {
   const name=message.params?.name,args=message.params?.arguments||{};
   if(typeof name!=='string'||!args||typeof args!=='object'||Array.isArray(args))return {jsonrpc:'2.0',id,error:{code:-32602,message:'Invalid tool call parameters'}};
+  const idempotencyKey=String(req.headers['idempotency-key']||'').trim();
+  if(!/^[A-Za-z0-9._:-]{8,128}$/.test(idempotencyKey))return reply.code(400).send({error:'A valid Idempotency-Key header (8-128 safe characters) is required for billable MCP tool calls'});
+
   const tools=await buyerTools(key.customer_id,req),tool=tools.find(item=>item.name===name);
   const safeArgs=validateToolRequest(name,args);
   if(!safeArgs.ok)return {jsonrpc:'2.0',id,error:{code:-32602,message:safeArgs.error}};
@@ -546,9 +549,21 @@ app.post('/mcp/v1',async(req,reply)=>{
   const listingForLimits=tool.listing|| (await getBuyerEntitledListings(key.customer_id)).find(item=>item.id===tool.listingId);
   const limit=Number(listingForLimits?.rate_limit_per_minute||60);
   const entitlementId=tool.listing?.entitlement_id || listingForLimits?.entitlement_id;
-  const reservation=await pool.connect();let usageId,chargeContext=null;
+  const reservation=await pool.connect();let usageId,chargeContext=null,idempotencyRecordId=null;
+  const idempotencyHash=createHash('sha256').update(idempotencyKey).digest('hex');
+  const requestHash=createHash('sha256').update(JSON.stringify({customerId:key.customer_id,listingId:tool.listingId,toolName:name,args})).digest('hex');
   try {
    await reservation.query('BEGIN');
+   await reservation.query('SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))',[key.customer_id,'mcp-idem:'+key.id+':'+idempotencyHash]);
+   const prior=(await reservation.query("SELECT id,request_hash,status,response FROM marketplace_mcp_call_idempotency WHERE buyer_api_key_id=$1 AND key_hash=$2 FOR UPDATE",[key.id,idempotencyHash])).rows[0];
+   if(prior){
+    await reservation.query('ROLLBACK');
+    if(prior.request_hash!==requestHash)return {jsonrpc:'2.0',id,error:{code:-32600,message:'Idempotency-Key was already used with a different request'}};
+    if(prior.status==='completed')return prior.response;
+    return {jsonrpc:'2.0',id,error:{code:-32006,message:'A request with this Idempotency-Key is already processing or has an unknown upstream outcome. Do not retry with a new key until reconciled.'}};
+   }
+   const idem=(await reservation.query("INSERT INTO marketplace_mcp_call_idempotency(buyer_api_key_id,key_hash,request_hash,status) VALUES($1,$2,$3,'processing') RETURNING id",[key.id,idempotencyHash,requestHash])).rows[0];
+   idempotencyRecordId=idem.id;
    await reservation.query('SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))',[key.customer_id,tool.listingId]);
    const rate=(await reservation.query("SELECT count(*)::int AS n FROM marketplace_buyer_tool_usage WHERE customer_id=$1 AND listing_id=$2 AND occurred_at>now()-interval '1 minute'",[key.customer_id,tool.listingId])).rows[0].n;
    if(rate>=limit){await reservation.query('ROLLBACK');return {jsonrpc:'2.0',id,error:{code:-32005,message:'Marketplace rate limit exceeded for this Skill'}};}
@@ -575,6 +590,7 @@ app.post('/mcp/v1',async(req,reply)=>{
    }
    await reservation.query("UPDATE api_purchase_entitlements SET calls_used=calls_used+1 WHERE id=$1",[entitlementId]);
    await reservation.query("INSERT INTO marketplace_buyer_tool_usage(id,buyer_api_key_id,customer_id,listing_id,tool_name,outcome,duration_ms) VALUES($1,$2,$3,$4,$5,'pending',0)",[usageId,key.id,key.customer_id,tool.listingId,name]);
+   await reservation.query("UPDATE marketplace_mcp_call_idempotency SET usage_id=$1,updated_at=now() WHERE id=$2",[usageId,idempotencyRecordId]);
    if(chargeContext)await reservation.query(
     "INSERT INTO marketplace_call_refund_jobs(usage_id,entitlement_id,wallet_account_id,seller_account_id,platform_account_id,amount_minor,platform_fee_minor,developer_earning_minor,currency,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'awaiting_result')",
     [usageId,entitlementId,chargeContext.walletId,chargeContext.sellerId,chargeContext.platformId,chargeContext.amount,chargeContext.platformFeeMinor,chargeContext.developerEarningMinor,chargeContext.currency]
@@ -595,6 +611,8 @@ app.post('/mcp/v1',async(req,reply)=>{
     await resultClient.query("UPDATE marketplace_call_refund_jobs SET status=$1,updated_at=now() WHERE usage_id=$2 AND status='awaiting_result'",[outcome==='failure'?'pending':'not_required',usageId]);
    }
    if(recorded.rowCount&&outcome==='failure')await resultClient.query("UPDATE api_purchase_entitlements SET calls_used=GREATEST(calls_used-1,0) WHERE id=$1",[entitlementId]);
+   const replayResponse={jsonrpc:'2.0',id,result:result||{content:[{type:'text',text:'No result returned'}]}};
+   await resultClient.query("UPDATE marketplace_mcp_call_idempotency SET status='completed',response=$1::jsonb,updated_at=now() WHERE id=$2 AND status='processing'",[JSON.stringify(replayResponse),idempotencyRecordId]);
    await resultClient.query('COMMIT');
   }catch(error){await resultClient.query('ROLLBACK');throw error;}finally{resultClient.release();}
   if(outcome==='failure'&&chargeContext){
@@ -606,7 +624,7 @@ app.post('/mcp/v1',async(req,reply)=>{
   await pool.query("INSERT INTO api_listing_usage_daily(listing_id,usage_date) VALUES($1,current_date) ON CONFLICT DO NOTHING",[tool.listingId]);
   const unique=outcome==='success'?await pool.query("INSERT INTO api_usage_daily_buyers(listing_id,usage_date,buyer_fingerprint) VALUES($1,current_date,$2) ON CONFLICT DO NOTHING RETURNING buyer_fingerprint",[tool.listingId,fingerprint]):{rowCount:0};
   await pool.query("UPDATE api_listing_usage_daily SET successful_calls=successful_calls+$2,failed_calls=failed_calls+$3,unique_buyers=unique_buyers+$4 WHERE listing_id=$1 AND usage_date=current_date",[tool.listingId,outcome==='success'?1:0,outcome==='failure'?1:0,unique.rowCount?1:0]);
-  return {jsonrpc:'2.0',id,result:result||{content:[{type:'text',text:'No result returned'}]}};
+  return replayResponse;
  }
  return {jsonrpc:'2.0',id,error:{code:-32601,message:'Method not found'}};
 });
