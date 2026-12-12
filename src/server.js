@@ -29,7 +29,7 @@ const origins = (process.env.CORS_ORIGINS || '').split(',').map(x => x.trim()).f
 const runtime = new McpRuntime({ logger: app.log });
 
 await app.register(helmet, { contentSecurityPolicy: { directives: { defaultSrc: ["'self'"], scriptSrc: ["'self'"], styleSrc: ["'self'", "'unsafe-inline'"], imgSrc: ["'self'", 'data:', 'https:'], connectSrc: ["'self'"], objectSrc: ["'none'"], baseUri: ["'self'"], frameAncestors: ["'none'"] } } });
-await app.register(cors, { origin(origin, cb) { if (!origin || origins.includes(origin)) return cb(null, true); cb(new Error('Origin not allowed'), false); }, methods: ['GET','POST','PATCH','DELETE'], allowedHeaders: ['Authorization','Content-Type'] });
+await app.register(cors, { origin(origin, cb) { if (!origin || origins.includes(origin)) return cb(null, true); cb(new Error('Origin not allowed'), false); }, methods: ['GET','POST','PATCH','DELETE'], allowedHeaders: ['Authorization','Content-Type','MCP-Protocol-Version','Last-Event-ID','Accept'] });
 await app.register(rateLimit, { max: 120, timeWindow: '1 minute' });
 await app.register(fastifyStatic, { root: path.resolve(here, '../public'), prefix: '/' });
 
@@ -87,7 +87,7 @@ async function getBuyerEntitledListings(customerId) {
  "FROM api_listings l JOIN LATERAL (SELECT e.id,e.order_item_id,e.call_limit,e.calls_used,e.status,e.granted_at FROM api_purchase_entitlements e "+
  "JOIN marketplace_order_items oi ON oi.id=e.order_item_id JOIN marketplace_orders o ON o.id=oi.order_id "+
  "WHERE e.customer_id=$1 AND e.listing_id=l.id AND e.status='active' AND o.status='paid' ORDER BY e.granted_at DESC LIMIT 1) e ON true "+
- "WHERE l.status='approved' ORDER BY l.name";
+ "WHERE l.status='approved' AND d.verification_status='verified' ORDER BY l.name";
  return (await pool.query(sql,[customerId])).rows;
 }
 async function buyerTools(customerId,req) {
@@ -129,6 +129,7 @@ app.post('/api/v1/customers/api-keys/revoke',{schema:{body:{type:'object',additi
 });
 app.post('/mcp/v1',async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Marketplace database is unavailable'});
+ if(!process.env.MARKETPLACE_METERING_SECRET)return reply.code(503).send({error:'Marketplace metering is not configured'});
  const key=await getBuyerApiKey(req);if(!key)return reply.code(401).send({error:'A valid marketplace buyer API key is required'});
  const message=req.body||{},id=message.id;
  if(message.jsonrpc!=='2.0'||typeof message.method!=='string')return reply.code(400).send({error:'Invalid JSON-RPC request'});
@@ -166,7 +167,7 @@ app.post('/mcp/v1',async(req,reply)=>{
   const duration=Math.max(0,Date.now()-started);
   const duration=Math.max(0,Date.now()-started);
   await pool.query("UPDATE marketplace_buyer_tool_usage SET outcome=$1,duration_ms=$2 WHERE id=$3",[outcome,duration,usageId]);
-  const fingerprint='sha256:'+createHmac('sha256',process.env.MARKETPLACE_METERING_SECRET||'local-metering-disabled').update(key.id).digest('hex');
+  const fingerprint='sha256:'+createHmac('sha256',process.env.MARKETPLACE_METERING_SECRET).update(key.id).digest('hex');
   if(outcome==='failure')await pool.query("UPDATE api_purchase_entitlements SET calls_used=GREATEST(calls_used-1,0) WHERE id=$1",[entitlementId]);
   await pool.query("INSERT INTO api_usage_events(event_id,listing_id,outcome,buyer_fingerprint,occurred_at) VALUES($1,$2,$3,$4,now()) ON CONFLICT(event_id) DO NOTHING",[randomUUID(),tool.listingId,outcome,fingerprint]);
   await pool.query("INSERT INTO api_listing_usage_daily(listing_id,usage_date) VALUES($1,current_date) ON CONFLICT DO NOTHING",[tool.listingId]);
