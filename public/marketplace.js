@@ -61,7 +61,7 @@ async function openDetail(slug){
 }
 function setCustomer(data){
  customerToken=data.token;customer=data.customer;
- $('auth-state').textContent='Signed in · '+customer.display_name;
+
  $('auth-panel').classList.add('hidden');$('buyer-panel').classList.remove('hidden');$('logout').classList.remove('hidden');
  if(currentListing){$('buy-note').textContent='Signed in as '+customer.email+'.';$('review-form').classList.remove('hidden');}
  loadBuyer().catch(e=>notice(e.message));
@@ -96,7 +96,7 @@ $('register-form').addEventListener('submit',async e=>{
 });
 $('logout').addEventListener('click',async()=>{
  try{await api('/api/v1/customers/logout',{method:'POST',body:'{}'});}catch{}
- customerToken=null;customer=null;$('auth-state').textContent='Guest browsing';$('auth-panel').classList.remove('hidden');$('buyer-panel').classList.add('hidden');$('logout').classList.add('hidden');$('review-form').classList.add('hidden');if(currentListing)$('buy-note').textContent='Sign in to purchase or activate an API.';
+ customerToken=null;customer=null;$('auth-panel').classList.remove('hidden');$('buyer-panel').classList.add('hidden');$('logout').classList.add('hidden');$('review-form').classList.add('hidden');if(currentListing)$('buy-note').textContent='Sign in to purchase or activate an API.';
 });
 $('refresh-buyer').addEventListener('click',()=>loadBuyer().then(()=>notice('Wallet and purchases refreshed.')).catch(e=>notice(e.message)));
 $('buy-api').addEventListener('click',async()=>{
