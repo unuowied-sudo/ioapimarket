@@ -22,5 +22,5 @@ test('converts stablecoin minor amount to raw units and adds unique dust',()=>{
  assert.equal(amountMinorToTokenUnits(1000,6),'10000000');
  const a=uniqueStablecoinAmount(1000,6);
  assert.equal(BigInt(a.units)>10000000n,true);
- assert.match(a.display,/^10\\.[0-9]{6}$/);
+ assert.match(a.display,/^10\.[0-9]{6}$/);
 });
