@@ -234,21 +234,14 @@ html[data-theme="dark"] .app-header .inbox-menu>.inbox-trigger{background:transp
  <div class="header-left">
   <details class="app-menu">
    <summary class="menu-trigger" aria-label="Open navigation menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></summary>
-   <div class="menu-panel" role="menu">
-    <div class="current-account hidden" id="current-account"><div class="current-account-label">Signed in as</div><div class="current-account-email" id="current-account-email"></div></div>
-    <a href="/">Admin</a><a href="/owner.html">Owner</a><a href="/seller.html">Seller</a><a href="/marketplace.html">Buyer</a>
-    <div class="menu-divider"></div>
+   <div class="menu-panel theme-settings-only" role="menu" aria-label="Theme settings">
     <button type="button" class="theme-toggle" id="theme-toggle" role="switch" aria-checked="false" aria-label="Switch to dark mode" title="Switch to dark mode"><span class="theme-mode-label">Appearance</span><span class="theme-switch-track"><span class="theme-icon theme-sun" aria-hidden="true">☀</span><span class="theme-icon theme-moon" aria-hidden="true">☾</span><span class="theme-switch-thumb"></span></span></button>
-    <button type="button" id="logout" class="secondary hidden">Sign out</button>
    </div>
   </details>
   <div class="brand"><span class="brand-io">IO</span><span class="brand-api">API</span><span class="brand-market">Market</span></div>
  </div>
  <div class="header-actions">
-  <details class="inbox-menu">
-   <summary class="inbox-trigger" aria-label="Open notifications" title="Notifications"><svg viewBox="0 0 24 12" aria-hidden="true" preserveAspectRatio="xMidYMid meet"><rect x="1" y="1" width="22" height="10" rx="1.8"/><path d="m1.8 2 10.2 6.8L22.2 2"/></svg></summary>
-   <div class="inbox-panel"><strong>Notifications</strong><p class="muted small">You’re all caught up. New account and marketplace updates will appear here.</p></div>
-  </details>
+
  </div>
 </header>
   <main>
