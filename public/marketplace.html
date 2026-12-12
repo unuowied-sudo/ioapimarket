@@ -278,6 +278,42 @@ html[data-theme="dark"] .mcp-key-item{border-color:#303036}
 
 #plan-select{box-sizing:border-box;max-width:100%;padding:9px;border:1px solid #d4d4d8;border-radius:8px;background:#fff;color:#18181b;font-size:12px}
 html[data-theme="dark"] #plan-select{background:#17171b;border-color:#303036;color:#f4f4f5}
+
+/* Canonical account-menu actions: flat, equal-height rows across every portal. */
+.app-menu .theme-toggle,
+.app-menu #logout{
+  width:100%!important;
+  min-width:0!important;
+  min-height:42px!important;
+  height:42px!important;
+  display:flex!important;
+  align-items:center!important;
+  justify-content:space-between!important;
+  box-sizing:border-box!important;
+  margin:0!important;
+  padding:8px 11px!important;
+  border:0!important;
+  border-radius:9px!important;
+  background:transparent!important;
+  box-shadow:none!important;
+  color:#27272a!important;
+  text-align:left!important;
+  font-size:13px!important;
+  font-weight:600!important;
+  line-height:1.3!important;
+}
+.app-menu #logout{justify-content:flex-start!important}
+.app-menu .theme-toggle:hover,
+.app-menu #logout:hover{background:#f4f6fa!important}
+.app-menu .theme-switch-track{flex:0 0 54px!important}
+html[data-theme="dark"] .app-menu .theme-toggle,
+html[data-theme="dark"] .app-menu #logout{background:transparent!important;color:#fafafa!important}
+html[data-theme="dark"] .app-menu .theme-toggle:hover,
+html[data-theme="dark"] .app-menu #logout:hover{background:#27272a!important}
+.app-menu #logout.hidden{display:none!important}
+.app-menu .theme-toggle:focus-visible,
+.app-menu #logout:focus-visible{outline:2px solid #315fcb!important;outline-offset:2px!important}
+
 </style>
 </head>
 <body>
