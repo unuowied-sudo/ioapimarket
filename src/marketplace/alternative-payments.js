@@ -1,0 +1,82 @@
+import { randomUUID } from 'node:crypto';
+
+async function rpc(url,method,params) {
+ if(!url||!/^https:\/\//i.test(url))throw new Error('A public HTTPS RPC URL must be configured');
+ const response=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:randomUUID(),method,params}),signal:AbortSignal.timeout(12000)});
+ if(!response.ok)throw new Error('Blockchain RPC request failed');
+ const body=await response.json();
+ if(body.error)throw new Error('Blockchain RPC returned an error');
+ return body.result;
+}
+const TRANSFER_TOPIC='0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+export function verifyBep20Receipt(receipt,{contractAddress,recipientAddress,expectedUnits}) {
+ if(!receipt||receipt.status!=='0x1'||!/^0x[0-9a-f]{40}$/i.test(contractAddress)||!/^0x[0-9a-f]{40}$/i.test(recipientAddress))return false;
+ const recipientTopic='0x'+recipientAddress.slice(2).toLowerCase().padStart(64,'0');
+ let total=0n;
+ for(const log of receipt.logs||[]) {
+  if(String(log.address).toLowerCase()!==contractAddress.toLowerCase())continue;
+  if(String(log.topics?.[0]).toLowerCase()!==TRANSFER_TOPIC)continue;
+  if(String(log.topics?.[2]).toLowerCase()!==recipientTopic)continue;
+  if(!/^0x[0-9a-f]+$/i.test(log.data||''))continue;
+  total+=BigInt(log.data);
+ }
+ return total===BigInt(expectedUnits);
+}
+export async function verifyBep20Payment(txHash,{rpcUrl,contractAddress,recipientAddress,expectedUnits,minConfirmations=15}) {
+ if(!/^0x[0-9a-f]{64}$/i.test(txHash))return {verified:false,reason:'invalid_transaction_hash'};
+ const chainId=await rpc(rpcUrl,'eth_chainId',[]);
+ if(chainId!=='0x38')return {verified:false,reason:'wrong_chain'};
+ const receipt=await rpc(rpcUrl,'eth_getTransactionReceipt',[txHash]);
+ if(!receipt)return {verified:false,reason:'not_found'};
+ if(!verifyBep20Receipt(receipt,{contractAddress,recipientAddress,expectedUnits}))return {verified:false,reason:'transfer_mismatch'};
+ const latest=await rpc(rpcUrl,'eth_blockNumber',[]);
+ const confirmations=BigInt(latest)-BigInt(receipt.blockNumber)+1n;
+ if(confirmations<BigInt(minConfirmations))return {verified:false,reason:'confirmations_pending',confirmations:Number(confirmations)};
+ return {verified:true,confirmations:Number(confirmations),blockNumber:receipt.blockNumber};
+}
+export function verifySolanaTokenTransaction(tx,{mintAddress,recipientOwner,expectedUnits}) {
+ if(!tx||tx.meta?.err!==null||!tx.meta)return false;
+ const before=(tx.meta.preTokenBalances||[]).filter(x=>x.mint===mintAddress&&x.owner===recipientOwner).reduce((n,x)=>n+BigInt(x.uiTokenAmount?.amount||0),0n);
+ const after=(tx.meta.postTokenBalances||[]).filter(x=>x.mint===mintAddress&&x.owner===recipientOwner).reduce((n,x)=>n+BigInt(x.uiTokenAmount?.amount||0),0n);
+ return after-before===BigInt(expectedUnits);
+}
+export async function verifySolanaPayment(signature,{rpcUrl,mintAddress,recipientOwner,expectedUnits}) {
+ if(typeof signature!=='string'||!/^[1-9A-HJ-NP-Za-km-z]{64,100}$/.test(signature))return {verified:false,reason:'invalid_signature'};
+ const result=await rpc(rpcUrl,'getTransaction',[signature,{encoding:'jsonParsed',commitment:'finalized',maxSupportedTransactionVersion:0}]);
+ if(!result)return {verified:false,reason:'not_finalized_or_not_found'};
+ if(!verifySolanaTokenTransaction(result,{mintAddress,recipientOwner,expectedUnits}))return {verified:false,reason:'token_transfer_mismatch'};
+ return {verified:true,slot:result.slot,blockTime:result.blockTime};
+}
+export function amountMinorToTokenUnits(amountMinor,decimals) {
+ if(!Number.isSafeInteger(amountMinor)||amountMinor<1||!Number.isInteger(decimals)||decimals<2||decimals>18)throw new Error('Invalid amount or token decimals');
+ return (BigInt(amountMinor)*10n**BigInt(decimals-2)).toString();
+}
+function paypalBase() {
+ return process.env.PAYPAL_ENV==='live'?'https://api-m.paypal.com':'https://api-m.sandbox.paypal.com';
+}
+export async function getPayPalAccessToken() {
+ const id=process.env.PAYPAL_CLIENT_ID,secret=process.env.PAYPAL_CLIENT_SECRET;
+ if(!id||!secret)throw new Error('PayPal credentials are not configured');
+ const response=await fetch(paypalBase()+'/v1/oauth2/token',{method:'POST',headers:{Authorization:'Basic '+Buffer.from(id+':'+secret).toString('base64'),'Content-Type':'application/x-www-form-urlencoded'},body:'grant_type=client_credentials',signal:AbortSignal.timeout(12000)});
+ const body=await response.json().catch(()=>null);
+ if(!response.ok||!body?.access_token)throw new Error('PayPal authentication failed');
+ return body.access_token;
+}
+export async function createPayPalOrder({amountMinor,currency='USD',referenceId}) {
+ const token=await getPayPalAccessToken();
+ const amount=(amountMinor/100).toFixed(2);
+ const response=await fetch(paypalBase()+'/v2/checkout/orders',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','PayPal-Request-Id':referenceId},body:JSON.stringify({intent:'CAPTURE',purchase_units:[{reference_id:referenceId,custom_id:referenceId,invoice_id:referenceId,amount:{currency_code:currency,value:amount}}]}),signal:AbortSignal.timeout(12000)});
+ const body=await response.json().catch(()=>null);
+ const approval=body?.links?.find(x=>x.rel==='approve')?.href;
+ if(!response.ok||!body?.id||!approval)throw new Error('PayPal order creation failed');
+ return {orderId:body.id,approvalUrl:approval};
+}
+export async function capturePayPalOrder(orderId) {
+ if(!/^[A-Z0-9-]{8,64}$/i.test(orderId))throw new Error('Invalid PayPal order ID');
+ const token=await getPayPalAccessToken();
+ const response=await fetch(paypalBase()+'/v2/checkout/orders/'+encodeURIComponent(orderId)+'/capture',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','PayPal-Request-Id':'capture-'+orderId},body:'{}',signal:AbortSignal.timeout(15000)});
+ const body=await response.json().catch(()=>null);
+ if(!response.ok)throw new Error('PayPal capture failed');
+ const unit=body?.purchase_units?.[0],capture=unit?.payments?.captures?.[0];
+ return {status:capture?.status,amountMinor:Math.round(Number(capture?.amount?.value)*100),currency:capture?.amount?.currency_code,referenceId:unit?.custom_id||unit?.reference_id,captureId:capture?.id,orderStatus:body?.status};
+}
