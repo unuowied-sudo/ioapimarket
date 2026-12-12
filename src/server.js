@@ -53,6 +53,7 @@ app.addHook('onRequest', async (req,reply)=>{
 app.addHook('preHandler',async(req,reply)=>{
  const path=req.url.split('?')[0];
  if(!path.startsWith('/api/')||publicApiPaths.has(path)||path==='/api/v1/auth/me'||path==='/api/v1/auth/logout')return;
+ if(req.user?.role==='seller'&&!path.startsWith('/api/v1/publisher/'))return reply.code(403).send({error:'Seller accounts may only access seller portal resources'});
  if(req.user?.role==='viewer'&&!['GET','HEAD'].includes(req.method))return reply.code(403).send({error:'Insufficient role'});
  if(path.startsWith('/api/v1/mcp/') && !path.includes('/tools/') && !path.includes('/approvals') && !(req.method==='GET' && canReadMcpRegistry(req.user?.role)) && !['owner','admin'].includes(req.user?.role))return reply.code(403).send({error:'Admin role required for MCP management'});
  if(path.includes('/approvals') && !['owner','admin'].includes(req.user?.role))return reply.code(403).send({error:'Admin role required to review approvals'});
@@ -63,9 +64,23 @@ app.post('/api/v1/auth/login',{config:{rateLimit:{max:5,timeWindow:'15 minutes'}
  if(!pool)return reply.code(503).send({error:'Database is not configured'});
  const {rows}=await pool.query('SELECT id,email,role,password_hash FROM admin_users WHERE lower(email)=lower($1) AND is_active=true',[req.body.email]);
  if(!rows[0]||!(await verifyPassword(req.body.password,rows[0].password_hash)))return reply.code(401).send({error:'Invalid credentials'});
- const token=deriveClaimToken(secret,req.body.requestId,campaign.id);
+ const token=createSessionToken();
  await pool.query("INSERT INTO admin_sessions(user_id,token_hash,expires_at) VALUES($1,$2,now()+interval '12 hours')",[rows[0].id,hashToken(token)]);
  return {token,tokenType:'Bearer',expiresIn:43200,user:{id:rows[0].id,email:rows[0].email,role:rows[0].role}};
+});
+app.post('/api/v1/admin/sellers',{schema:{body:{type:'object',additionalProperties:false,required:['email','password','legalName','displayName','technicalEmail'],properties:{email:{type:'string',format:'email',maxLength:254},password:{type:'string',minLength:14,maxLength:256},legalName:{type:'string',minLength:2,maxLength:200},displayName:{type:'string',minLength:2,maxLength:120},technicalEmail:{type:'string',format:'email',maxLength:254}}}}},async(req,reply)=>{
+ if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin role required'});
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const passwordHash=await hashPassword(req.body.password);
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const user=(await client.query("INSERT INTO admin_users(email,password_hash,role) VALUES(lower($1),$2,'seller') RETURNING id,email,role,created_at",[req.body.email.trim(),passwordHash])).rows[0];
+  const profile=(await client.query("INSERT INTO developer_profiles(owner_user_id,legal_name,display_name,technical_email) VALUES($1,$2,$3,lower($4)) RETURNING id,legal_name,display_name,technical_email,verification_status",[user.id,req.body.legalName.trim(),req.body.displayName.trim(),req.body.technicalEmail.trim()])).rows[0];
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'identity.seller_created','admin_user',$2,$3::jsonb)",[req.user.id,user.id,JSON.stringify({email:user.email,developerProfileId:profile.id})]);
+  await client.query('COMMIT');
+  return reply.code(201).send({user,profile});
+ }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'A user or seller profile with this email already exists'});throw error;}finally{client.release();}
 });
 app.get('/api/v1/auth/me',async req=>({user:req.user}));
 app.post('/api/v1/auth/logout',async(req)=>{const m=/^Bearer\s+([A-Za-z0-9_-]{32,})$/i.exec(req.headers.authorization||'');if(m)await pool.query('DELETE FROM admin_sessions WHERE token_hash=$1',[hashToken(m[1])]);return{success:true};});
