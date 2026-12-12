@@ -14,10 +14,11 @@
     }
     function statusPill(status) { return '<span class="status">' + esc(String(status).replaceAll('_',' ')) + '</span>'; }
     async function loadWorkspace() {
-      const [overview, campaigns, channels, contentDrafts, researchItems, analytics, mcpData] = await Promise.all([
-        api('/api/v1/overview'), api('/api/v1/campaigns'), api('/api/v1/marketing/channels'), api('/api/v1/content/drafts'), api('/api/v1/research/communities'), api('/api/v1/analytics/summary'), api('/api/v1/mcp/connections')
+      const [overview, campaigns, channels, contentDrafts, researchItems, analytics] = await Promise.all([
+        api('/api/v1/overview'), api('/api/v1/campaigns'), api('/api/v1/marketing/channels'), api('/api/v1/content/drafts'), api('/api/v1/research/communities'), api('/api/v1/analytics/summary')
       ]);
-      await loadMcpWorkspace(mcpData.items);
+      if (currentUser.role === 'viewer') $('mcp-skills-card').classList.add('hidden');
+      else { const mcpData = await api('/api/v1/mcp/connections'); await loadMcpWorkspace(mcpData.items); }
       $('mcps').textContent = overview.mcpConnections;
       $('drafts').textContent = overview.campaigns.drafts;
       $('approvals').textContent = overview.campaigns.pendingApproval;
@@ -32,7 +33,7 @@
     }
     async function loadMcpWorkspace(connections) {
       const permissionSets = await Promise.all(connections.map(async item => {
-        if (!['owner','admin'].includes(currentUser.role)) return [item.id,{}];
+        if (currentUser.role === 'viewer') return [item.id,{}];
         try { const result = await api('/api/v1/mcp/connections/' + encodeURIComponent(item.id) + '/permissions'); return [item.id,Object.fromEntries(result.items.map(x => [x.tool_name,x]))]; }
         catch { return [item.id,{}]; }
       }));

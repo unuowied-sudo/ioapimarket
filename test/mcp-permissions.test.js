@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canRequestTool, requiresHumanApproval, validateToolRequest } from '../src/mcp/permissions.js';
+import { canReadMcpRegistry, canRequestTool, requiresHumanApproval, validateToolRequest } from '../src/mcp/permissions.js';
 
 test('unconfigured permissions are denied by policy at the caller', () => {
   assert.equal(canRequestTool('operator', 'read'), true);
@@ -24,3 +24,5 @@ test('tool names and JSON arguments are bounded', () => {
   assert.equal(validateToolRequest('send_message', { api_key: 'plaintext-secret' }).ok, false);
   assert.equal(validateToolRequest('send_message', { nested: { authorization: 'Bearer secret' } }).ok, false);
 });
+
+test('MCP registry visibility is read-only for operators and admins',()=>{assert.equal(canReadMcpRegistry('operator'),true);assert.equal(canReadMcpRegistry('admin'),true);assert.equal(canReadMcpRegistry('owner'),true);assert.equal(canReadMcpRegistry('viewer'),false);});
