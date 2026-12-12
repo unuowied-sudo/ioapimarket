@@ -23,6 +23,7 @@ psql "$DATABASE_URL" -f sql/schema.sql
 psql "$DATABASE_URL" -f sql/migrations/002_mcp_registry_indexes.sql
 psql "$DATABASE_URL" -f sql/migrations/003_admin_sessions.sql
 psql "$DATABASE_URL" -f sql/migrations/004_mcp_tool_approvals.sql
+# Continue with migrations 005 through 010 in numeric order.
 npm run check
 npm test
 npm run dev
@@ -146,3 +147,9 @@ The bridge only dispatches approved campaigns to explicitly authorized channels.
 ## MCP Skills Hub
 
 The dashboard now exposes the existing MCP connection and permission APIs. Owners/admins can register allowlisted Streamable HTTP servers, connect and discover tools, set per-tool permission classes, and review/execute approvals. Operators can request tool execution where their role and configured permission allow it. Viewers remain read-only. Tool calls are always routed through the backend permission and approval checks; the dashboard never connects to MCP servers directly. Store credentials as server-side `MCP_SECRET_*` environment variables and configure the endpoint hostname in `MCP_ALLOWED_HOSTS`.
+
+## Publisher Portal foundation
+
+The Publisher Portal data model and API review helper are documented in [`docs/PUBLISHER-PORTAL.md`](docs/PUBLISHER-PORTAL.md). Migration `010_publisher_marketplace_foundation.sql` adds developer onboarding, payout destination records, API listings, pricing models, sandbox examples, review evidence, an append-only financial ledger and payout requests. It does not yet execute provider payments or expose the complete Publisher Portal API/UI.
+
+Run the listing review unit tests with `npm test`. Static review can return PASS only when the required manual evidence (SSRF/egress, TLS, upstream authentication and health check) is explicitly recorded; a conditional or failed listing must not be published.

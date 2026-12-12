@@ -1,0 +1,39 @@
+# Publisher Portal and marketplace requirements
+
+This specification translates the Publisher Portal reference into an implementation contract.
+
+## Seller onboarding
+A developer profile contains legal/display name, technical notification email, support/documentation URLs and a verification state. Payout destinations are separate records. Sensitive payout destination data must be encrypted by the application with a managed key before persistence; only a non-reversible fingerprint may be used for deduplication/display. Never store wallet private keys, seed phrases, PayPal passwords or Wise credentials.
+
+Supported developer payout destinations:
+- PayPal account
+- Wise recipient/account
+- USDT on BNB Smart Chain (BEP-20), represented as its own payout provider (`usdt_bep20`)
+- USDC on Solana, represented as its own payout provider (`usdc_solana`)
+
+All four payout providers are independent choices and may be registered simultaneously as separate destination records. A developer can keep distinct PayPal, Wise, USDT BEP-20 and USDC Solana destinations, each with its own verification and enabled/disabled status. A payout destination is not a buyer checkout method. Buyer collection and developer payouts must use separate provider adapters, authorization scopes, webhook verification and ledgers. This foundation stores payout configuration only; it does not initiate transfers.
+
+## API / Skill listing
+A listing requires HTTPS base and health-check URLs, HTTP methods and paths represented by an OpenAPI document, input/output schemas, an optional Skill manifest, server-side upstream secret reference, rate limit, timeout, sample input/output, privacy declaration and pricing configuration.
+
+The upstream secret reference is an environment/secret-manager key name, never the secret value. The buyer calls the marketplace gateway; the gateway authenticates to the developer's upstream service. Browser clients must never receive upstream credentials.
+
+## Pricing and accounting
+Supported pricing models are freemium, subscription (monthly/yearly) and pay-as-you-go per call. Store money as integer minor units and currency code. The ledger is append-only and idempotent; balances are derived from ledger entries. A platform commission is recorded separately from developer earnings. Commission rates must be versioned and snapshotted per charge in a later billing implementation.
+
+## Verification and review
+The static API review helper checks required submission fields and emits PASS, CONDITIONAL or FAIL. A PASS is not possible without reviewer evidence for SSRF/egress controls, TLS verification, upstream authentication and a successful health check. These checks must run in an isolated environment with restricted outbound networking. Never probe arbitrary submitted URLs from the production API process.
+
+Before public listing, verify sample request/response, auth isolation, rate limits, timeout behavior, privacy declaration, prohibited-use attestation and support contact. Failed or conditional listings must not be public.
+
+## Payment and payout boundaries
+No payment provider is marked active by this schema. PayPal, Wise, BEP-20 and Solana transfers require provider-specific integration, webhook/chain verification, idempotency, sanctions/fraud controls and reconciliation. Crypto deposits require network and token-contract validation plus confirmation policy. Never treat a client screenshot or client-supplied transaction hash as proof of payment.
+
+## Migration
+Apply after migrations 002 through 009:
+
+```sh
+psql "$DATABASE_URL" -f sql/migrations/010_publisher_marketplace_foundation.sql
+```
+
+This migration establishes data structures only. API routes, UI, provider integrations, live payout execution and production controls remain separate implementation stages.
