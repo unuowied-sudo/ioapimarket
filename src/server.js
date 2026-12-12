@@ -190,8 +190,8 @@ async function getBuyerApiKey(req) {
  return key||null;
 }
 async function getBuyerEntitledListings(customerId) {
- const sql="SELECT l.id,l.slug,l.name,l.description,l.base_url,l.openapi_document,l.upstream_auth_ref,l.timeout_ms,l.rate_limit_per_minute,l.seller_mcp_server_id,e.id AS entitlement_id,e.call_limit,e.calls_used,e.expires_at "+
- "FROM api_listings l JOIN LATERAL (SELECT e.id,e.order_item_id,e.call_limit,e.calls_used,e.status,e.granted_at FROM api_purchase_entitlements e "+
+ const sql="SELECT l.id,l.slug,l.name,l.developer_id,l.description,l.base_url,l.openapi_document,l.upstream_auth_ref,l.timeout_ms,l.rate_limit_per_minute,l.seller_mcp_server_id,e.id AS entitlement_id,e.call_limit,e.calls_used,e.included_calls,e.max_calls,e.overage_enabled,e.overage_price_minor,e.per_call_price_minor,e.charge_model,e.currency,e.expires_at "+
+ "FROM api_listings l JOIN LATERAL (SELECT e.id,e.order_item_id,e.call_limit,e.calls_used,e.included_calls,e.max_calls,e.overage_enabled,e.overage_price_minor,e.per_call_price_minor,e.charge_model,e.currency,e.status,e.granted_at FROM api_purchase_entitlements e "+
  "JOIN marketplace_order_items oi ON oi.id=e.order_item_id JOIN marketplace_orders o ON o.id=oi.order_id "+
  "WHERE e.customer_id=$1 AND e.listing_id=l.id AND e.status='active' AND o.status='paid' AND (e.expires_at IS NULL OR e.expires_at>now()) ORDER BY e.granted_at DESC LIMIT 1) e ON true "+
  "JOIN developer_profiles d ON d.id=l.developer_id WHERE l.status='approved' AND d.verification_status='verified' ORDER BY l.name";
@@ -531,15 +531,39 @@ app.post('/mcp/v1',async(req,reply)=>{
   const listingForLimits=tool.listing|| (await getBuyerEntitledListings(key.customer_id)).find(item=>item.id===tool.listingId);
   const limit=Number(listingForLimits?.rate_limit_per_minute||60);
   const entitlementId=tool.listing?.entitlement_id || listingForLimits?.entitlement_id;
-  const reservation=await pool.connect();let usageId;
+  const reservation=await pool.connect();let usageId,chargeContext=null;
   try {
    await reservation.query('BEGIN');
    await reservation.query('SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))',[key.customer_id,tool.listingId]);
    const rate=(await reservation.query("SELECT count(*)::int AS n FROM marketplace_buyer_tool_usage WHERE customer_id=$1 AND listing_id=$2 AND occurred_at>now()-interval '1 minute'",[key.customer_id,tool.listingId])).rows[0].n;
    if(rate>=limit){await reservation.query('ROLLBACK');return {jsonrpc:'2.0',id,error:{code:-32005,message:'Marketplace rate limit exceeded for this Skill'}};}
-   const reserved=await reservation.query("UPDATE api_purchase_entitlements SET calls_used=calls_used+1 WHERE id=$1 AND status='active' AND calls_used<call_limit RETURNING id",[entitlementId]);
-   if(!reserved.rowCount){await reservation.query('ROLLBACK');return {jsonrpc:'2.0',id,error:{code:-32003,message:'Included call quota exhausted. A supported top-up or pay-as-you-go balance is not yet available.'}};}
-   usageId=(await reservation.query("INSERT INTO marketplace_buyer_tool_usage(buyer_api_key_id,customer_id,listing_id,tool_name,outcome,duration_ms) VALUES($1,$2,$3,$4,'pending',0) RETURNING id",[key.id,key.customer_id,tool.listingId,name])).rows[0].id;
+   const ent=(await reservation.query("SELECT e.*,l.developer_id FROM api_purchase_entitlements e JOIN api_listings l ON l.id=e.listing_id WHERE e.id=$1 AND e.status='active' AND (e.expires_at IS NULL OR e.expires_at>now()) FOR UPDATE OF e",[entitlementId])).rows[0];
+   if(!ent){await reservation.query('ROLLBACK');return {jsonrpc:'2.0',id,error:{code:-32003,message:'Skill entitlement is inactive or expired'}};}
+   const used=BigInt(ent.calls_used||0),included=BigInt(ent.included_calls||ent.call_limit||0),maxCalls=ent.max_calls===null?null:BigInt(ent.max_calls);
+   if(maxCalls!==null&&used>=maxCalls){await reservation.query('ROLLBACK');return {jsonrpc:'2.0',id,error:{code:-32003,message:'Your plan maximum call limit has been reached'}};}
+   let charge=0n;
+   if(used>=included){
+    if(ent.charge_model==='per_call')charge=BigInt(ent.per_call_price_minor||0);
+    else if(ent.overage_enabled)charge=BigInt(ent.overage_price_minor||0);
+    else {await reservation.query('ROLLBACK');return {jsonrpc:'2.0',id,error:{code:-32003,message:'Included calls exhausted. Upgrade your plan or enable paid over-limit usage.'}};}
+   }
+   usageId=randomUUID();
+   if(charge>0n){
+    const currency=ent.currency||'IDR',walletId=await ensureBillingAccount(reservation,{type:'buyer_wallet',ownerRef:key.customer_id,currency,normalBalance:'credit'});
+    const sellerId=await ensureBillingAccount(reservation,{type:'seller_payable',ownerRef:ent.developer_id,currency,normalBalance:'credit'});
+    const platformId=await ensureBillingAccount(reservation,{type:'platform_revenue',currency,normalBalance:'credit'});
+    await reservation.query('SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))',[key.customer_id,currency]);
+    const balance=BigInt(await getBillingBalance(reservation,{type:'buyer_wallet',ownerRef:key.customer_id,currency}));
+    if(balance<charge){await reservation.query('ROLLBACK');return {jsonrpc:'2.0',id,error:{code:-32004,message:'Insufficient wallet balance for this paid call',requiredMinor:charge.toString(),currency}};}
+    const bps=Number.parseInt(process.env.MARKETPLACE_COMMISSION_BPS||'1500',10);
+    const split=calculateRevenueSplit(charge,bps);
+    const postings=[{accountId:walletId,debit:charge.toString()},{accountId:sellerId,credit:split.developerEarningMinor}];
+    if(BigInt(split.platformFeeMinor)>0n)postings.push({accountId:platformId,credit:split.platformFeeMinor});
+    await postBalancedTransaction(reservation,{idempotencyKey:'marketplace-call:'+usageId,source:'marketplace_call_usage',description:'Marketplace paid Skill call '+tool.listingSlug,metadata:{listingId:tool.listingId,customerId:key.customer_id,toolName:name,chargeModel:ent.charge_model},postings});
+    chargeContext={amount:charge.toString(),walletId,sellerId,platformId,developerEarningMinor:split.developerEarningMinor,platformFeeMinor:split.platformFeeMinor,currency,usageId};
+   }
+   await reservation.query("UPDATE api_purchase_entitlements SET calls_used=calls_used+1 WHERE id=$1",[entitlementId]);
+   await reservation.query("INSERT INTO marketplace_buyer_tool_usage(id,buyer_api_key_id,customer_id,listing_id,tool_name,outcome,duration_ms) VALUES($1,$2,$3,$4,$5,'pending',0)",[usageId,key.id,key.customer_id,tool.listingId,name]);
    await reservation.query('COMMIT');
   } catch(error){await reservation.query('ROLLBACK');throw error;} finally {reservation.release();}
   const started=Date.now();let outcome='success',result;
@@ -550,7 +574,20 @@ app.post('/mcp/v1',async(req,reply)=>{
   const duration=Math.max(0,Date.now()-started);
   await pool.query("UPDATE marketplace_buyer_tool_usage SET outcome=$1,duration_ms=$2 WHERE id=$3",[outcome,duration,usageId]);
   const fingerprint='sha256:'+createHmac('sha256',process.env.MARKETPLACE_METERING_SECRET).update(key.customer_id).digest('hex');
-  if(outcome==='failure')await pool.query("UPDATE api_purchase_entitlements SET calls_used=GREATEST(calls_used-1,0) WHERE id=$1",[entitlementId]);
+  if(outcome==='failure'){
+   await pool.query("UPDATE api_purchase_entitlements SET calls_used=GREATEST(calls_used-1,0) WHERE id=$1",[entitlementId]);
+   if(chargeContext){
+    const refund=await pool.connect();
+    try{
+     await refund.query('BEGIN');
+     const postings=[{accountId:chargeContext.walletId,credit:chargeContext.amount},{accountId:chargeContext.sellerId,debit:chargeContext.developerEarningMinor}];
+     if(BigInt(chargeContext.platformFeeMinor)>0n)postings.push({accountId:chargeContext.platformId,debit:chargeContext.platformFeeMinor});
+     await postBalancedTransaction(refund,{idempotencyKey:'marketplace-call-refund:'+chargeContext.usageId,source:'marketplace_call_refund',description:'Refund failed marketplace Skill call',metadata:{usageId:chargeContext.usageId},postings});
+     await refund.query('COMMIT');
+    }catch(error){await refund.query('ROLLBACK');req.log.error({err:error,usageId:chargeContext.usageId},'Marketplace call refund failed');}
+    finally{refund.release();}
+   }
+  }
   await pool.query("INSERT INTO api_usage_events(event_id,listing_id,outcome,buyer_fingerprint,occurred_at) VALUES($1,$2,$3,$4,now()) ON CONFLICT(event_id) DO NOTHING",[randomUUID(),tool.listingId,outcome,fingerprint]);
   await pool.query("INSERT INTO api_listing_usage_daily(listing_id,usage_date) VALUES($1,current_date) ON CONFLICT DO NOTHING",[tool.listingId]);
   const unique=outcome==='success'?await pool.query("INSERT INTO api_usage_daily_buyers(listing_id,usage_date,buyer_fingerprint) VALUES($1,current_date,$2) ON CONFLICT DO NOTHING RETURNING buyer_fingerprint",[tool.listingId,fingerprint]):{rowCount:0};
