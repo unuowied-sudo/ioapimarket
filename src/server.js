@@ -968,6 +968,13 @@ app.post('/api/v1/owner/payouts',{schema:{body:{type:'object',additionalProperti
   await client.query('COMMIT');return reply.code(201).send(rows[0]);
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
+app.post('/api/v1/admin/owner-profiles/:id/review',{schema:{body:{type:'object',additionalProperties:false,required:['decision'],properties:{decision:{type:'string',enum:['verified','rejected']},note:{type:'string',maxLength:500}}}}},async(req,reply)=>{
+ if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin role required'});
+ const result=await pool.query("UPDATE marketplace_owner_profiles SET payout_kyc_status=$1,updated_at=now() WHERE owner_user_id=$2 RETURNING owner_user_id,payout_kyc_status",[req.body.decision,req.params.id]);
+ if(!result.rowCount)return reply.code(404).send({error:'Owner profile not found'});
+ await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.owner_kyc_reviewed','owner_profile',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({decision:req.body.decision,note:req.body.note||null})]);
+ return result.rows[0];
+});
 app.post('/api/v1/admin/payout-destinations/:id/review',{schema:{body:{type:'object',additionalProperties:false,required:['decision'],properties:{decision:{type:'string',enum:['verified','disabled']},note:{type:'string',maxLength:500}}}}},async(req,reply)=>{
  if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin role required'});
  const result=await pool.query("UPDATE marketplace_payout_destinations SET status=$1,updated_at=now() WHERE id=$2 AND beneficiary_type='owner' RETURNING id,status",[req.body.decision,req.params.id]);
