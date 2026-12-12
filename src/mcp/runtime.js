@@ -4,6 +4,7 @@ import { assertPublicEndpoint } from './policy.js';
 export class McpRuntime {
   #connections = new Map();
   #sessions = new Map();
+  #connectPromises = new Map();
   #logger;
   constructor({ logger }) { this.#logger = logger; }
 
@@ -25,6 +26,8 @@ export class McpRuntime {
       || existing.authToken !== connection.authToken
       || existing.secretEnv !== connection.secretEnv;
     if (changed) {
+      const pending = this.#connectPromises.get(connection.id);
+      if (pending) { try { await pending; } catch {} }
       await this.disconnect(connection.id);
       Object.assign(existing, connection, { tools: [], status: 'registered', enabled: false });
     } else {
@@ -43,6 +46,15 @@ export class McpRuntime {
   }
 
   async connect(id) {
+    const pending = this.#connectPromises.get(id);
+    if (pending) return pending;
+    const attempt = this.#connect(id);
+    this.#connectPromises.set(id, attempt);
+    try { return await attempt; }
+    finally { if (this.#connectPromises.get(id) === attempt) this.#connectPromises.delete(id); }
+  }
+
+  async #connect(id) {
     const item = this.#connections.get(id);
     if (!item) throw new Error('Connection not found');
     // Resolve and reject non-public DNS answers before opening the outbound MCP connection.
@@ -96,6 +108,15 @@ export class McpRuntime {
     return session.client.callTool({ name, arguments: args });
   }
 
+  async deactivate(id) {
+    const pending = this.#connectPromises.get(id);
+    if (pending) { try { await pending; } catch {} }
+    const disconnected = await this.disconnect(id);
+    const item = this.#connections.get(id);
+    if (item) item.tools = [];
+    return disconnected;
+  }
+
   async disconnect(id) {
     const session = this.#sessions.get(id);
     const item = this.#connections.get(id);
@@ -106,6 +127,7 @@ export class McpRuntime {
     }
     item.status = 'disconnected';
     item.enabled = false;
+    item.tools = [];
     return true;
   }
 
