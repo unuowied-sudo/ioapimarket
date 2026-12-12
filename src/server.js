@@ -53,6 +53,7 @@ app.addHook('onRequest', async (req,reply)=>{
 app.addHook('preHandler',async(req,reply)=>{
  const path=req.url.split('?')[0];
  if(!path.startsWith('/api/')||publicApiPaths.has(path)||path==='/api/v1/auth/me'||path==='/api/v1/auth/logout')return;
+ if(path.startsWith('/api/v1/publisher/')&&req.user?.role!=='seller')return reply.code(403).send({error:'Seller role required'});
  if(req.user?.role==='seller'&&!path.startsWith('/api/v1/publisher/'))return reply.code(403).send({error:'Seller accounts may only access seller portal resources'});
  if(req.user?.role==='viewer'&&!['GET','HEAD'].includes(req.method))return reply.code(403).send({error:'Insufficient role'});
  if(path.startsWith('/api/v1/mcp/') && !path.includes('/tools/') && !path.includes('/approvals') && !(req.method==='GET' && canReadMcpRegistry(req.user?.role)) && !['owner','admin'].includes(req.user?.role))return reply.code(403).send({error:'Admin role required for MCP management'});
