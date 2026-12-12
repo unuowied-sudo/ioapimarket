@@ -647,7 +647,7 @@ app.post('/api/v1/storefront/apis/:slug/reviews',{schema:{body:{type:'object',ad
  const entitlement=(await pool.query(`SELECT e.id FROM api_purchase_entitlements e
   JOIN marketplace_order_items oi ON oi.id=e.order_item_id
   JOIN marketplace_orders o ON o.id=oi.order_id
-  WHERE e.customer_id=$1 AND e.listing_id=$2 AND e.status='active' AND o.status='paid'
+  WHERE e.customer_id=$1 AND e.listing_id=$2 AND e.status='active' AND o.status='paid' AND o.total_minor>0
   ORDER BY e.granted_at DESC LIMIT 1`,[customer.id,listing.id])).rows[0];
  if(!entitlement)return reply.code(403).send({error:'A verified paid purchase is required to review this API'});
  const {rows}=await pool.query(`INSERT INTO api_customer_reviews(listing_id,customer_id,entitlement_id,rating,title,body)
