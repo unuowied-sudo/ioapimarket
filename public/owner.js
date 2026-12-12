@@ -18,5 +18,26 @@ $('logout').onclick=async()=>{try{await api('/api/v1/auth/logout',{method:'POST'
 $('refresh').onclick=()=>load().catch(e=>notice(e.message));
 $('bank-form').onsubmit=async e=>{e.preventDefault();try{await api('/api/v1/owner/payout-destinations',{method:'POST',body:JSON.stringify({bankCode:$('bank-code').value,accountName:$('account-name').value,accountNumber:$('account-number').value})});notice('Bank destination submitted for verification.');e.target.reset();await load()}catch(e){notice(e.message)}};
 $('settlement-form').onsubmit=async e=>{e.preventDefault();try{await api('/api/v1/owner/settlement-accounts',{method:'POST',body:JSON.stringify({provider:$('provider').value,payoutMethod:$('payout-method').value,accountLabel:$('account-label').value,settlementCurrency:$('settlement-currency').value,externalAccountReference:$('external-reference').value||undefined,accountEmail:$('account-email').value||undefined})});notice('Settlement account registered. Independent verification is still required.');e.target.reset();await load()}catch(e){notice(e.message)}};
-$('payout-form').onsubmit=async e=>{e.preventDefault();try{await api('/api/v1/owner/payouts',{method:'POST',body:JSON.stringify({destinationId:$('payout-destination').value,amountIdr:Number($('payout-amount').value)})});notice('Payout request submitted. It is not a completed transfer.');e.target.reset();await load()}catch(e){notice(e.message)}};
+let payoutRetry=null;
+function payoutKey(payload){
+ const fingerprint=JSON.stringify(payload);
+ try{const saved=JSON.parse(sessionStorage.getItem('ioam-payout-retry')||'null');if(saved&&saved.fingerprint===fingerprint&&saved.key)return saved.key;}catch{}
+ if(payoutRetry&&payoutRetry.fingerprint===fingerprint)return payoutRetry.key;
+ const key=crypto.randomUUID();payoutRetry={fingerprint,key};
+ try{sessionStorage.setItem('ioam-payout-retry',JSON.stringify(payoutRetry))}catch{}
+ return key;
+}
+$('payout-form').onsubmit=async e=>{
+ e.preventDefault();
+ const submit=e.submitter;if(submit)submit.disabled=true;
+ const payload={destinationId:$('payout-destination').value,amountIdr:Number($('payout-amount').value)};
+ const key=payoutKey(payload);
+ try{
+  await api('/api/v1/owner/payouts',{method:'POST',headers:{'Idempotency-Key':key},body:JSON.stringify(payload)});
+  notice('Payout request submitted. It is not a completed transfer.');
+  payoutRetry=null;try{sessionStorage.removeItem('ioam-payout-retry')}catch{}
+  e.target.reset();await load();
+ }catch(err){notice(err.message+' Retry with the same payout details to avoid creating a duplicate request.')}
+ finally{if(submit)submit.disabled=false}
+};
 theme();
