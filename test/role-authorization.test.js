@@ -25,6 +25,6 @@ test('role access matrix protects seller, owner/admin operations and MCP managem
 
 test('seller role is confined to publisher namespace and viewer is read-only',()=>{
  assert.match(roleAccessDenial({role:'seller',method:'GET',path:'/api/v1/storefront/apis'}),/only access seller portal/);
- assert.match(roleAccessDenial({role:'viewer',method:'DELETE',path:'/api/v1/owner/profile'}),/Insufficient role/);
+ assert.equal(roleAccessDenial({role:'viewer',method:'DELETE',path:'/api/v1/owner/profile'}),'Owner role required');
  assert.equal(roleAccessDenial({role:'seller',method:'POST',path:'/api/v1/publisher/apis'}),null);
 });
