@@ -177,6 +177,29 @@ html[data-theme="dark"] .plan-builder,html[data-theme="dark"] .plan-tier{backgro
 /* Inbox is a standalone envelope icon: use a balanced 24px square outline. */
 .app-header .inbox-menu>.inbox-trigger svg{width:25px!important;height:25px!important;viewBox:0 0 24 24;stroke-width:1.9!important}
 @media(max-width:640px){.app-header .inbox-menu>.inbox-trigger svg{width:25px!important;height:25px!important}}
+
+/* Flat menu actions: no capsule containers for Appearance or Sign out. */
+.app-menu .theme-toggle{
+  border:0!important;
+  border-radius:0!important;
+  background:transparent!important;
+  box-shadow:none!important;
+  padding:8px 11px!important;
+}
+.app-menu #logout{
+  border:0!important;
+  border-radius:0!important;
+  background:transparent!important;
+  box-shadow:none!important;
+  padding:8px 11px!important;
+}
+.app-menu .theme-toggle:hover,
+.app-menu #logout:hover{background:#f4f6fa!important}
+html[data-theme="dark"] .app-menu .theme-toggle,
+html[data-theme="dark"] .app-menu #logout{background:transparent!important;border:0!important}
+html[data-theme="dark"] .app-menu .theme-toggle:hover,
+html[data-theme="dark"] .app-menu #logout:hover{background:#27272a!important}
+
 </style></head><body><header class="app-header">
  <div class="header-left">
   <details class="app-menu">
