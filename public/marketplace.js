@@ -16,6 +16,8 @@ function money(minor,currency='USD'){
  return new Intl.NumberFormat('en-US',{style:'currency',currency,maximumFractionDigits:currency==='IDR'?0:2}).format(value);
 }
 function priceLabel(item){
+ if(item.charge_model==='per_call')return money(item.price_per_call_minor,item.currency)+' / call · Basic';
+ if(item.plan_tier&&item.pricing_model==='subscription')return money(item.unit_amount_minor,item.currency)+' / '+(item.billing_interval||'month')+' · Basic';
  if(item.pricing_model==='freemium')return 'Free · '+Number(item.free_calls||0).toLocaleString()+' calls';
  if(item.pricing_model==='subscription')return money(item.unit_amount_minor,item.currency)+' / '+(item.billing_interval||'month');
  if(item.pricing_model==='pay_as_you_go')return money(item.price_per_call_minor,item.currency)+' / call';
