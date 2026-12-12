@@ -17,6 +17,7 @@ import { generateContentDraft } from './ai/content-studio.js';
 import { scoreCommunityFit, validateResearchUrl } from './marketing/research.js';
 import { calculatePerformance, validateMetricInput } from './analytics/performance.js';
 import { verifyBridgeSignature, validateTelegramBridgeEvent, payloadHash } from './integrations/telegram-bridge.js';
+import { validateClaimRequest, validatePublishResult, deriveClaimToken } from './integrations/telegram-dispatch.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const app = Fastify({ logger: { level: process.env.LOG_LEVEL || 'info' }, bodyLimit: 256 * 1024, trustProxy: process.env.TRUST_PROXY === 'true' });
@@ -31,7 +32,7 @@ await app.register(cors, { origin(origin, cb) { if (!origin || origins.includes(
 await app.register(rateLimit, { max: 120, timeWindow: '1 minute' });
 await app.register(fastifyStatic, { root: path.resolve(here, '../public'), prefix: '/' });
 
-const publicApiPaths = new Set(['/api/v1/auth/login','/api/v1/integrations/telegram/events']);
+const publicApiPaths = new Set(['/api/v1/auth/login','/api/v1/integrations/telegram/events','/api/v1/integrations/telegram/campaigns/claim','/api/v1/integrations/telegram/campaigns/result']);
 app.decorateRequest('user', null);
 app.addHook('onRequest', async (req,reply)=>{
  if(req.url==='/health'||!req.url.startsWith('/api/')||publicApiPaths.has(req.url.split('?')[0]))return;
@@ -55,7 +56,7 @@ app.post('/api/v1/auth/login',{schema:{body:{type:'object',additionalProperties:
  if(!pool)return reply.code(503).send({error:'Database is not configured'});
  const {rows}=await pool.query('SELECT id,email,role,password_hash FROM admin_users WHERE lower(email)=lower($1) AND is_active=true',[req.body.email]);
  if(!rows[0]||!(await verifyPassword(req.body.password,rows[0].password_hash)))return reply.code(401).send({error:'Invalid credentials'});
- const token=createSessionToken();
+ const token=deriveClaimToken(secret,req.body.requestId,campaign.id);
  await pool.query("INSERT INTO admin_sessions(user_id,token_hash,expires_at) VALUES($1,$2,now()+interval '12 hours')",[rows[0].id,hashToken(token)]);
  return {token,tokenType:'Bearer',expiresIn:43200,user:{id:rows[0].id,email:rows[0].email,role:rows[0].role}};
 });
@@ -145,6 +146,84 @@ app.post('/api/v1/integrations/telegram/events',{schema:{body:{type:'object',add
   return {accepted:true,duplicate:false,eventId:req.body.eventId};
  }catch(error){await client.query('ROLLBACK').catch(()=>{});req.log.error({err:error},'Telegram bridge event failed');return reply.code(500).send({error:'Webhook processing failed'});}
  finally{client.release();}
+});
+app.post('/api/v1/integrations/telegram/campaigns/claim',{schema:{body:{type:'object',additionalProperties:false,required:['requestId','workerId'],properties:{requestId:{type:'string',minLength:8,maxLength:120},workerId:{type:'string',minLength:2,maxLength:100},limit:{type:'integer',minimum:1,maximum:20}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const secret=process.env.TELEGRAM_BRIDGE_SECRET;
+ if(!secret||secret.length<32)return reply.code(503).send({error:'Telegram bridge is not configured'});
+ const timestamp=req.headers['x-ioapimarket-timestamp'],signature=req.headers['x-ioapimarket-signature'];
+ if(!verifyBridgeSignature({secret,timestamp,signature,payload:req.body}))return reply.code(401).send({error:'Invalid or expired webhook signature'});
+ const valid=validateClaimRequest(req.body);if(!valid.valid)return reply.code(400).send({error:'Invalid claim request',field:valid.field});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const requestHash=payloadHash(req.body);
+  const inserted=await client.query("INSERT INTO integration_webhook_events(source,event_id,event_type,payload_hash) VALUES('telegram',$1,'campaign_claim_request',$2) ON CONFLICT(source,event_id) DO NOTHING RETURNING id",[req.body.requestId,requestHash]);
+  if(!inserted.rows[0]){
+   const existing=(await client.query("SELECT payload_hash,response FROM integration_webhook_events WHERE source='telegram' AND event_id=$1",[req.body.requestId])).rows[0];
+   await client.query('COMMIT');
+   if(existing?.payload_hash!==requestHash)return reply.code(409).send({error:'Request ID was already used with a different payload'});
+   if(!existing?.response)return reply.code(409).send({error:'Claim request is already being processed; retry with a new request ID'});
+   return {...existing.response,items:(existing.response.items||[]).map(item=>({...item,claimToken:deriveClaimToken(secret,req.body.requestId,item.id)})),duplicate:true};
+  }
+  const selected=await client.query("SELECT c.id,c.title,c.objective,c.content,c.external_channel_id,c.approved_at,p.display_name AS channel_name FROM campaigns c JOIN channel_permissions p ON p.platform='telegram' AND p.external_channel_id=c.external_channel_id WHERE c.status='approved' AND c.platform='telegram' AND c.approved_by IS NOT NULL AND p.permission_status IN ('bot_admin','partner_authorized') AND p.verified_at IS NOT NULL AND (c.dispatch_status='pending' OR (c.dispatch_status='claimed' AND c.dispatch_claimed_at<now()-interval '5 minutes')) ORDER BY c.approved_at,c.created_at LIMIT $1 FOR UPDATE OF c SKIP LOCKED",[req.body.limit||5]);
+  const items=[];
+  for(const campaign of selected.rows){
+   const token=createSessionToken();
+   await client.query("UPDATE campaigns SET dispatch_status='claimed',dispatch_claimed_at=now(),dispatch_claimed_by=$2,dispatch_token_hash=$3,updated_at=now() WHERE id=$1",[campaign.id,req.body.workerId,hashToken(token)]);
+   items.push({id:campaign.id,title:campaign.title,objective:campaign.objective,content:campaign.content,channelId:campaign.external_channel_id,channelName:campaign.channel_name,leaseSeconds:300});
+  }
+  const response={items};
+  await client.query('UPDATE integration_webhook_events SET response=$1::jsonb,processed_at=now() WHERE id=$2',[JSON.stringify(response),inserted.rows[0].id]);
+  await client.query('COMMIT');
+  return {...response,items:items.map(item=>({...item,claimToken:deriveClaimToken(secret,req.body.requestId,item.id)}))};
+ }catch(error){await client.query('ROLLBACK').catch(()=>{});req.log.error({err:error},'Telegram campaign claim failed');return reply.code(500).send({error:'Campaign claim failed'});}
+ finally{client.release();}
+});
+
+app.post('/api/v1/integrations/telegram/campaigns/result',{schema:{body:{type:'object',additionalProperties:false,required:['eventId','campaignId','claimToken','outcome'],properties:{
+ eventId:{type:'string',minLength:8,maxLength:128},campaignId:{type:'string',format:'uuid'},claimToken:{type:'string',minLength:32,maxLength:256},
+ outcome:{type:'string',enum:['published','failed']},externalMessageId:{type:'string',maxLength:128},externalMessageUrl:{type:'string',maxLength:500},error:{type:'string',maxLength:1000}
+}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const secret=process.env.TELEGRAM_BRIDGE_SECRET;
+ if(!secret||secret.length<32)return reply.code(503).send({error:'Telegram bridge is not configured'});
+ const timestamp=req.headers['x-ioapimarket-timestamp'],signature=req.headers['x-ioapimarket-signature'];
+ if(!verifyBridgeSignature({secret,timestamp,signature,payload:req.body}))return reply.code(401).send({error:'Invalid or expired webhook signature'});
+ const valid=validatePublishResult(req.body);if(!valid.valid)return reply.code(400).send({error:'Invalid publish result',field:valid.field});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const requestHash=payloadHash(req.body);
+  const inserted=await client.query("INSERT INTO integration_webhook_events(source,event_id,event_type,payload_hash) VALUES('telegram',$1,'campaign_publish_result',$2) ON CONFLICT(source,event_id) DO NOTHING RETURNING id",[req.body.eventId,requestHash]);
+  if(!inserted.rows[0]){
+   const existing=(await client.query("SELECT payload_hash FROM integration_webhook_events WHERE source='telegram' AND event_id=$1",[req.body.eventId])).rows[0];
+   await client.query('COMMIT');
+   if(existing?.payload_hash!==requestHash)return reply.code(409).send({error:'Event ID was already used with a different payload'});
+   return {accepted:true,duplicate:true,eventId:req.body.eventId};
+  }
+  const campaign=(await client.query('SELECT id,created_by FROM campaigns WHERE id=$1 AND dispatch_status=\'claimed\' AND dispatch_token_hash=$2 FOR UPDATE',[req.body.campaignId,valid.claimTokenHash])).rows[0];
+  if(!campaign){await client.query('ROLLBACK');return reply.code(409).send({error:'Campaign claim is invalid, expired or already completed'});}
+  if(req.body.outcome==='published'){
+   await client.query("UPDATE campaigns SET status='published',dispatch_status='published',published_at=now(),external_message_id=$1,external_message_url=$2,publication_error=NULL,dispatch_token_hash=NULL,updated_at=now() WHERE id=$3",[req.body.externalMessageId,req.body.externalMessageUrl||null,campaign.id]);
+   await client.query("INSERT INTO approval_events(campaign_id,actor_id,action,note) VALUES($1,NULL,'published','Confirmed by Telegram bot bridge')",[campaign.id]);
+  }else{
+   await client.query("UPDATE campaigns SET status='failed',dispatch_status='failed',publication_error=$1,dispatch_token_hash=NULL,updated_at=now() WHERE id=$2",[(req.body.error||'Telegram publishing failed').slice(0,1000),campaign.id]);
+  }
+  await client.query('UPDATE integration_webhook_events SET processed_at=now() WHERE id=$1',[inserted.rows[0].id]);
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES(NULL,$1,'campaign',$2,$3::jsonb)",[req.body.outcome==='published'?'telegram.campaign.published':'telegram.campaign.publish_failed',campaign.id,JSON.stringify({eventId:req.body.eventId,externalMessageId:req.body.externalMessageId||null})]);
+  await client.query('COMMIT');
+  return {accepted:true,duplicate:false,campaignId:campaign.id,status:req.body.outcome};
+ }catch(error){await client.query('ROLLBACK').catch(()=>{});req.log.error({err:error},'Telegram publish result failed');return reply.code(500).send({error:'Publish result processing failed'});}
+ finally{client.release();}
+});
+
+app.post('/api/v1/campaigns/:id/requeue',async(req,reply)=>{
+ if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Admin role required'});
+ const result=await pool.query("UPDATE campaigns c SET status='approved',dispatch_status='pending',dispatch_claimed_at=NULL,dispatch_claimed_by=NULL,dispatch_token_hash=NULL,publication_error=NULL,updated_at=now() WHERE c.id=$1 AND c.status='failed' AND c.platform='telegram' AND c.approved_by IS NOT NULL AND EXISTS(SELECT 1 FROM channel_permissions p WHERE p.platform='telegram' AND p.external_channel_id=c.external_channel_id AND p.permission_status IN ('bot_admin','partner_authorized') AND p.verified_at IS NOT NULL) RETURNING c.id,c.status,c.dispatch_status",[req.params.id]);
+ if(!result.rows[0])return reply.code(409).send({error:'Campaign is not eligible for requeue or its channel is no longer authorized'});
+ await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'telegram.campaign.requeued','campaign',$2,'{}'::jsonb)",[req.user.id,req.params.id]);
+ return result.rows[0];
 });
 app.get('/api/v1/analytics/summary',async()=>{
  const {rows}=await pool.query("SELECT currency,count(DISTINCT campaign_id)::int AS campaigns,coalesce(sum(impressions),0)::text AS impressions,coalesce(sum(clicks),0)::text AS clicks,coalesce(sum(reactions),0)::text AS reactions,coalesce(sum(comments),0)::text AS comments,coalesce(sum(leads),0)::text AS leads,coalesce(sum(conversions),0)::text AS conversions,coalesce(sum(spend),0)::text AS spend,coalesce(sum(revenue),0)::text AS revenue FROM campaign_metrics WHERE metric_date>=CURRENT_DATE-29 GROUP BY currency ORDER BY currency");
