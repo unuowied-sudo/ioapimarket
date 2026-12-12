@@ -236,6 +236,8 @@ html[data-theme="dark"] .app-menu #logout:hover{background:#27272a!important}
 .app-menu .theme-toggle:focus-visible,
 .app-menu #logout:focus-visible{outline:2px solid #315fcb!important;outline-offset:2px!important}
 
+
+.workspace-tabs{display:flex;gap:6px;align-items:center;border-bottom:1px solid var(--line);margin:18px 0 20px;padding:0 2px;overflow-x:auto;scrollbar-width:none}.workspace-tabs::-webkit-scrollbar{display:none}.workspace-tab{flex:none;background:transparent!important;color:var(--muted)!important;border:0!important;border-bottom:2px solid transparent!important;border-radius:0!important;padding:10px 13px!important;font-size:13px!important;font-weight:600!important;white-space:nowrap}.workspace-tab.active{color:var(--accent)!important;border-bottom-color:var(--accent)!important}.workspace-tab:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}.workspace-tab-panel{min-width:0}.workspace-tab-panel.hidden{display:none!important}html[data-theme=dark] .workspace-tab{color:#a1a1aa!important}html[data-theme=dark] .workspace-tab.active{color:#6ee7b7!important;border-bottom-color:#6ee7b7!important}
 </style></head><body><header class="app-header">
  <div class="header-left">
   <details class="app-menu">
@@ -257,6 +259,8 @@ html[data-theme="dark"] .app-menu #logout:hover{background:#27272a!important}
   </details>
  </div>
 </header><main><div class="eyebrow">PUBLISHER PORTAL</div><h1>Seller workspace</h1><p class="muted">A unified workspace for the IO API Market ecosystem.</p><div id="notice"></div><section id="login-card" class="card"><h2>Seller sign in</h2><p class="muted small">Seller accounts use Google authentication. Your Seller role is assigned securely by IO API Market.</p><a href="/api/v1/auth/google/seller/start"><button type="button" class="google-signin-button"><svg class="google-mark" aria-hidden="true" viewBox="0 0 48 48" width="19" height="19" focusable="false"><path fill="#4285F4" d="M43.6 24.5c0-1.4-.1-2.8-.4-4.1H24v7.8h11a9.4 9.4 0 0 1-4.1 6.2v5.1h6.6c3.9-3.6 6.1-8.8 6.1-15Z"/><path fill="#34A853" d="M24 44c5.5 0 10.1-1.8 13.5-4.9l-6.6-5.1c-1.8 1.2-4 1.9-6.9 1.9-5.3 0-9.8-3.6-11.4-8.4H5.8v5.3A20 20 0 0 0 24 44Z"/><path fill="#FBBC05" d="M12.6 27.5a12 12 0 0 1 0-7v-5.3H5.8a20 20 0 0 0 0 17.6l6.8-5.3Z"/><path fill="#EA4335" d="M24 12.1c3 0 5.7 1 7.8 3.1l5.8-5.8C34.1 6.1 29.5 4 24 4A20 20 0 0 0 5.8 15.2l6.8 5.3c1.6-4.8 6.1-8.4 11.4-8.4Z"/></svg><span>Continue with Google</span></button></a><p id="login-message" class="small muted"></p></section><section id="workspace" class="hidden">
+<nav class="workspace-tabs" role="tablist" aria-label="Seller workspace sections"><button type="button" class="workspace-tab active" role="tab" aria-selected="true" aria-controls="tab-overview" data-tab="overview">Overview</button><button type="button" class="workspace-tab" role="tab" aria-selected="false" aria-controls="tab-profile" data-tab="profile">Developer profile</button><button type="button" class="workspace-tab" role="tab" aria-selected="false" aria-controls="tab-listings" data-tab="listings">API listings</button></nav>
+<section id="tab-overview" class="workspace-tab-panel" role="tabpanel">
 <section class="card connect-overview">
 <div class="row"><div><h2>Connect your AI Agent / MCP Server</h2><p class="muted small">Connect an external AI agent or MCP server to IO API Market. Add its server URL and credential reference to register the connection.</p></div><button id="refresh" class="secondary">Refresh</button></div>
 <div class="stats-panel" aria-label="Seller account summary"><div class="stats-grid">
@@ -268,7 +272,11 @@ html[data-theme="dark"] .app-menu #logout:hover{background:#27272a!important}
 <form id="mcp-form" class="form mcp-connect-form"><div><label>Connection name</label><input id="mcp-name" required></div><div><label>MCP Server URL (HTTPS)</label><input id="mcp-endpoint" type="url" required></div><div><label>Authentication</label><select id="mcp-auth-type"><option value="none">No authentication</option><option value="bearer">Bearer token</option></select></div><div><label>Bearer token</label><input id="mcp-token" type="password" autocomplete="new-password" spellcheck="false" placeholder="Paste access token"><p class="muted small">Encrypted at rest. Never displayed again.</p></div><div class="wide"><button>Register MCP connection</button></div></form>
 <div id="servers" class="stack"></div>
 </section>
+</section>
+<section id="tab-profile" class="workspace-tab-panel hidden" role="tabpanel">
 <div class="card"><h2>Developer profile</h2><form id="profile-form" class="form"><div><label>Legal name</label><input id="legal-name" required minlength="2"></div><div><label>Display name</label><input id="display-name" required minlength="2"></div><div><label>Technical email</label><input id="technical-email" type="email" required></div><div><label>Support URL</label><input id="support-url" type="url"></div><div class="wide"><label>Documentation URL</label><input id="docs-url" type="url"></div><div class="wide"><button>Save profile</button><span id="verification" class="pill">Not submitted</span></div></form></div>
+</section>
+<section id="tab-listings" class="workspace-tab-panel hidden" role="tabpanel">
 <div class="card"><h2>Submit an API listing</h2><p class="muted small">Upstream credentials are referenced by secret name only. Never paste secret values here.</p><form id="api-form" class="form">
 <div><label>Slug</label><input id="slug" pattern="[a-z0-9]+(-[a-z0-9]+)*" required></div><div><label>API name</label><input id="api-name" required></div><div><label>Category</label><input id="category" required></div><div><label>Upstream auth secret reference</label><input id="secret-ref" placeholder="MCP_SECRET_VENDOR_API" required></div>
 <div class="wide"><label>Description (min. 20 characters)</label><textarea id="description" required minlength="20"></textarea></div><div><label>Base URL (HTTPS)</label><input id="base-url" type="url" required></div><div><label>Health-check URL</label><input id="health-url" type="url" required></div>
@@ -320,4 +328,5 @@ html[data-theme="dark"] .app-menu #logout:hover{background:#27272a!important}
 </div>
 <div class="wide"><button>Submit listing with packages for review</button></div></form><div class="listing-results"><h3>Your API listings</h3><div id="listings" class="stack"></div></div></div>
 
+</section>
 </section></main><footer>IO API Market · Secure role-based workspace</footer><script src="/theme.js" defer></script><script src="/seller.js" defer></script></body></html>
