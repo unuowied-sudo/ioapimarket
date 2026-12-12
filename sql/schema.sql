@@ -5,7 +5,7 @@ CREATE TABLE IF NOT EXISTS admin_users (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   email text NOT NULL UNIQUE,
   password_hash text NOT NULL,
-  role text NOT NULL CHECK (role IN ('owner', 'admin', 'operator', 'viewer')),
+  role text NOT NULL CHECK (role IN ('owner', 'admin', 'operator', 'viewer', 'seller')),
   is_active boolean NOT NULL DEFAULT true,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
