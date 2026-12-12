@@ -51,3 +51,25 @@ This migration establishes data structures only. API routes, UI, provider integr
 The popularity metric reads `api_listing_usage_daily`. It is not a live usage counter until the API gateway records successful calls, unique buyers and revenue into this table. Reviews currently use the platform's authenticated account identity; before opening buyer reviews publicly, implement a dedicated marketplace-customer identity and verified-purchase entitlement so staff/admin accounts cannot masquerade as customers and only genuine buyers can review.
 
 Apply migration `011_storefront_discovery_reviews.sql` after migration 010.
+
+
+## Buyer accounts, verified reviews and API metering
+
+Buyer identities are separate from admin/operator accounts:
+- POST /api/v1/customers/register creates a marketplace customer (password minimum 14 characters) and returns a 30-day bearer session.
+- POST /api/v1/customers/login authenticates a marketplace customer.
+- POST /api/v1/storefront/apis/:slug/reviews requires a customer bearer token and an active entitlement linked to an order whose payment status is paid. An admin account cannot submit a buyer review.
+- Public review reads use api_customer_reviews; internal API security decisions remain in api_listing_reviews.
+
+Payment-provider integrations must create paid orders and entitlements only after verifying provider-signed webhooks or independently confirmed on-chain settlement. Do not expose any public endpoint that lets a browser mark an order paid or grant an entitlement. Refunds must transition the order and entitlement to refunded/revoked before the review can be submitted or remain eligible.
+
+Trusted API gateway metering:
+- POST /api/v1/integrations/gateway/usage accepts signed gateway events only.
+- Configure MARKETPLACE_METERING_SECRET on the platform and trusted gateway.
+- Headers: X-Marketplace-Timestamp (Unix seconds) and X-Marketplace-Signature (hex HMAC-SHA256).
+- Signature input: timestamp + "." + JSON.stringify(requestBody), using the exact transmitted JSON serialization.
+- Body: { eventId, listingSlug, outcome: "success"|"failure", buyerFingerprint: "sha256:<64 lowercase hex>", occurredAt? }.
+- Events are idempotent by event ID; duplicate deliveries do not inflate counts. Buyer fingerprints must be keyed/pseudonymized by the gateway and must never contain raw email, IP address, API key or payment identifiers.
+- Popularity is computed from successful gateway calls in the rolling 30-day window. A signed event is trusted only if the secret is protected and the reporting gateway is the only holder.
+
+This stage creates the customer identity, entitlement and usage event foundations. A real checkout/payment webhook integration, email verification, customer session revocation endpoint, order management UI, and automated refund reconciliation remain required before opening paid buyer accounts to the public. The schema alone does not prove a payment was collected.
