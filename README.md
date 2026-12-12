@@ -53,6 +53,22 @@ All `/api` routes except `/health` and `POST /api/v1/auth/login` require a datab
 
 Roles are `owner`, `admin`, `operator`, and `viewer`. Viewers are read-only. MCP connection and permission management and approval review/execution are restricted to owner/admin. Operators have read-only registry visibility and may request read/draft tools when explicitly permitted; viewers cannot access MCP registry details or execute tools.
 
+## Seller Skill packages and usage pricing
+
+Apply `sql/migrations/025_skill_plan_pricing.sql` after migration 024.
+
+Each API listing must have six active package options before it can pass owner/admin review: Basic, Plus and Pro, each with monthly and yearly terms. Each tier uses one currency and one charge model across both terms.
+
+- **Per skill:** fixed monthly or yearly subscription price, with an included call allowance.
+- **Per call:** each successful tool call is charged from the buyer wallet at the configured unit price; monthly/yearly term controls entitlement expiry.
+- **Over-limit:** per-skill plans may permit additional calls at a configured per-call price, or block calls after the included quota.
+- **Maximum calls:** optional hard cap applies even when paid over-limit usage is enabled.
+- **Metering:** paid calls are debited from the buyer wallet and split between the seller payable and platform revenue using the configured marketplace commission. Failed upstream calls are credited back through a compensating ledger transaction.
+- **Renewal:** terms expire monthly or yearly. Renewal is currently initiated manually by the buyer; automatic recurring wallet charging is not enabled.
+- **Currency:** prices are entered in minor units (IDR uses whole rupiah; USD uses cents).
+
+Plan settings are snapshotted into the order item and entitlement so changing a seller's future package prices does not rewrite existing buyer access. Buyers see the plan options and quota policy in API details before purchasing.
+
 ## Buyer AI Agent / MCP client access
 
 Buyers can create named, revocable MCP API keys from the Buyer workspace after Google sign-in. The raw key is shown once; only its SHA-256 hash is stored. The key is scoped to that buyer and exposes only currently active, paid API entitlements.
