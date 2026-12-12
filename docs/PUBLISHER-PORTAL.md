@@ -97,3 +97,24 @@ Migration `013_buyer_seller_mcp_gateway.sql` adds buyer API keys, seller-owned R
 
 ### Important production limits
 The current implementation does not yet integrate checkout/payment webhooks, wallet deposits, pay-as-you-go balance debits, subscription renewal, or a production-grade network egress proxy. Buyer API keys are bearer secrets: store them in the buyer's secret manager, never in source control or browser local storage. A buyer can revoke a compromised key from the customer account.
+
+
+## Owner wallet and personal-bank payout workflow
+
+Migration `014_billing_wallet_owner_payout.sql` adds a balanced double-entry ledger, IDR buyer/seller/owner accounts, payment intent and webhook records, encrypted payout destinations, owner profile KYC status and payout request workflow.
+
+### Owner (individual) setup
+1. Configure `MARKETPLACE_PAYOUT_ENCRYPTION_KEY` as a base64-encoded random 32-byte key in a secret manager. Do not commit it.
+2. As the owner, save your legal name and email with `PUT /api/v1/owner/profile`.
+3. An owner/admin reviewer verifies the profile with `POST /api/v1/admin/owner-profiles/:id/review` and decision `verified`.
+4. Add your personal bank account using `POST /api/v1/owner/payout-destinations`. The account holder name must match the verified legal name. The account number is AES-256-GCM encrypted; only a SHA-256 fingerprint and last four digits are exposed.
+5. A reviewer verifies the bank destination with `POST /api/v1/admin/payout-destinations/:id/review`.
+6. Review owner balances, destinations and payout history with `GET /api/v1/owner/finance`; request a withdrawal with `POST /api/v1/owner/payouts`.
+7. An owner/admin approves or cancels the request with `POST /api/v1/admin/payouts/:id/review`. Once the bank transfer is actually completed, record its provider reference with `POST /api/v1/admin/payouts/:id/settle`. A failed transfer releases the reserved balance back to the owner.
+
+### Accounting controls
+- Ledger transactions use immutable debit/credit postings, integer IDR amounts and idempotency keys. Database deferred constraints reject unbalanced transactions.
+- A payout approval reserves the owner liability before any transfer is marked paid. A failed payout reverses that reservation.
+- Owner funds, seller payable balances and buyer wallets are separate account types. The owner payout flow never reads or transfers seller balances.
+- This PR implements the accounting and approval workflow, not an automatic bank transfer or a live buyer checkout. Xendit payment-session and money-out adapters, signed payment/payout webhooks, reconciliation and production KYC checks remain a separate integration stage.
+- Do not enable personal-bank payouts for a company-registered merchant unless the PSP confirms the individual account is an eligible withdrawal destination. Xendit's Indonesian guidance distinguishes individual businesses from non-sole-proprietorship entities.
