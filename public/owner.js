@@ -32,12 +32,19 @@ $('payout-form').onsubmit=async e=>{
  const submit=e.submitter;if(submit)submit.disabled=true;
  const payload={destinationId:$('payout-destination').value,amountIdr:Number($('payout-amount').value)};
  const key=payoutKey(payload);
+ let created=false;
  try{
   await api('/api/v1/owner/payouts',{method:'POST',headers:{'Idempotency-Key':key},body:JSON.stringify(payload)});
-  notice('Payout request submitted. It is not a completed transfer.');
+  created=true;
   payoutRetry=null;try{sessionStorage.removeItem('ioam-payout-retry')}catch{}
-  e.target.reset();await load();
- }catch(err){notice(err.message+' Retry with the same payout details to avoid creating a duplicate request.')}
- finally{if(submit)submit.disabled=false}
+  notice('Payout request submitted. It is not a completed transfer.');
+  e.target.reset();
+ }catch(err){
+  notice(err.message+' If the result is uncertain, retry with the same payout details; the idempotency key will prevent a duplicate request.');
+ }finally{if(submit)submit.disabled=false}
+ if(created){
+  try{await load()}
+  catch{notice('Payout request submitted. Balance refresh failed; reload the page to update the status. Do not submit the payout again.')}
+ }
 };
 theme();
