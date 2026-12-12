@@ -126,6 +126,9 @@ Promise.all([loadCategories(),loadListings()]).catch(e=>notice(e.message));
  const apply=theme=>{
   const dark=theme==='dark';
   root.dataset.theme=dark?'dark':'light';
+  /* Keep mobile browser chrome synchronized with the active theme. */
+const themeColorMeta=document.querySelector('meta[name="theme-color"]');
+if(themeColorMeta)themeColorMeta.setAttribute('content',dark?'#09090b':'#fafafa');
   const toggle=document.getElementById('theme-toggle');
   if(toggle){toggle.textContent=dark?'☀ Light mode':'☾ Dark mode';toggle.setAttribute('aria-pressed',String(dark));}
  };
