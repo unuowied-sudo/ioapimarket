@@ -277,6 +277,15 @@ html[data-theme="dark"] .app-menu #logout:hover{background:#27272a!important}
 .app-menu .theme-toggle:focus-visible,
 .app-menu #logout:focus-visible{outline:2px solid #315fcb!important;outline-offset:2px!important}
 
+
+/* Login provider group follows the active theme instead of retaining a light surface. */
+.portal-login-links{background:#f4f4f5;border-color:#e4e4e7}
+html[data-theme="dark"] .portal-login-links{
+  background:#202026!important;
+  border-color:#3f3f46!important;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.025);
+}
+
 </style>
 </head>
 <body>
