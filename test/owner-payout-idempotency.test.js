@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+const server = await readFile(new URL('../src/server.js', import.meta.url), 'utf8');
+const owner = await readFile(new URL('../public/owner.js', import.meta.url), 'utf8');
+const start = server.indexOf("app.post('/api/v1/owner/payouts'");
+const end = server.indexOf("\napp.post('/api/v1/admin/owner-profiles", start);
+const route = server.slice(start, end);
+
+test('owner payout API requires a UUID idempotency key', () => {
+  assert.match(route, /req\.headers\['idempotency-key'\]/);
+  assert.match(route, /valid UUID Idempotency-Key header is required/);
+});
+
+test('owner payout retries replay only an identical request owned by the same owner', () => {
+  assert.match(route, /SELECT id,beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,status,requested_at FROM marketplace_payout_requests WHERE idempotency_key=\$1 FOR UPDATE/);
+  assert.match(route, /prior\.beneficiary_id!==req\.user\.id/);
+  assert.match(route, /prior\.destination_id!==req\.body\.destinationId/);
+  assert.match(route, /Number\(prior\.amount_minor\)!==req\.body\.amountIdr/);
+  assert.match(route, /reply\.code\(200\)\.send\(\{\.\.\.prior,replayed:true\}\)/);
+  assert.match(route, /idempotency_key\) VALUES\('owner',\$1,\$2,\$3,'IDR',\$4\)/);
+});
+
+test('owner payout browser keeps the same key for retries and blocks duplicate clicks', () => {
+  assert.match(owner, /sessionStorage\.getItem\('ioam-payout-retry'\)/);
+  assert.match(owner, /headers:\{'Idempotency-Key':key\}/);
+  assert.match(owner, /submit\.disabled=true/);
+  assert.match(owner, /sessionStorage\.removeItem\('ioam-payout-retry'\)/);
+});
