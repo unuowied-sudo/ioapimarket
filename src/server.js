@@ -593,6 +593,34 @@ slug:{type:'string',pattern:'^[a-z0-9]+(-[a-z0-9]+)*$',maxLength:100},name:{type
  return reply.code(201).send(rows[0]);
 });
 
+app.post('/api/v1/publisher/apis/:id/plans',{schema:{body:{type:'object',additionalProperties:false,required:['plans'],properties:{plans:{type:'array',minItems:2,maxItems:6,items:{type:'object',additionalProperties:false,required:['tier','chargeModel','currency','billingInterval','priceMinor','includedCalls','maxCalls','perCallPriceMinor','overageEnabled','overagePriceMinor'],properties:{tier:{type:'string',enum:['basic','plus','pro']},chargeModel:{type:'string',enum:['per_skill','per_call']},currency:{type:'string',enum:['IDR','USD']},billingInterval:{type:'string',enum:['month','year']},priceMinor:{type:'integer',minimum:0,maximum:100000000000},includedCalls:{type:'integer',minimum:0,maximum:1000000000},maxCalls:{anyOf:[{type:'integer',minimum:1,maximum:1000000000},{type:'null'}]},perCallPriceMinor:{type:'integer',minimum:0,maximum:100000000000},overageEnabled:{type:'boolean'},overagePriceMinor:{type:'integer',minimum:0,maximum:100000000000}}}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const profile=(await pool.query("SELECT id FROM developer_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
+ if(!profile)return reply.code(409).send({error:'Create a seller profile first'});
+ const listing=(await pool.query("SELECT id FROM api_listings WHERE id=$1 AND developer_id=$2",[req.params.id,profile.id])).rows[0];
+ if(!listing)return reply.code(404).send({error:'API listing not found for this seller'});
+ const plans=req.body.plans;
+ const seen=new Set();
+ for(const p of plans){
+  const key=[p.tier,p.billingInterval,p.chargeModel].join(':');
+  if(seen.has(key))return reply.code(400).send({error:'Duplicate plan tier, interval and charge model'});seen.add(key);
+  if(p.chargeModel==='per_skill'&&p.priceMinor<=0)return reply.code(400).send({error:'Per-skill plans require a positive subscription price'});
+  if(p.chargeModel==='per_call'&&p.perCallPriceMinor<=0)return reply.code(400).send({error:'Per-call plans require a positive per-call price'});
+  if(p.maxCalls!==null&&p.maxCalls<p.includedCalls)return reply.code(400).send({error:'Maximum calls cannot be lower than included calls'});
+  if(p.overageEnabled&&p.overagePriceMinor<=0)return reply.code(400).send({error:'Over-limit pricing must be positive when enabled'});
+ }
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  await client.query("UPDATE api_listing_plans SET is_active=false,updated_at=now() WHERE listing_id=$1",[listing.id]);
+  const saved=[];
+  for(const p of plans){
+   const row=(await client.query("INSERT INTO api_listing_plans(listing_id,tier,charge_model,currency,billing_interval,price_minor,included_calls,max_calls,per_call_price_minor,overage_enabled,overage_price_minor,is_active) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,true) ON CONFLICT(listing_id,tier,billing_interval,charge_model) DO UPDATE SET currency=EXCLUDED.currency,price_minor=EXCLUDED.price_minor,included_calls=EXCLUDED.included_calls,max_calls=EXCLUDED.max_calls,per_call_price_minor=EXCLUDED.per_call_price_minor,overage_enabled=EXCLUDED.overage_enabled,overage_price_minor=EXCLUDED.overage_price_minor,is_active=true,updated_at=now() RETURNING id,tier,charge_model,currency,billing_interval,price_minor,included_calls,max_calls,per_call_price_minor,overage_enabled,overage_price_minor,is_active",[listing.id,p.tier,p.chargeModel,p.currency,p.billingInterval,p.priceMinor,p.includedCalls,p.maxCalls,p.perCallPriceMinor,p.overageEnabled,p.overagePriceMinor])).rows[0];
+   saved.push(row);
+  }
+  await client.query('COMMIT');return reply.code(200).send({items:saved});
+ }catch(error){await client.query('ROLLBACK');req.log.error({err:error},'Seller plan configuration failed');return reply.code(500).send({error:'Could not save plan configuration'});}finally{client.release();}
+});
 app.post('/api/v1/publisher/mcp-servers/:id/listing',{schema:{body:{type:'object',additionalProperties:false,required:['slug','name','category','description','privacyDeclaration'],properties:{slug:{type:'string',pattern:'^[a-z0-9]+(-[a-z0-9]+)*$',maxLength:100},name:{type:'string',minLength:2,maxLength:160},category:{type:'string',minLength:2,maxLength:80},description:{type:'string',minLength:20,maxLength:4000},privacyDeclaration:{type:'object'},useCases:{type:'array',maxItems:20,items:{type:'string',maxLength:300}}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  const server=(await pool.query("SELECT s.id,s.endpoint,s.secret_ref,s.developer_id FROM seller_mcp_servers s JOIN developer_profiles d ON d.id=s.developer_id WHERE s.id=$1 AND d.owner_user_id=$2",[req.params.id,req.user.id])).rows[0];
