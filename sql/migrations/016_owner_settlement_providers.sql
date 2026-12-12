@@ -63,3 +63,6 @@ CREATE TABLE IF NOT EXISTS marketplace_provider_webhook_events (
  processed_at timestamptz,
  UNIQUE(provider,external_event_id)
 );
+
+ALTER TABLE marketplace_billing_accounts DROP CONSTRAINT IF EXISTS marketplace_billing_accounts_account_type_check;
+ALTER TABLE marketplace_billing_accounts ADD CONSTRAINT marketplace_billing_accounts_account_type_check CHECK(account_type IN ('buyer_wallet','seller_payable','owner_payable','platform_revenue','psp_clearing','payout_clearing','settlement_receivable','bank_cash'));
