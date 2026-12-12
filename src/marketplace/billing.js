@@ -35,14 +35,17 @@ export async function ensureBillingAccount(client,{type,ownerRef=null,currency='
   return existing.rows[0].id;
 }
 export async function postBalancedTransaction(client,{idempotencyKey,source,description,metadata={},createdBy=null,postings}) {
-  const found=await client.query("SELECT id FROM marketplace_ledger_transactions WHERE idempotency_key=$1",[idempotencyKey]);
-  if(found.rows[0])return {id:found.rows[0].id,duplicate:true};
   const totalDebit=postings.reduce((sum,item)=>sum+BigInt(item.debit||0),0n);
   const totalCredit=postings.reduce((sum,item)=>sum+BigInt(item.credit||0),0n);
   if(totalDebit<=0n||totalDebit!==totalCredit)throw new Error('Ledger transaction must have equal non-zero debit and credit totals');
   const inserted=await client.query(
-   "INSERT INTO marketplace_ledger_transactions(idempotency_key,source,description,metadata,created_by) VALUES($1,$2,$3,$4::jsonb,$5) RETURNING id",
+   "INSERT INTO marketplace_ledger_transactions(idempotency_key,source,description,metadata,created_by) VALUES($1,$2,$3,$4::jsonb,$5) ON CONFLICT(idempotency_key) DO NOTHING RETURNING id",
    [idempotencyKey,source,description,JSON.stringify(metadata),createdBy]);
+  if(!inserted.rows[0]){
+   const found=await client.query("SELECT id FROM marketplace_ledger_transactions WHERE idempotency_key=$1",[idempotencyKey]);
+   if(!found.rows[0])throw new Error('Idempotent ledger transaction could not be loaded');
+   return {id:found.rows[0].id,duplicate:true};
+  }
   const transactionId=inserted.rows[0].id;
   for(const item of postings)await client.query(
    "INSERT INTO marketplace_ledger_postings(transaction_id,account_id,debit_minor,credit_minor) VALUES($1,$2,$3,$4)",
