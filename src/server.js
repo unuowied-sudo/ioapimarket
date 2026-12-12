@@ -561,9 +561,12 @@ app.post('/mcp/v1',async(req,reply)=>{
     if(prior.request_hash!==requestHash){await reservation.query('ROLLBACK');return {jsonrpc:'2.0',id,error:{code:-32600,message:'Idempotency-Key was already used with a different request'}};}
     if(prior.status==='completed'){await reservation.query('ROLLBACK');return {...prior.response,id};}
     if(prior.status==='processing'){
-     await reservation.query("UPDATE marketplace_mcp_call_idempotency SET status='unknown',updated_at=now() WHERE id=$1 AND status='processing' AND updated_at<now()-interval '3 minutes'",[prior.id]);
+     const stale=await reservation.query("UPDATE marketplace_mcp_call_idempotency SET status='unknown',updated_at=now() WHERE id=$1 AND status='processing' AND updated_at<now()-interval '3 minutes'",[prior.id]);
+     if(stale.rowCount)await reservation.query('COMMIT');
+     else await reservation.query('ROLLBACK');
+    }else{
+     await reservation.query('ROLLBACK');
     }
-    await reservation.query('ROLLBACK');
     return {jsonrpc:'2.0',id,error:{code:-32006,message:'A request with this Idempotency-Key is already processing or has an unknown upstream outcome. Do not retry with a new key until reconciled.'}};
    }
    const idem=(await reservation.query("INSERT INTO marketplace_mcp_call_idempotency(buyer_api_key_id,key_hash,request_hash,status) VALUES($1,$2,$3,'processing') RETURNING id",[key.id,idempotencyHash,requestHash])).rows[0];
