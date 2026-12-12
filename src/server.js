@@ -202,15 +202,22 @@ async function buyerTools(customerId,req) {
  for(const listing of listings) {
   if(listing.seller_mcp_server_id) {
    const server=(await pool.query("SELECT id,status,endpoint,secret_ref,auth_type,credential_ciphertext,credential_nonce,credential_tag,credential_version FROM seller_mcp_servers WHERE id=$1",[listing.seller_mcp_server_id])).rows[0];
-   if(!server||server.status!=='approved')continue;
-   const connectionId='seller-mcp:'+server.id;
-   if(!runtime.listConnections().some(item=>item.id===connectionId)){
-    let authToken=null;
-    if(server.auth_type==='bearer'){
-     authToken=decryptMcpCredential({ciphertext:server.credential_ciphertext,nonce:server.credential_nonce,tag:server.credential_tag,version:Number(server.credential_version)});
-    }
-    runtime.register({id:connectionId,name:'Seller MCP '+server.id,transport:'streamable-http',endpoint:server.endpoint,secretEnv:server.secret_ref,authToken});
+   const connectionId='seller-mcp:'+server?.id;
+   if(!server||server.status!=='approved'){
+    if(server?.id)await runtime.disconnect(connectionId);
+    continue;
    }
+   let authToken=null;
+   if(server.auth_type==='bearer'){
+    try{
+     authToken=decryptMcpCredential({ciphertext:server.credential_ciphertext,nonce:server.credential_nonce,tag:server.credential_tag,version:Number(server.credential_version)});
+    }catch(error){
+     await runtime.disconnect(connectionId);
+     req.log.error({err:error,serverId:server.id},'Seller MCP credential decryption failed');
+     continue;
+    }
+   }
+   await runtime.sync({id:connectionId,name:'Seller MCP '+server.id,transport:'streamable-http',endpoint:server.endpoint,secretEnv:server.secret_ref,authToken});
    if(!runtime.listConnections().find(item=>item.id===connectionId)?.enabled) {
     try { await runtime.connect(connectionId); } catch(error) { req.log.warn({err:error,serverId:server.id},'Seller MCP unavailable'); continue; }
    }
