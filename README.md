@@ -31,6 +31,14 @@ npm run dev
 
 The bootstrap owner is created only when no admin user exists. Use a unique password of at least 14 characters. Keep `.env` outside source control.
 
+## Database migration runner
+
+- `npm run db:migrate:dry-run` previews the base schema and pending migrations without writing to PostgreSQL.
+- `npm run db:migrate` applies `sql/schema.sql` on an empty database, then applies numbered migrations in order.
+- Each migration runs in its own transaction under a PostgreSQL advisory lock. The ledger stores the migration filename and SHA-256 checksum; changed historical migrations are rejected.
+- The runner deliberately refuses to guess the state of an existing database that has tables but no migration ledger. Back up the database, inventory the applied SQL, and baseline it under a controlled operator-reviewed procedure before using the runner.
+- The application does not auto-run migrations at startup. Production migration execution remains an explicit release operation.
+
 ## Authentication and roles
 
 All `/api` routes except `/health` and `POST /api/v1/auth/login` require a database-backed bearer session. Login returns an opaque token; only its SHA-256 hash is stored in PostgreSQL. Sessions expire after 12 hours.
