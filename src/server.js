@@ -720,6 +720,7 @@ app.post('/api/v1/admin/seller-mcp-servers/:id/review',{schema:{body:{type:'obje
  if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin review required'});
  const result=await pool.query("UPDATE seller_mcp_servers SET status=$1,updated_at=now() WHERE id=$2 RETURNING id,status",[req.body.decision,req.params.id]);
  if(!result.rowCount)return reply.code(404).send({error:'Seller MCP server not found'});
+ if(req.body.decision!=='approved')await runtime.disconnect('seller-mcp:'+req.params.id);
  await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'seller_mcp.reviewed','seller_mcp_server',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({decision:req.body.decision,notes:req.body.notes||null})]);
  return result.rows[0];
 });
