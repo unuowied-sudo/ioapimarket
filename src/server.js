@@ -14,6 +14,7 @@ import { pool, initDatabase } from './db.js';
 import { McpRuntime } from './mcp/runtime.js';
 import { validateRemoteEndpoint, validateSecretEnvName, assertPublicEndpoint } from './mcp/policy.js';
 import { hashPassword, verifyPassword, hashToken, createSessionToken } from './auth.js';
+import { randomSecret, sha256, buildGoogleAuthorizationUrl, exchangeGoogleCode, verifyGoogleIdToken, safeEqualText } from './auth/google-oauth.js';
 import { PERMISSIONS, canReadMcpRegistry, canRequestTool, requiresHumanApproval, validateToolRequest } from './mcp/permissions.js';
 import { canEditCampaign, canReviewCampaign, canSubmitCampaign } from './campaigns/policy.js';
 import { generateContentDraft } from './ai/content-studio.js';
@@ -46,6 +47,15 @@ const port = runtimeConfig.port;
 const host = runtimeConfig.host;
 const origins = runtimeConfig.origins;
 const runtime = new McpRuntime({ logger: app.log });
+const publicUrl = process.env.APP_PUBLIC_URL || '';
+const googleClientId = process.env.GOOGLE_OAUTH_CLIENT_ID || '';
+const googleClientSecret = process.env.GOOGLE_OAUTH_CLIENT_SECRET || '';
+const cookieSecure = publicUrl.startsWith('https://');
+const cookie = (name,value,{httpOnly=true,maxAge=2592000,sameSite='Lax'}={}) => name+'='+encodeURIComponent(value)+'; Path=/; Max-Age='+maxAge+'; SameSite='+sameSite+(httpOnly?'; HttpOnly':'')+(cookieSecure?'; Secure':'');
+const clearCookie = (name,{httpOnly=true,sameSite='Lax'}={}) => cookie(name,'',{httpOnly,maxAge:0,sameSite});
+const parseCookies = header => Object.fromEntries(String(header||'').split(';').map(x=>x.trim()).filter(Boolean).map(x=>{const i=x.indexOf('=');return i<0?['','']:[x.slice(0,i),decodeURIComponent(x.slice(i+1))]}).filter(x=>x[0]));
+const oauthRedirectUri = type => publicUrl.replace(/\/$/,'')+'/api/v1/auth/google/'+type+'/callback';
+const buyerCookieName='iom_buyer_session', sellerCookieName='iom_seller_session', csrfCookieName='iom_csrf';
 
 await app.register(rawBody, { field:'rawBody', global:false, encoding:'utf8', runFirst:true });
 await app.register(helmet, { hsts: runtimeConfig.production ? { maxAge: 31536000, includeSubDomains: false, preload: false } : false, contentSecurityPolicy: { directives: { defaultSrc: ["'self'"], scriptSrc: ["'self'"], styleSrc: ["'self'", "'unsafe-inline'"], imgSrc: ["'self'", 'data:', 'https:'], connectSrc: ["'self'"], objectSrc: ["'none'"], baseUri: ["'self'"], frameAncestors: ["'none'"] } } });
@@ -53,15 +63,17 @@ await app.register(cors, { origin(origin, cb) { if (!origin || origins.includes(
 await app.register(rateLimit, { max: 120, timeWindow: '1 minute' });
 await app.register(fastifyStatic, { root: path.resolve(here, '../public'), prefix: '/' });
 
-const publicApiPaths = new Set(['/api/v1/auth/login','/api/v1/integrations/telegram/events','/api/v1/integrations/telegram/campaigns/claim','/api/v1/integrations/telegram/campaigns/result','/api/v1/storefront/categories','/api/v1/storefront/apis','/api/v1/storefront/apis/popular','/api/v1/customers/register','/api/v1/customers/login','/api/v1/customers/logout','/api/v1/customers/api-keys','/api/v1/customers/api-keys/revoke','/api/v1/customers/orders','/api/v1/customers/entitlements','/api/v1/customers/wallet','/api/v1/customers/wallet/topups','/api/v1/customers/wallet/payment-methods','/api/v1/customers/wallet/alternative-topups','/api/v1/customers/wallet/alternative-topups/tx','/api/v1/customers/wallet/paypal/capture','/api/v1/integrations/gateway/usage','/api/v1/integrations/xendit/payment-sessions','/api/v1/integrations/settlements/lemon-squeezy/webhook','/api/v1/integrations/settlements/wise-business/webhook','/mcp/v1']);
+const publicApiPaths = new Set(['/api/v1/auth/google/buyer/start','/api/v1/auth/google/buyer/callback','/api/v1/auth/google/seller/start','/api/v1/auth/google/seller/callback','/api/v1/auth/login','/api/v1/integrations/telegram/events','/api/v1/integrations/telegram/campaigns/claim','/api/v1/integrations/telegram/campaigns/result','/api/v1/storefront/categories','/api/v1/storefront/apis','/api/v1/storefront/apis/popular','/api/v1/customers/register','/api/v1/customers/login','/api/v1/customers/logout','/api/v1/customers/api-keys','/api/v1/customers/api-keys/revoke','/api/v1/customers/orders','/api/v1/customers/entitlements','/api/v1/customers/wallet','/api/v1/customers/wallet/topups','/api/v1/customers/wallet/payment-methods','/api/v1/customers/wallet/alternative-topups','/api/v1/customers/wallet/alternative-topups/tx','/api/v1/customers/wallet/paypal/capture','/api/v1/integrations/gateway/usage','/api/v1/integrations/xendit/payment-sessions','/api/v1/integrations/settlements/lemon-squeezy/webhook','/api/v1/integrations/settlements/wise-business/webhook','/mcp/v1']);
 app.decorateRequest('user', null);
 app.addHook('onRequest', async (req,reply)=>{
  if(req.url==='/health'||!req.url.startsWith('/api/')||publicApiPaths.has(req.url.split('?')[0])||(req.method==='POST'&&/^\/api\/v1\/storefront\/apis\/[^/]+\/reviews$/.test(req.url.split('?')[0]))||(req.method==='GET'&&req.url.split('?')[0].startsWith('/api/v1/storefront/')))return;
  if(!pool)return reply.code(503).send({error:'Database-backed identity is required; configure DATABASE_URL'});
  const m=/^Bearer\s+([A-Za-z0-9_-]{32,})$/i.exec(req.headers.authorization||'');
- if(!m)return reply.code(401).send({error:'Authentication required'});
- const {rows}=await pool.query('SELECT u.id,u.email,u.role FROM admin_sessions s JOIN admin_users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now() AND u.is_active=true',[hashToken(m[1])]);
- if(!rows[0])return reply.code(401).send({error:'Invalid or expired session'});
+ const cookies=parseCookies(req.headers.cookie);
+ const sessionToken=m?.[1] || (req.url.startsWith('/api/v1/') ? cookies[sellerCookieName] : null);
+ if(!sessionToken)return reply.code(401).send({error:'Authentication required'});
+ const {rows}=await pool.query('SELECT u.id,u.email,u.role FROM admin_sessions s JOIN admin_users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now() AND u.is_active=true',[hashToken(sessionToken)]);
+ if(!rows[0] || (cookies[sellerCookieName] && rows[0].role!=='seller'))return reply.code(401).send({error:'Invalid or expired session'});
  req.user=rows[0];
 });
 app.addHook('preHandler',async(req,reply)=>{
@@ -70,6 +82,63 @@ app.addHook('preHandler',async(req,reply)=>{
  const denial=roleAccessDenial({role:req.user?.role,method:req.method,path,canReadRegistry:canReadMcpRegistry(req.user?.role)});
  if(denial)return reply.code(403).send({error:denial});
 });
+
+async function startGoogleOAuth(type,reply) {
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ if(!googleClientId||!googleClientSecret||!publicUrl.startsWith('https://'))return reply.code(503).send({error:'Google OAuth is not configured'});
+ const state=randomSecret(),nonce=randomSecret(),codeVerifier=randomSecret(48);
+ await pool.query("INSERT INTO marketplace_oauth_transactions(state_hash,account_type,nonce,code_verifier,expires_at) VALUES($1,$2,$3,$4,now()+interval '10 minutes')",[sha256(state),type,nonce,codeVerifier]);
+ const stateCookie='iom_oauth_'+type+'_state';
+ reply.header('Set-Cookie',cookie(stateCookie,state,{httpOnly:true,maxAge:600}));
+ return reply.redirect(buildGoogleAuthorizationUrl({clientId:googleClientId,redirectUri:oauthRedirectUri(type),state,nonce,codeVerifier}));
+}
+async function finishGoogleOAuth(type,req,reply) {
+ const fail=message=>reply.code(400).type('text/plain').send('Google sign-in failed: '+message);
+ if(!pool||!googleClientId||!googleClientSecret)return fail('OAuth is not configured');
+ const cookies=parseCookies(req.headers.cookie),state=String(req.query.state||''),code=String(req.query.code||''),stateCookie='iom_oauth_'+type+'_state';
+ if(!state||!code||!safeEqualText(state,cookies[stateCookie]||''))return fail('Invalid OAuth state');
+ const tx=(await pool.query("DELETE FROM marketplace_oauth_transactions WHERE state_hash=$1 AND account_type=$2 AND expires_at>now() RETURNING nonce,code_verifier",[sha256(state),type])).rows[0];
+ if(!tx)return fail('Expired or already used OAuth state');
+ try {
+  const token=await exchangeGoogleCode({code,codeVerifier:tx.code_verifier,clientId:googleClientId,clientSecret:googleClientSecret,redirectUri:oauthRedirectUri(type)});
+  const identity=await verifyGoogleIdToken(token.id_token,{clientId:googleClientId,expectedNonce:tx.nonce});
+  const db=await pool.connect();let account,session=randomSecret(),csrf=randomSecret();
+  try {
+   await db.query('BEGIN');
+   const prior=(await db.query("SELECT account_type,buyer_customer_id,seller_user_id FROM marketplace_auth_identities WHERE provider='google' AND subject=$1 FOR UPDATE",[identity.subject])).rows[0];
+   if(prior&&prior.account_type!==type)throw new Error('Google account already belongs to another account type');
+   if(prior&&type==='buyer')account=(await db.query("SELECT id,email,display_name FROM marketplace_customers WHERE id=$1 AND is_active=true",[prior.buyer_customer_id])).rows[0];
+   if(prior&&type==='seller')account=(await db.query("SELECT id,email,role FROM admin_users WHERE id=$1 AND is_active=true AND role='seller'",[prior.seller_user_id])).rows[0];
+   if(prior&&!account)throw new Error('Linked account is inactive');
+   if(!prior&&type==='buyer'){
+    const exists=(await db.query("SELECT id FROM marketplace_customers WHERE lower(email)=lower($1)",[identity.email])).rows[0];
+    if(exists)throw new Error('An account with this email already exists; contact support for secure linking');
+    const display=(identity.name||identity.email.split('@')[0]).slice(0,80).padEnd(2,'_');
+    account=(await db.query("INSERT INTO marketplace_customers(email,password_hash,display_name,email_verified_at) VALUES($1,$2,$3,now()) RETURNING id,email,display_name",[identity.email,await hashPassword(randomSecret(48)),display])).rows[0];
+    await db.query("INSERT INTO marketplace_auth_identities(provider,subject,account_type,buyer_customer_id,email) VALUES('google',$1,'buyer',$2,$3)",[identity.subject,account.id,identity.email]);
+   }
+   if(!prior&&type==='seller'){
+    const exists=(await db.query("SELECT id FROM admin_users WHERE lower(email)=lower($1)",[identity.email])).rows[0];
+    if(exists)throw new Error('An account with this email already exists; contact platform owner for secure linking');
+    account=(await db.query("INSERT INTO admin_users(email,password_hash,role) VALUES($1,$2,'seller') RETURNING id,email,role",[identity.email,await hashPassword(randomSecret(48))])).rows[0];
+    const display=(identity.name||identity.email.split('@')[0]).slice(0,120);
+    await db.query("INSERT INTO developer_profiles(owner_user_id,legal_name,display_name,technical_email) VALUES($1,$2,$3,$4)",[account.id,display.slice(0,200).padEnd(2,'_'),display.padEnd(2,'_'),identity.email]);
+    await db.query("INSERT INTO marketplace_auth_identities(provider,subject,account_type,seller_user_id,email) VALUES('google',$1,'seller',$2,$3)",[identity.subject,account.id,identity.email]);
+   }
+   if(type==='buyer')await db.query("INSERT INTO marketplace_customer_sessions(customer_id,token_hash,expires_at) VALUES($1,$2,now()+interval '30 days')",[account.id,hashToken(session)]);
+   else await db.query("INSERT INTO admin_sessions(user_id,token_hash,expires_at) VALUES($1,$2,now()+interval '12 hours')",[account.id,hashToken(session)]);
+   await db.query("UPDATE marketplace_auth_identities SET last_authenticated_at=now(),email=$2 WHERE provider='google' AND subject=$1",[identity.subject,identity.email]);
+   await db.query('COMMIT');
+  }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
+  reply.header('Set-Cookie',[clearCookie(stateCookie),cookie(type==='buyer'?buyerCookieName:sellerCookieName,session,{httpOnly:true,maxAge:type==='buyer'?2592000:43200}),cookie(csrfCookieName,csrf,{httpOnly:false,maxAge:type==='buyer'?2592000:43200,sameSite:'Strict'})]);
+  return reply.redirect(type==='buyer'?'/marketplace.html?login=success':'/seller.html?login=success');
+ }catch(e){req.log.warn({err:e,accountType:type},'Google OAuth callback rejected');return fail(e.message.includes('already')?e.message:'Unable to complete Google sign-in');}
+}
+app.get('/api/v1/auth/google/buyer/start',async(req,reply)=>startGoogleOAuth('buyer',reply));
+app.get('/api/v1/auth/google/seller/start',async(req,reply)=>startGoogleOAuth('seller',reply));
+app.get('/api/v1/auth/google/buyer/callback',async(req,reply)=>finishGoogleOAuth('buyer',req,reply));
+app.get('/api/v1/auth/google/seller/callback',async(req,reply)=>finishGoogleOAuth('seller',req,reply));
+
 app.post('/api/v1/auth/login',{config:{rateLimit:{max:5,timeWindow:'15 minutes'}},schema:{body:{type:'object',additionalProperties:false,required:['email','password'],properties:{email:{type:'string',format:'email',maxLength:254},password:{type:'string',minLength:1,maxLength:256}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is not configured'});
  const {rows}=await pool.query('SELECT id,email,role,password_hash FROM admin_users WHERE lower(email)=lower($1) AND is_active=true',[req.body.email]);
