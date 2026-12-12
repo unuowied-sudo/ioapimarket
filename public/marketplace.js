@@ -87,7 +87,7 @@ $('tab-browse').addEventListener('click',()=>loadBrowse().catch(e=>notice(e.mess
 $('tab-popular').addEventListener('click',()=>loadPopular().catch(e=>notice(e.message)));
 $('api-grid').addEventListener('click',e=>{const b=e.target.closest('[data-open]');if(b)openDetail(b.dataset.open);});
 $('close-detail').addEventListener('click',()=>{$('detail-panel').classList.add('hidden');currentListing=null;});
-async function restoreBuyer(){try{const data=await api('/api/v1/customers/me');setCustomer(data);}catch{customerToken=null;customer=null;}}
+async function restoreBuyer(){try{const data=await api('/api/v1/customers/me');setCustomer(data);}catch{customerToken=null;customer=null;$('buyer-panel').classList.add('hidden');$('logout').classList.add('hidden');$('auth-panel').classList.remove('hidden');}}
 $('logout').addEventListener('click',async()=>{
  try{await api('/api/v1/customers/logout',{method:'POST',body:'{}'});}catch{}
  customerToken=null;customer=null;
