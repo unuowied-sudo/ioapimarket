@@ -51,9 +51,24 @@ async function openDetail(slug){
   $('detail-usecases').innerHTML=useCases.length?'<strong>Use cases</strong>'+useCases.map(x=>'<div class="review">'+escapeHtml(x)+'</div>').join(''):'';
   $('detail-meta').textContent=Number(item.average_rating||0).toFixed(1)+' / 5 · '+Number(item.review_count||0)+' reviews · Published '+(item.published_at?new Date(item.published_at).toLocaleDateString():'—');
   $('detail-rating').textContent='★'.repeat(Math.round(Number(item.average_rating||0)))+' '+Number(item.average_rating||0).toFixed(1);
-  $('detail-price').textContent=priceLabel(item);
-  $('detail-pricing-note').textContent=item.pricing_model==='subscription'?'Recurring subscription. Your wallet must hold the full amount in '+item.currency+'.':item.pricing_model==='freemium'?'Free access with the included call quota.':'Pay-as-you-go checkout is not enabled yet.';
-  $('buy-api').disabled=item.pricing_model==='pay_as_you_go';$('buy-api').textContent=item.pricing_model==='freemium'?'Activate free access':'Purchase API';
+  const plans=Array.isArray(item.plans)?item.plans:[];
+  $('plan-select').innerHTML=plans.length?plans.map(p=>'<option value="'+escapeHtml(p.id)+'">'+escapeHtml(p.tier.toUpperCase())+' · '+escapeHtml(p.billing_interval==='month'?'Monthly':'Yearly')+' · '+escapeHtml(p.charge_model==='per_skill'?'Per skill':'Per call')+'</option>').join(''):'<option value="">Legacy listing pricing</option>';
+  const renderSelectedPlan=()=>{
+   const plan=plans.find(p=>p.id===$('plan-select').value);
+   if(plan){
+    $('detail-price').textContent=plan.charge_model==='per_skill'?money(plan.price_minor,plan.currency)+' / '+(plan.billing_interval==='month'?'month':'year'):money(plan.per_call_price_minor,plan.currency)+' / call';
+    const quota=Number(plan.included_calls||0).toLocaleString();
+    const cap=plan.max_calls?Number(plan.max_calls).toLocaleString():'No hard cap';
+    const over=plan.charge_model==='per_call'?'Calls are billed individually.':plan.overage_enabled?'Over-limit calls: '+money(plan.overage_price_minor,plan.currency)+' each.':'Over-limit calls are blocked.';
+    $('detail-pricing-note').textContent=quota+' included calls · '+cap+' maximum · '+over+' '+(plan.billing_interval==='month'?'Monthly':'Yearly')+' access; renew manually at the end of the term.';
+    $('buy-api').disabled=false;$('buy-api').textContent='Choose '+plan.tier.toUpperCase()+' plan';
+   }else{
+    $('detail-price').textContent=priceLabel(item);
+    $('detail-pricing-note').textContent=item.pricing_model==='subscription'?'Recurring subscription. Your wallet must hold the full amount in '+item.currency+'.':item.pricing_model==='freemium'?'Free access with the included call quota.':'Pricing is not available for purchase yet.';
+    $('buy-api').disabled=item.pricing_model==='pay_as_you_go';$('buy-api').textContent=item.pricing_model==='freemium'?'Activate free access':'Purchase API';
+   }
+  };
+  $('plan-select').onchange=renderSelectedPlan;renderSelectedPlan();
   $('buy-note').textContent=customer?'Signed in as '+customer.email+'.':'Sign in to purchase. Subscription purchases use your matching wallet balance.';
   $('reviews').innerHTML=reviews.items.length?reviews.items.map(r=>'<article class="review"><div class="row"><strong>'+escapeHtml(r.title)+'</strong><span class="stars">'+'★'.repeat(r.rating)+'☆'.repeat(5-r.rating)+'</span></div><p>'+escapeHtml(r.body)+'</p><div class="muted small">'+escapeHtml(r.reviewer)+' · '+new Date(r.created_at).toLocaleDateString()+'</div></article>').join(''):'<div class="empty">No reviews yet.</div>';
   $('review-form').classList.toggle('hidden',!customer);
@@ -137,7 +152,8 @@ $('buy-api').addEventListener('click',async()=>{
  if(!customerToken){$('auth-panel').scrollIntoView({behavior:'smooth'});notice('Sign in first to purchase or activate an API.');return;}
  if(!currentListing)return;
  try{
-  const result=await api('/api/v1/customers/orders',{method:'POST',body:JSON.stringify({listingId:currentListing.id,idempotencyKey:crypto.randomUUID()})});
+  const selectedPlan=currentListing.plans?.find(p=>p.id===$('plan-select').value);
+  const result=await api('/api/v1/customers/orders',{method:'POST',body:JSON.stringify({listingId:currentListing.id,...(selectedPlan?{planId:selectedPlan.id}:{}),idempotencyKey:crypto.randomUUID()})});
   notice('Purchase completed. '+result.entitlement.call_limit+' API calls are now available.');
   await loadBuyer();await openDetail(currentListing.slug);
  }catch(error){notice(error.message);}
