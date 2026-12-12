@@ -40,5 +40,10 @@ $('api-form').onsubmit=async e=>{e.preventDefault();try{
  notice('API listing and Basic, Plus, Pro monthly/yearly packages submitted for review.');e.target.reset();await load();
 }catch(e){notice(e instanceof SyntaxError?'OpenAPI and privacy declaration must be valid JSON.':e.message)}};
 $('mcp-form').onsubmit=async e=>{e.preventDefault();const submit=e.target.querySelector('button[type="submit"],button:not([type])');if(submit){submit.disabled=true;submit.textContent='Connecting…'}try{const authType=$('mcp-auth-type').value;const bearerToken=$('mcp-token').value;if(authType==='bearer'&&!bearerToken)throw new Error('Enter the Bearer token for this MCP server.');const created=await api('/api/v1/publisher/mcp-servers',{method:'POST',body:JSON.stringify({name:$('mcp-name').value,endpoint:$('mcp-endpoint').value,authType,bearerToken:authType==='bearer'?bearerToken:undefined})});try{const result=await api('/api/v1/publisher/mcp-servers/'+created.id+'/test',{method:'POST',body:'{}'});notice('Connected successfully. '+result.toolCount+' tools discovered.');e.target.reset()}catch(connectError){notice('Connection saved, but handshake failed: '+connectError.message)}await load()}catch(e){notice(e.message)}finally{if(submit){submit.disabled=false;submit.textContent='Register MCP connection'}}};
+for(const tier of ['basic','plus','pro']){
+ const model=$('plan-'+tier+'-model'),perCall=$('plan-'+tier+'-percall').parentElement,overage=$('plan-'+tier+'-overage-on').parentElement,overagePrice=$('plan-'+tier+'-overage').parentElement;
+ const sync=()=>{const payPerCall=model.value==='per_call';perCall.hidden=!payPerCall;overage.hidden=payPerCall;overagePrice.hidden=payPerCall;};
+ model.addEventListener('change',sync);sync();
+}
 theme();
 const params=new URLSearchParams(location.search);if(params.get('login')==='success'){history.replaceState({},'',location.pathname);notice('Google sign-in successful.');}restoreSeller();
