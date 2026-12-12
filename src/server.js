@@ -576,7 +576,7 @@ app.post('/mcp/v1',async(req,reply)=>{
     const refund=await pool.connect();
     try{
      await refund.query('BEGIN');
-     const postings=buildUsageLedgerPostings({...chargeContext,direction:'refund'});
+     const postings=buildUsageLedgerPostings({...chargeContext,amountMinor:chargeContext.amount,direction:'refund'});
      await postBalancedTransaction(refund,{idempotencyKey:'marketplace-call-refund:'+chargeContext.usageId,source:'marketplace_call_refund',description:'Refund failed marketplace Skill call',metadata:{usageId:chargeContext.usageId},postings});
      await refund.query('COMMIT');
     }catch(error){await refund.query('ROLLBACK');req.log.error({err:error,usageId:chargeContext.usageId},'Marketplace call refund failed');}
