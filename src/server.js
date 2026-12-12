@@ -18,6 +18,7 @@ import { scoreCommunityFit, validateResearchUrl } from './marketing/research.js'
 import { calculatePerformance, validateMetricInput } from './analytics/performance.js';
 import { verifyBridgeSignature, validateTelegramBridgeEvent, payloadHash } from './integrations/telegram-bridge.js';
 import { validateClaimRequest, validatePublishResult, deriveClaimToken } from './integrations/telegram-dispatch.js';
+import { openApiTools, callOpenApiTool } from './marketplace/buyer-mcp.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const app = Fastify({ logger: { level: process.env.LOG_LEVEL || 'info' }, bodyLimit: 256 * 1024, trustProxy: process.env.TRUST_PROXY === 'true' });
@@ -32,7 +33,7 @@ await app.register(cors, { origin(origin, cb) { if (!origin || origins.includes(
 await app.register(rateLimit, { max: 120, timeWindow: '1 minute' });
 await app.register(fastifyStatic, { root: path.resolve(here, '../public'), prefix: '/' });
 
-const publicApiPaths = new Set(['/api/v1/auth/login','/api/v1/integrations/telegram/events','/api/v1/integrations/telegram/campaigns/claim','/api/v1/integrations/telegram/campaigns/result','/api/v1/storefront/categories','/api/v1/storefront/apis','/api/v1/storefront/apis/popular','/api/v1/customers/register','/api/v1/customers/login','/api/v1/customers/logout','/api/v1/integrations/gateway/usage']);
+const publicApiPaths = new Set(['/api/v1/auth/login','/api/v1/integrations/telegram/events','/api/v1/integrations/telegram/campaigns/claim','/api/v1/integrations/telegram/campaigns/result','/api/v1/storefront/categories','/api/v1/storefront/apis','/api/v1/storefront/apis/popular','/api/v1/customers/register','/api/v1/customers/login','/api/v1/customers/logout','/api/v1/customers/api-keys','/api/v1/customers/api-keys/revoke','/api/v1/integrations/gateway/usage','/mcp/v1']);
 app.decorateRequest('user', null);
 app.addHook('onRequest', async (req,reply)=>{
  if(req.url==='/health'||!req.url.startsWith('/api/')||publicApiPaths.has(req.url.split('?')[0])||(req.method==='POST'&&/^\/api\/v1\/storefront\/apis\/[^/]+\/reviews$/.test(req.url.split('?')[0]))||(req.method==='GET'&&req.url.split('?')[0].startsWith('/api/v1/storefront/')))return;
@@ -68,6 +69,130 @@ app.get('/health', async () => {
   return { status: database === 'error' ? 'degraded' : 'ok', database, service: 'ioapimarket-api', timestamp: new Date().toISOString() };
 });
 // Public API marketplace discovery. Only approved/published listings are visible.
+
+async function getMarketplaceCustomer(req) {
+ const match=/^Bearer\s+([A-Za-z0-9_-]{32,})$/i.exec(req.headers.authorization||'');
+ if(!match)return null;
+ return (await pool.query("SELECT c.id,c.email,c.display_name FROM marketplace_customer_sessions s JOIN marketplace_customers c ON c.id=s.customer_id WHERE s.token_hash=$1 AND s.expires_at>now() AND c.is_active=true",[hashToken(match[1])])).rows[0] || null;
+}
+async function getBuyerApiKey(req) {
+ const match=/^Bearer\s+(iom_live_[A-Za-z0-9_-]{32,})$/.exec(req.headers.authorization||'');
+ if(!match)return null;
+ const key=(await pool.query("SELECT id,customer_id FROM marketplace_buyer_api_keys WHERE token_hash=$1 AND status='active' AND (expires_at IS NULL OR expires_at>now())",[hashToken(match[1])])).rows[0];
+ if(key)await pool.query("UPDATE marketplace_buyer_api_keys SET last_used_at=now() WHERE id=$1",[key.id]);
+ return key||null;
+}
+async function getBuyerEntitledListings(customerId) {
+ const sql="SELECT DISTINCT l.id,l.slug,l.name,l.description,l.base_url,l.openapi_document,l.upstream_auth_ref,l.timeout_ms,l.seller_mcp_server_id "+
+ "FROM api_purchase_entitlements e JOIN marketplace_order_items oi ON oi.id=e.order_item_id "+
+ "JOIN marketplace_orders o ON o.id=oi.order_id JOIN api_listings l ON l.id=e.listing_id "+
+ "WHERE e.customer_id=$1 AND e.status='active' AND o.status='paid' AND l.status='approved' ORDER BY l.name";
+ return (await pool.query(sql,[customerId])).rows;
+}
+async function buyerTools(customerId,req) {
+ const listings=await getBuyerEntitledListings(customerId),tools=[];
+ for(const listing of listings) {
+  if(listing.seller_mcp_server_id) {
+   const server=(await pool.query("SELECT id,status,endpoint,secret_ref FROM seller_mcp_servers WHERE id=$1",[listing.seller_mcp_server_id])).rows[0];
+   if(!server||server.status!=='approved')continue;
+   const connectionId='seller-mcp:'+server.id;
+   if(!runtime.listConnections().some(item=>item.id===connectionId))runtime.register({id:connectionId,name:'Seller MCP '+server.id,transport:'streamable-http',endpoint:server.endpoint,secretEnv:server.secret_ref});
+   if(!runtime.listConnections().find(item=>item.id===connectionId)?.enabled) {
+    try { await runtime.connect(connectionId); } catch(error) { req.log.warn({err:error,serverId:server.id},'Seller MCP unavailable'); continue; }
+   }
+   for(const tool of runtime.getTools(connectionId)||[])tools.push({name:listing.slug+'__'+tool.name,description:tool.description,inputSchema:tool.inputSchema,listingId:listing.id,listingSlug:listing.slug,remoteConnectionId:connectionId,remoteToolName:tool.name});
+  } else for(const tool of openApiTools(listing))tools.push({...tool,listingId:listing.id,listingSlug:listing.slug,listing});
+ }
+ return tools;
+}
+app.post('/api/v1/customers/api-keys',{schema:{body:{type:'object',additionalProperties:false,required:['name'],properties:{name:{type:'string',minLength:2,maxLength:80},expiresInDays:{type:'integer',minimum:1,maximum:365}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const customer=await getMarketplaceCustomer(req);if(!customer)return reply.code(401).send({error:'Customer authentication required'});
+ const raw='iom_live_'+createSessionToken(),prefix=raw.slice(0,18);
+ const expires=req.body.expiresInDays?new Date(Date.now()+req.body.expiresInDays*86400000):null;
+ const saved=await pool.query("INSERT INTO marketplace_buyer_api_keys(customer_id,name,key_prefix,token_hash,expires_at) VALUES($1,$2,$3,$4,$5) RETURNING id,name,key_prefix,status,expires_at,created_at",[customer.id,req.body.name.trim(),prefix,hashToken(raw),expires]);
+ return reply.code(201).send({...saved.rows[0],apiKey:raw,warning:'Copy this key now. It will not be shown again.'});
+});
+app.get('/api/v1/customers/api-keys',async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const customer=await getMarketplaceCustomer(req);if(!customer)return reply.code(401).send({error:'Customer authentication required'});
+ const {rows}=await pool.query("SELECT id,name,key_prefix,status,expires_at,last_used_at,created_at,revoked_at FROM marketplace_buyer_api_keys WHERE customer_id=$1 ORDER BY created_at DESC",[customer.id]);
+ return {items:rows};
+});
+app.post('/api/v1/customers/api-keys/revoke',{schema:{body:{type:'object',additionalProperties:false,required:['id'],properties:{id:{type:'string',format:'uuid'}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const customer=await getMarketplaceCustomer(req);if(!customer)return reply.code(401).send({error:'Customer authentication required'});
+ const result=await pool.query("UPDATE marketplace_buyer_api_keys SET status='revoked',revoked_at=now() WHERE id=$1 AND customer_id=$2 AND status='active' RETURNING id",[req.body.id,customer.id]);
+ if(!result.rowCount)return reply.code(404).send({error:'Active API key not found'});
+ return {success:true};
+});
+app.post('/mcp/v1',async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Marketplace database is unavailable'});
+ const key=await getBuyerApiKey(req);if(!key)return reply.code(401).send({error:'A valid marketplace buyer API key is required'});
+ const message=req.body||{},id=message.id;
+ if(message.jsonrpc!=='2.0'||typeof message.method!=='string')return reply.code(400).send({error:'Invalid JSON-RPC request'});
+ if(message.method.startsWith('notifications/'))return reply.code(202).send();
+ if(message.method==='initialize')return {jsonrpc:'2.0',id,result:{protocolVersion:message.params?.protocolVersion||'2025-03-26',capabilities:{tools:{listChanged:false}},serverInfo:{name:'ioapimarket-buyer',version:'1.0.0'}}};
+ if(message.method==='ping')return {jsonrpc:'2.0',id,result:{}};
+ if(message.method==='tools/list') {
+  const tools=await buyerTools(key.customer_id,req);
+  return {jsonrpc:'2.0',id,result:{tools:tools.map(tool=>({name:tool.name,description:tool.description,inputSchema:tool.inputSchema}))}};
+ }
+ if(message.method==='tools/call') {
+  const name=message.params?.name,args=message.params?.arguments||{};
+  if(typeof name!=='string'||!args||typeof args!=='object'||Array.isArray(args))return {jsonrpc:'2.0',id,error:{code:-32602,message:'Invalid tool call parameters'}};
+  const tools=await buyerTools(key.customer_id,req),tool=tools.find(item=>item.name===name);
+  if(!tool)return {jsonrpc:'2.0',id,error:{code:-32602,message:'Tool is unavailable or not purchased'}};
+  const started=Date.now();let outcome='success',result;
+  try {
+   result=tool.remoteConnectionId?await runtime.callTool(tool.remoteConnectionId,tool.remoteToolName,args):await callOpenApiTool(tool.listing,tool,args);
+   if(result?.isError)outcome='failure';
+  } catch(error) {outcome='failure';result={isError:true,content:[{type:'text',text:'Upstream tool call failed: '+String(error.message||'unknown error').slice(0,300)}]};}
+  const duration=Math.max(0,Date.now()-started);
+  await pool.query("INSERT INTO marketplace_buyer_tool_usage(buyer_api_key_id,customer_id,listing_id,tool_name,outcome,duration_ms) VALUES($1,$2,$3,$4,$5,$6)",[key.id,key.customer_id,tool.listingId,name,outcome,duration]);
+  const fingerprint='sha256:'+createHmac('sha256',process.env.MARKETPLACE_METERING_SECRET||'local-metering-disabled').update(key.id).digest('hex');
+  await pool.query("INSERT INTO api_usage_events(event_id,listing_id,outcome,buyer_fingerprint,occurred_at) VALUES($1,$2,$3,$4,now()) ON CONFLICT(event_id) DO NOTHING",[randomUUID(),tool.listingId,outcome,fingerprint]);
+  await pool.query("INSERT INTO api_listing_usage_daily(listing_id,usage_date,successful_calls,failed_calls,unique_buyers) VALUES($1,current_date,$2,$3,1) ON CONFLICT(listing_id,usage_date) DO UPDATE SET successful_calls=api_listing_usage_daily.successful_calls+EXCLUDED.successful_calls,failed_calls=api_listing_usage_daily.failed_calls+EXCLUDED.failed_calls",[tool.listingId,outcome==='success'?1:0,outcome==='failure'?1:0]);
+  return {jsonrpc:'2.0',id,result:result||{content:[{type:'text',text:'No result returned'}]}};
+ }
+ return {jsonrpc:'2.0',id,error:{code:-32601,message:'Method not found'}};
+});
+app.post('/api/v1/publisher/profile',{schema:{body:{type:'object',additionalProperties:false,required:['legalName','displayName','technicalEmail'],properties:{legalName:{type:'string',minLength:2,maxLength:200},displayName:{type:'string',minLength:2,maxLength:120},technicalEmail:{type:'string',format:'email',maxLength:254},supportUrl:{type:'string',format:'uri',maxLength:2048},documentationUrl:{type:'string',format:'uri',maxLength:2048}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const {rows}=await pool.query("INSERT INTO developer_profiles(owner_user_id,legal_name,display_name,technical_email,support_url,documentation_url) VALUES($1,$2,$3,lower($4),$5,$6) ON CONFLICT(owner_user_id) DO UPDATE SET legal_name=EXCLUDED.legal_name,display_name=EXCLUDED.display_name,technical_email=EXCLUDED.technical_email,support_url=EXCLUDED.support_url,documentation_url=EXCLUDED.documentation_url,updated_at=now() RETURNING id,legal_name,display_name,technical_email,verification_status",[req.user.id,req.body.legalName.trim(),req.body.displayName.trim(),req.body.technicalEmail,req.body.supportUrl||null,req.body.documentationUrl||null]);
+ return reply.code(201).send(rows[0]);
+});
+app.post('/api/v1/publisher/mcp-servers',{schema:{body:{type:'object',additionalProperties:false,required:['name','endpoint'],properties:{name:{type:'string',minLength:2,maxLength:120},endpoint:{type:'string',format:'uri',maxLength:2048},secretRef:{type:'string',pattern:'^MCP_SECRET_[A-Z0-9_]{1,64}$'}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const profile=(await pool.query("SELECT id FROM developer_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
+ if(!profile)return reply.code(409).send({error:'Create a seller profile first'});
+ const endpoint=validateRemoteEndpoint(req.body.endpoint,process.env.MCP_ALLOWED_HOSTS||'');
+ if(!endpoint.ok)return reply.code(400).send({error:endpoint.error});
+ if(req.body.secretRef&&!validateSecretEnvName(req.body.secretRef))return reply.code(400).send({error:'Invalid seller secret reference'});
+ const {rows}=await pool.query("INSERT INTO seller_mcp_servers(developer_id,name,endpoint,secret_ref) VALUES($1,$2,$3,$4) ON CONFLICT(developer_id,endpoint) DO UPDATE SET name=EXCLUDED.name,secret_ref=EXCLUDED.secret_ref,updated_at=now() RETURNING id,name,endpoint,status,discovered_tools,created_at",[profile.id,req.body.name.trim(),req.body.endpoint,req.body.secretRef||null]);
+ return reply.code(201).send({...rows[0],note:'Seller MCP servers remain private until platform security review approves them.'});
+});
+app.get('/api/v1/publisher/mcp-servers',async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const {rows}=await pool.query("SELECT s.id,s.name,s.endpoint,s.status,s.discovered_tools,s.last_connected_at,s.last_error_code,s.created_at FROM seller_mcp_servers s JOIN developer_profiles d ON d.id=s.developer_id WHERE d.owner_user_id=$1 ORDER BY s.created_at DESC",[req.user.id]);
+ return {items:rows};
+});
+app.post('/api/v1/publisher/mcp-servers/:id/test',async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const server=(await pool.query("SELECT s.* FROM seller_mcp_servers s JOIN developer_profiles d ON d.id=s.developer_id WHERE s.id=$1 AND d.owner_user_id=$2",[req.params.id,req.user.id])).rows[0];
+ if(!server)return reply.code(404).send({error:'Seller MCP server not found'});
+ const connectionId='seller-mcp:'+server.id;
+ try {
+  if(!runtime.listConnections().some(item=>item.id===connectionId))runtime.register({id:connectionId,name:server.name,transport:'streamable-http',endpoint:server.endpoint,secretEnv:server.secret_ref});
+  const connected=await runtime.connect(connectionId);
+  await pool.query("UPDATE seller_mcp_servers SET discovered_tools=$1::jsonb,last_connected_at=now(),last_error_code=NULL,updated_at=now() WHERE id=$2",[JSON.stringify(connected.tools),server.id]);
+  return {status:'connected',toolCount:connected.tools.length,tools:connected.tools};
+ } catch(error) {
+  await pool.query("UPDATE seller_mcp_servers SET last_error_code='MCP_CONNECTION_FAILED',updated_at=now() WHERE id=$1",[server.id]);
+  req.log.warn({err:error,serverId:server.id},'Seller MCP connection test failed');
+  return reply.code(502).send({error:'Could not connect to seller MCP server'});
+ }
+});
 app.get('/api/v1/storefront/categories', async (req, reply) => {
  if(!pool)return reply.code(503).send({error:'Database is required'});
  const {rows}=await pool.query(`SELECT category,count(*)::int AS listing_count
