@@ -1,0 +1,61 @@
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+
+function encryptionKey() {
+  const raw=process.env.MARKETPLACE_PAYOUT_ENCRYPTION_KEY||'';
+  const key=Buffer.from(raw,'base64');
+  if(key.length!==32)throw new Error('MARKETPLACE_PAYOUT_ENCRYPTION_KEY must be a base64-encoded 32-byte key');
+  return key;
+}
+export function encryptBankAccount(value) {
+  if(typeof value!=='string'||!/^[0-9]{6,30}$/.test(value))throw new Error('Invalid bank account number');
+  const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',encryptionKey(),iv);
+  const ciphertext=Buffer.concat([cipher.update(value,'utf8'),cipher.final()]);
+  return [iv.toString('base64url'),cipher.getAuthTag().toString('base64url'),ciphertext.toString('base64url')].join('.');
+}
+export function decryptBankAccount(value) {
+  const [iv,tag,data]=String(value).split('.');
+  if(!iv||!tag||!data)throw new Error('Invalid encrypted payout destination');
+  const decipher=createDecipheriv('aes-256-gcm',encryptionKey(),Buffer.from(iv,'base64url'));
+  decipher.setAuthTag(Buffer.from(tag,'base64url'));
+  return Buffer.concat([decipher.update(Buffer.from(data,'base64url')),decipher.final()]).toString('utf8');
+}
+export function bankAccountFingerprint(value) {
+  return createHash('sha256').update(value).digest('hex');
+}
+export async function ensureBillingAccount(client,{type,ownerRef=null,currency='IDR',normalBalance='credit'}) {
+  const result=await client.query(
+   "INSERT INTO marketplace_billing_accounts(account_type,owner_ref,currency,normal_balance) VALUES($1,$2,$3,$4) "+
+   "ON CONFLICT DO NOTHING RETURNING id",
+   [type,ownerRef,currency,normalBalance]);
+  if(result.rows[0])return result.rows[0].id;
+  const existing=await client.query(
+   "SELECT id FROM marketplace_billing_accounts WHERE account_type=$1 AND owner_ref IS NOT DISTINCT FROM $2 AND currency=$3",
+   [type,ownerRef,currency]);
+  if(!existing.rows[0])throw new Error('Could not initialize billing account');
+  return existing.rows[0].id;
+}
+export async function postBalancedTransaction(client,{idempotencyKey,source,description,metadata={},createdBy=null,postings}) {
+  const found=await client.query("SELECT id FROM marketplace_ledger_transactions WHERE idempotency_key=$1",[idempotencyKey]);
+  if(found.rows[0])return {id:found.rows[0].id,duplicate:true};
+  const totalDebit=postings.reduce((sum,item)=>sum+BigInt(item.debit||0),0n);
+  const totalCredit=postings.reduce((sum,item)=>sum+BigInt(item.credit||0),0n);
+  if(totalDebit<=0n||totalDebit!==totalCredit)throw new Error('Ledger transaction must have equal non-zero debit and credit totals');
+  const inserted=await client.query(
+   "INSERT INTO marketplace_ledger_transactions(idempotency_key,source,description,metadata,created_by) VALUES($1,$2,$3,$4::jsonb,$5) RETURNING id",
+   [idempotencyKey,source,description,JSON.stringify(metadata),createdBy]);
+  const transactionId=inserted.rows[0].id;
+  for(const item of postings)await client.query(
+   "INSERT INTO marketplace_ledger_postings(transaction_id,account_id,debit_minor,credit_minor) VALUES($1,$2,$3,$4)",
+   [transactionId,item.accountId,String(item.debit||0),String(item.credit||0)]);
+  return {id:transactionId,duplicate:false};
+}
+export async function getBillingBalance(client,{type,ownerRef=null,currency='IDR'}) {
+ const {rows}=await client.query(
+  "SELECT a.id,a.normal_balance,COALESCE(sum(p.debit_minor),0)::text AS debit,COALESCE(sum(p.credit_minor),0)::text AS credit "+
+  "FROM marketplace_billing_accounts a LEFT JOIN marketplace_ledger_postings p ON p.account_id=a.id "+
+  "WHERE a.account_type=$1 AND a.owner_ref IS NOT DISTINCT FROM $2 AND a.currency=$3 GROUP BY a.id,a.normal_balance",
+  [type,ownerRef,currency]);
+ if(!rows[0])return '0';
+ const debit=BigInt(rows[0].debit),credit=BigInt(rows[0].credit);
+ return (rows[0].normal_balance==='credit'?credit-debit:debit-credit).toString();
+}
