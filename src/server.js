@@ -73,7 +73,7 @@ app.addHook('onRequest', async (req,reply)=>{
  const sessionToken=m?.[1] || (req.url.startsWith('/api/v1/') ? cookies[sellerCookieName] : null);
  if(!sessionToken)return reply.code(401).send({error:'Authentication required'});
  const {rows}=await pool.query('SELECT u.id,u.email,u.role FROM admin_sessions s JOIN admin_users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now() AND u.is_active=true',[hashToken(sessionToken)]);
- if(!rows[0] || (cookies[sellerCookieName] && rows[0].role!=='seller'))return reply.code(401).send({error:'Invalid or expired session'});
+ if(!rows[0] || (rows[0].role==='seller' && !cookies[sellerCookieName]) || (cookies[sellerCookieName] && rows[0].role!=='seller'))return reply.code(401).send({error:'Invalid or expired session'});
  req.user=rows[0];
 });
 app.addHook('preHandler',async(req,reply)=>{
@@ -171,8 +171,7 @@ app.get('/health/ready', async (req,reply) => {
 // Public API marketplace discovery. Only approved/published listings are visible.
 
 async function getMarketplaceCustomer(req) {
- const match=/^Bearer\s+([A-Za-z0-9_-]{32,})$/i.exec(req.headers.authorization||'');
- const token=match?.[1]||parseCookies(req.headers.cookie)[buyerCookieName];
+ const token=parseCookies(req.headers.cookie)[buyerCookieName];
  if(!token)return null;
  return (await pool.query("SELECT c.id,c.email,c.display_name FROM marketplace_customer_sessions s JOIN marketplace_customers c ON c.id=s.customer_id WHERE s.token_hash=$1 AND s.expires_at>now() AND c.is_active=true",[hashToken(token)])).rows[0] || null;
 }
@@ -736,8 +735,7 @@ app.post('/api/v1/storefront/apis/:slug/reviews',{schema:{body:{type:'object',ad
  rating:{type:'integer',minimum:1,maximum:5},title:{type:'string',minLength:3,maxLength:120},body:{type:'string',minLength:10,maxLength:3000}
 }}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
- const match=/^Bearer\s+([A-Za-z0-9_-]{32,})$/i.exec(req.headers.authorization||'');
- const token=match?.[1]||parseCookies(req.headers.cookie)[buyerCookieName];
+ const token=parseCookies(req.headers.cookie)[buyerCookieName];
  if(!token)return reply.code(401).send({error:'Customer authentication required'});
  const customer=(await pool.query("SELECT c.id FROM marketplace_customer_sessions s JOIN marketplace_customers c ON c.id=s.customer_id WHERE s.token_hash=$1 AND s.expires_at>now() AND c.is_active=true",[hashToken(token)])).rows[0];
  if(!customer)return reply.code(401).send({error:'Invalid or expired customer session'});
@@ -759,8 +757,7 @@ app.post('/api/v1/storefront/apis/:slug/reviews',{schema:{body:{type:'object',ad
 });
 app.post('/api/v1/customers/logout',async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
- const match=/^Bearer\s+([A-Za-z0-9_-]{32,})$/i.exec(req.headers.authorization||'');
- const token=match?.[1]||parseCookies(req.headers.cookie)[buyerCookieName];
+ const token=parseCookies(req.headers.cookie)[buyerCookieName];
  if(!token)return reply.code(401).send({error:'Customer authentication required'});
  await pool.query("DELETE FROM marketplace_customer_sessions WHERE token_hash=$1",[hashToken(token)]);
  reply.header('Set-Cookie',[clearCookie(buyerCookieName),clearCookie(csrfCookieName,{httpOnly:false,sameSite:'Strict'})]);
