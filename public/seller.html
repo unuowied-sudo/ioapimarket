@@ -174,6 +174,9 @@ html[data-theme="dark"] .plan-builder,html[data-theme="dark"] .plan-tier{backgro
   .connect-overview>.row>button{flex:none!important}
 }
 
+/* Inbox is a standalone envelope icon: use a balanced 24px square outline. */
+.app-header .inbox-menu>.inbox-trigger svg{width:25px!important;height:25px!important;viewBox:0 0 24 24;stroke-width:1.9!important}
+@media(max-width:640px){.app-header .inbox-menu>.inbox-trigger svg{width:25px!important;height:25px!important}}
 </style></head><body><header class="app-header">
  <div class="header-left">
   <details class="app-menu">
@@ -190,7 +193,7 @@ html[data-theme="dark"] .plan-builder,html[data-theme="dark"] .plan-tier{backgro
  </div>
  <div class="header-actions">
   <details class="inbox-menu">
-   <summary class="inbox-trigger" aria-label="Open notifications" title="Notifications"><svg viewBox="0 0 24 12" aria-hidden="true" preserveAspectRatio="xMidYMid meet"><rect x="1" y="1" width="22" height="10" rx="1.8"/><path d="m1.8 2 10.2 6.8L22.2 2"/></svg></summary>
+   <summary class="inbox-trigger" aria-label="Open notifications" title="Notifications"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4.5" width="19" height="15" rx="2.2"/><path d="m3.5 6 8.5 7 8.5-7"/></svg></summary>
    <div class="inbox-panel"><strong>Notifications</strong><p class="muted small">You’re all caught up. New account and marketplace updates will appear here.</p></div>
   </details>
  </div>
