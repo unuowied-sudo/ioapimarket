@@ -22,6 +22,7 @@ import { validateClaimRequest, validatePublishResult, deriveClaimToken } from '.
 import { openApiTools, callOpenApiTool, validateOpenApiToolArgs } from './marketplace/buyer-mcp.js';
 import { encryptBankAccount, bankAccountFingerprint, ensureBillingAccount, postBalancedTransaction, getBillingBalance, verifyXenditCallbackToken, validateXenditPaymentSessionEvent } from './marketplace/billing.js';
 import { createPayPalOrder, capturePayPalOrder, verifyBep20Payment, verifySolanaPayment, uniqueStablecoinAmount } from './marketplace/alternative-payments.js';
+import { calculateRevenueSplit, subscriptionExpiry } from './marketplace/purchases.js';
 import { verifyLemonSqueezyWebhook, verifyWiseWebhook, providerWebhookPayloadHash, settlementEventIdentity } from './integrations/settlement-webhooks.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -38,7 +39,7 @@ await app.register(cors, { origin(origin, cb) { if (!origin || origins.includes(
 await app.register(rateLimit, { max: 120, timeWindow: '1 minute' });
 await app.register(fastifyStatic, { root: path.resolve(here, '../public'), prefix: '/' });
 
-const publicApiPaths = new Set(['/api/v1/auth/login','/api/v1/integrations/telegram/events','/api/v1/integrations/telegram/campaigns/claim','/api/v1/integrations/telegram/campaigns/result','/api/v1/storefront/categories','/api/v1/storefront/apis','/api/v1/storefront/apis/popular','/api/v1/customers/register','/api/v1/customers/login','/api/v1/customers/logout','/api/v1/customers/api-keys','/api/v1/customers/api-keys/revoke','/api/v1/customers/wallet','/api/v1/customers/wallet/topups','/api/v1/customers/wallet/payment-methods','/api/v1/customers/wallet/alternative-topups','/api/v1/customers/wallet/alternative-topups/tx','/api/v1/customers/wallet/paypal/capture','/api/v1/integrations/gateway/usage','/api/v1/integrations/xendit/payment-sessions','/api/v1/integrations/settlements/lemon-squeezy/webhook','/api/v1/integrations/settlements/wise-business/webhook','/mcp/v1']);
+const publicApiPaths = new Set(['/api/v1/auth/login','/api/v1/integrations/telegram/events','/api/v1/integrations/telegram/campaigns/claim','/api/v1/integrations/telegram/campaigns/result','/api/v1/storefront/categories','/api/v1/storefront/apis','/api/v1/storefront/apis/popular','/api/v1/customers/register','/api/v1/customers/login','/api/v1/customers/logout','/api/v1/customers/api-keys','/api/v1/customers/api-keys/revoke','/api/v1/customers/orders','/api/v1/customers/entitlements','/api/v1/customers/wallet','/api/v1/customers/wallet/topups','/api/v1/customers/wallet/payment-methods','/api/v1/customers/wallet/alternative-topups','/api/v1/customers/wallet/alternative-topups/tx','/api/v1/customers/wallet/paypal/capture','/api/v1/integrations/gateway/usage','/api/v1/integrations/xendit/payment-sessions','/api/v1/integrations/settlements/lemon-squeezy/webhook','/api/v1/integrations/settlements/wise-business/webhook','/mcp/v1']);
 app.decorateRequest('user', null);
 app.addHook('onRequest', async (req,reply)=>{
  if(req.url==='/health'||!req.url.startsWith('/api/')||publicApiPaths.has(req.url.split('?')[0])||(req.method==='POST'&&/^\/api\/v1\/storefront\/apis\/[^/]+\/reviews$/.test(req.url.split('?')[0]))||(req.method==='GET'&&req.url.split('?')[0].startsWith('/api/v1/storefront/')))return;
@@ -88,10 +89,10 @@ async function getBuyerApiKey(req) {
  return key||null;
 }
 async function getBuyerEntitledListings(customerId) {
- const sql="SELECT l.id,l.slug,l.name,l.description,l.base_url,l.openapi_document,l.upstream_auth_ref,l.timeout_ms,l.rate_limit_per_minute,l.seller_mcp_server_id,e.id AS entitlement_id,e.call_limit,e.calls_used "+
+ const sql="SELECT l.id,l.slug,l.name,l.description,l.base_url,l.openapi_document,l.upstream_auth_ref,l.timeout_ms,l.rate_limit_per_minute,l.seller_mcp_server_id,e.id AS entitlement_id,e.call_limit,e.calls_used,e.expires_at "+
  "FROM api_listings l JOIN LATERAL (SELECT e.id,e.order_item_id,e.call_limit,e.calls_used,e.status,e.granted_at FROM api_purchase_entitlements e "+
  "JOIN marketplace_order_items oi ON oi.id=e.order_item_id JOIN marketplace_orders o ON o.id=oi.order_id "+
- "WHERE e.customer_id=$1 AND e.listing_id=l.id AND e.status='active' AND o.status='paid' ORDER BY e.granted_at DESC LIMIT 1) e ON true "+
+ "WHERE e.customer_id=$1 AND e.listing_id=l.id AND e.status='active' AND o.status='paid' AND (e.expires_at IS NULL OR e.expires_at>now()) ORDER BY e.granted_at DESC LIMIT 1) e ON true "+
  "JOIN developer_profiles d ON d.id=l.developer_id WHERE l.status='approved' AND d.verification_status='verified' ORDER BY l.name";
  return (await pool.query(sql,[customerId])).rows;
 }
@@ -111,6 +112,76 @@ async function buyerTools(customerId,req) {
  }
  return tools;
 }
+
+app.get('/api/v1/customers/orders',async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const customer=await getMarketplaceCustomer(req);if(!customer)return reply.code(401).send({error:'Customer authentication required'});
+ const {rows}=await pool.query("SELECT o.id,o.status,o.currency,o.total_minor,o.provider,o.provider_reference,o.paid_at,o.created_at,oi.listing_id,l.slug,l.name,oi.quantity,oi.pricing_model,oi.billing_interval,oi.platform_fee_minor,oi.developer_earning_minor FROM marketplace_orders o JOIN marketplace_order_items oi ON oi.order_id=o.id JOIN api_listings l ON l.id=oi.listing_id WHERE o.customer_id=$1 ORDER BY o.created_at DESC LIMIT 100",[customer.id]);
+ return {items:rows};
+});
+app.get('/api/v1/customers/entitlements',async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const customer=await getMarketplaceCustomer(req);if(!customer)return reply.code(401).send({error:'Customer authentication required'});
+ const {rows}=await pool.query("SELECT e.id,e.status,e.call_limit,e.calls_used,e.granted_at,e.expires_at,l.id AS listing_id,l.slug,l.name,l.category,o.currency,oi.pricing_model,oi.billing_interval FROM api_purchase_entitlements e JOIN marketplace_order_items oi ON oi.id=e.order_item_id JOIN marketplace_orders o ON o.id=oi.order_id JOIN api_listings l ON l.id=e.listing_id WHERE e.customer_id=$1 AND o.status='paid' ORDER BY e.granted_at DESC",[customer.id]);
+ return {items:rows};
+});
+app.post('/api/v1/customers/orders',{schema:{body:{type:'object',additionalProperties:false,required:['listingId','idempotencyKey'],properties:{listingId:{type:'string',format:'uuid'},idempotencyKey:{type:'string',minLength:8,maxLength:160}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const customer=await getMarketplaceCustomer(req);if(!customer)return reply.code(401).send({error:'Customer authentication required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  await client.query("SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))",[customer.id,req.body.listingId]);
+  const listing=(await client.query("SELECT l.id,l.slug,l.name,l.developer_id FROM api_listings l JOIN developer_profiles d ON d.id=l.developer_id WHERE l.id=$1 AND l.status='approved' AND d.verification_status='verified' FOR SHARE OF l,d",[req.body.listingId])).rows[0];
+  if(!listing){await client.query('ROLLBACK');return reply.code(404).send({error:'Approved API listing not found'});}
+  const pricing=(await client.query("SELECT model,currency,unit_amount_minor,billing_interval,included_calls,free_calls,price_per_call_minor FROM api_listing_pricing WHERE listing_id=$1 AND is_active=true ORDER BY created_at DESC LIMIT 1 FOR SHARE",[listing.id])).rows[0];
+  if(!pricing){await client.query('ROLLBACK');return reply.code(409).send({error:'API listing has no active pricing'});}
+  if(pricing.model==='pay_as_you_go'){await client.query('ROLLBACK');return reply.code(409).send({error:'Pay-as-you-go checkout is not enabled yet; use a freemium or subscription plan'});}
+  if(pricing.model==='freemium'&&Math.max(pricing.included_calls||0,pricing.free_calls||0)<=0){await client.query('ROLLBACK');return reply.code(409).send({error:'Freemium plan has no usable call quota'});}
+  if(pricing.model==='subscription'&&(!pricing.billing_interval||Number(pricing.included_calls||0)<=0||BigInt(pricing.unit_amount_minor)<=0n||!['IDR','USD'].includes(pricing.currency))){await client.query('ROLLBACK');return reply.code(409).send({error:'Subscription pricing must include a positive price and call quota'});}
+  const amount=pricing.model==='freemium'?0n:BigInt(pricing.unit_amount_minor);
+  const bps=Number.parseInt(process.env.MARKETPLACE_COMMISSION_BPS||'1500',10);
+  let split;try{split=calculateRevenueSplit(amount,bps);}catch{await client.query('ROLLBACK');return reply.code(503).send({error:'Marketplace commission configuration is invalid'});}
+  const requestHash=createHash('sha256').update([customer.id,listing.id,pricing.model,pricing.currency,String(amount),pricing.billing_interval||''].join('|')).digest('hex');
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('order-idempotency'),hashtext($1))",[req.body.idempotencyKey]);
+  const duplicate=(await client.query("SELECT id,request_hash,status,currency,total_minor FROM marketplace_orders WHERE idempotency_key=$1 FOR UPDATE",[req.body.idempotencyKey])).rows[0];
+  if(duplicate){
+   if(duplicate.request_hash!==requestHash){await client.query('ROLLBACK');return reply.code(409).send({error:'Idempotency key was already used for a different purchase'});}
+   const ent=(await client.query("SELECT e.id,e.call_limit,e.calls_used,e.expires_at FROM api_purchase_entitlements e JOIN marketplace_order_items oi ON oi.id=e.order_item_id WHERE oi.order_id=$1",[duplicate.id])).rows[0]||null;
+   await client.query('COMMIT');return {orderId:duplicate.id,status:duplicate.status,currency:duplicate.currency,totalMinor:duplicate.total_minor,entitlement:ent,duplicate:true};
+  }
+  const existing=(await client.query("SELECT e.id,o.id AS order_id FROM api_purchase_entitlements e JOIN marketplace_orders o ON o.id=(SELECT oi.order_id FROM marketplace_order_items oi WHERE oi.id=e.order_item_id) WHERE e.customer_id=$1 AND e.listing_id=$2 AND e.status='active' AND o.status='paid' AND (e.expires_at IS NULL OR e.expires_at>now()) ORDER BY e.granted_at DESC LIMIT 1 FOR UPDATE OF e",[customer.id,listing.id])).rows[0];
+  if(existing){await client.query('ROLLBACK');return reply.code(409).send({error:'You already have an active entitlement for this API',entitlementId:existing.id,orderId:existing.order_id});}
+  if(amount>0){
+   await client.query("SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))",[customer.id,pricing.currency]);
+   const balance=BigInt(await getBillingBalance(client,{type:'buyer_wallet',ownerRef:customer.id,currency:pricing.currency}));
+   if(balance<BigInt(amount)){await client.query('ROLLBACK');return reply.code(409).send({error:'Insufficient wallet balance',requiredMinor:amount.toString(),availableMinor:balance.toString(),currency:pricing.currency});}
+  }
+  const orderId=randomUUID(),provider=amount===0n?'freemium':'wallet',providerReference='order-'+orderId;
+  await client.query("INSERT INTO marketplace_orders(id,customer_id,status,currency,total_minor,provider,provider_reference,idempotency_key,request_hash,paid_at) VALUES($1,$2,'paid',$3,$4,$5,$6,$7,$8,now())",[orderId,customer.id,pricing.currency,amount.toString(),provider,providerReference,req.body.idempotencyKey,requestHash]);
+  const item=(await client.query("INSERT INTO marketplace_order_items(order_id,listing_id,quantity,pricing_model,billing_interval,unit_amount_minor,platform_fee_minor,developer_earning_minor,currency) VALUES($1,$2,1,$3,$4,$5,$6,$7,$8) RETURNING id",[orderId,listing.id,pricing.model,pricing.billing_interval||null,amount.toString(),split.platformFeeMinor,split.developerEarningMinor,pricing.currency])).rows[0];
+  if(amount>0){
+   const walletId=await ensureBillingAccount(client,{type:'buyer_wallet',ownerRef:customer.id,currency:pricing.currency,normalBalance:'credit'});
+   const sellerId=await ensureBillingAccount(client,{type:'seller_payable',ownerRef:listing.developer_id,currency:pricing.currency,normalBalance:'credit'});
+   const platformId=await ensureBillingAccount(client,{type:'platform_revenue',currency:pricing.currency,normalBalance:'credit'});
+   const postings=[{accountId:walletId,debit:amount},{accountId:sellerId,credit:split.developerEarningMinor}];
+   if(BigInt(split.platformFeeMinor)>0n)postings.push({accountId:platformId,credit:split.platformFeeMinor});
+   await postBalancedTransaction(client,{idempotencyKey:'api-purchase:'+orderId,source:'marketplace_purchase',description:'API listing purchase '+listing.slug,metadata:{listingId:listing.id,developerId:listing.developer_id,commissionBps:bps},createdBy:null,postings});
+   await client.query("INSERT INTO marketplace_ledger_entries(listing_id,developer_id,entry_type,currency,amount_minor,external_reference,idempotency_key,metadata) VALUES($1,$2,'buyer_charge',$3,$4,$5,$6,$7::jsonb),($1,$2,'developer_earning',$3,$8,$5,$9,$7::jsonb)",[listing.id,listing.developer_id,pricing.currency,amount.toString(),orderId,'purchase-buyer:'+orderId,JSON.stringify({orderId}),split.developerEarningMinor,'purchase-developer:'+orderId]);
+   if(BigInt(split.platformFeeMinor)>0n)await client.query("INSERT INTO marketplace_ledger_entries(listing_id,developer_id,entry_type,currency,amount_minor,external_reference,idempotency_key,metadata) VALUES($1,$2,'platform_fee',$3,$4,$5,$6,$7::jsonb)",[listing.id,listing.developer_id,pricing.currency,split.platformFeeMinor,orderId,'purchase-platform:'+orderId,JSON.stringify({orderId})]);
+  }
+  const entitlement=(await client.query("INSERT INTO api_purchase_entitlements(customer_id,listing_id,order_item_id) VALUES($1,$2,$3) RETURNING id,call_limit,calls_used,granted_at,expires_at",[customer.id,listing.id,item.id])).rows[0];
+  if(pricing.model==='subscription'){
+   const expiresAt=subscriptionExpiry(new Date(),pricing.billing_interval);
+   const updated=(await client.query("UPDATE api_purchase_entitlements SET expires_at=$1 WHERE id=$2 RETURNING id,call_limit,calls_used,granted_at,expires_at",[expiresAt,entitlement.id])).rows[0];
+   Object.assign(entitlement,updated);
+  }
+  if(!entitlement.call_limit||entitlement.call_limit<=0){await client.query('ROLLBACK');return reply.code(409).send({error:'Entitlement quota could not be initialized'});}
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES(NULL,'marketplace.api_purchased','marketplace_order',$1::uuid,$2::jsonb)",[orderId,JSON.stringify({customerId:customer.id,listingId:listing.id,pricingModel:pricing.model,currency:pricing.currency,amountMinor:amount.toString(),platformFeeMinor:split.platformFeeMinor,developerEarningMinor:split.developerEarningMinor})]);
+  await client.query('COMMIT');
+  return reply.code(201).send({orderId,status:'paid',listing:{id:listing.id,slug:listing.slug,name:listing.name},currency:pricing.currency,totalMinor:amount.toString(),platformFeeMinor:split.platformFeeMinor,developerEarningMinor:split.developerEarningMinor,entitlement});
+ }catch(error){await client.query('ROLLBACK');req.log.error({err:error},'API purchase failed');return reply.code(500).send({error:'Could not complete API purchase'});}finally{client.release();}
+});
 app.post('/api/v1/customers/api-keys',{schema:{body:{type:'object',additionalProperties:false,required:['name'],properties:{name:{type:'string',minLength:2,maxLength:80},expiresInDays:{type:'integer',minimum:1,maximum:365}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  const customer=await getMarketplaceCustomer(req);if(!customer)return reply.code(401).send({error:'Customer authentication required'});

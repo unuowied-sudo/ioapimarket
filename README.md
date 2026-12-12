@@ -169,3 +169,5 @@ Migration `015_xendit_wallet_topups.sql` and the Xendit Payment Sessions adapter
 Migration `016_pt_perorangan_merchant_identity.sql` adds PT merchant identity. Migration `017_owner_settlement_providers.sql` adds provider settlement reconciliation. Apply after `015_xendit_wallet_topups.sql` and in numeric order. See `docs/PUBLISHER-PORTAL.md`.
 
 Migration `018_alternative_wallet_payment_rails.sql` adds separate PayPal, USDT BEP-20, USDC Solana and Wise transfer wallet payment intents. Configure provider credentials and treasury addresses in a secret manager; see `docs/PUBLISHER-PORTAL.md`.
+
+Migration `019_api_purchase_checkout.sql` adds idempotent API purchase orders, pricing snapshots and subscription entitlement expiry. Configure `MARKETPLACE_COMMISSION_BPS`; see `docs/PUBLISHER-PORTAL.md`.

@@ -167,3 +167,18 @@ Each crypto intent includes a small unique fractional token amount beyond the di
 Configure all treasury addresses, RPC endpoints, token contracts/mints and PayPal credentials only in a secret manager. Use a dedicated treasury wallet, verify token contracts against the canonical network, and test on sandbox/testnet before production. The implementation does not hardcode token addresses or accept arbitrary RPC/contract values from buyers. No on-chain private key is stored or needed by this application.
 
 Provider security is intentionally not forced into one HMAC scheme: PayPal uses authenticated server-side Orders API capture; BSC and Solana payments are verified against chain state; Wise bank transfers require independent bank-statement review. HMAC is used only for providers whose documented webhook contract requires it.
+
+## Buyer API purchase and entitlement flow
+
+Migration `019_api_purchase_checkout.sql` adds idempotency keys, immutable purchase-time pricing snapshots and subscription expiry timestamps.
+
+- Buyers can list their orders at `GET /api/v1/customers/orders` and active entitlements at `GET /api/v1/customers/entitlements`.
+- Purchase an approved, security-reviewed API with `POST /api/v1/customers/orders` using `listingId` and a client-generated `idempotencyKey`.
+- Freemium plans grant their configured call quota at no charge. Subscription plans debit the buyer wallet in the listing currency (currently IDR or USD), grant the configured call quota and expire at the month/year interval.
+- A customer cannot buy the same API again while an entitlement is active. An idempotent retry returns the original order instead of charging twice.
+- Platform commission is configured in basis points; default `1500` means 15%. The remainder is recorded as developer payable. Both are posted in one balanced ledger transaction, and the legacy marketplace ledger entries are written in the same database transaction.
+- Subscription expiry is enforced when building the buyer's MCP tool list. Call quotas are reserved transactionally by the existing gateway.
+- Pay-as-you-go pricing is not yet enabled for buyer checkout; the endpoint explicitly rejects it instead of silently offering an unmetered or unbilled plan.
+- USD and IDR wallet balances are not converted automatically. The buyer must fund the wallet in the listing's currency.
+
+Do not advertise a listing as purchasable until its pricing model, currency, quota and developer verification are complete.
