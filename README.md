@@ -94,3 +94,29 @@ Apply `sql/migrations/007_campaign_analytics.sql` after migration 006.
 - Metrics include impressions, clicks, reactions, comments, leads, conversions, spend and revenue. CTR, lead rate, conversion rate and ROI are calculated from the recorded values.
 - The campaign creator or an owner/admin may record metrics. Updates are audited.
 - Source labels identify where an operator says the numbers came from; they do not prove an API connection. Until a platform connector is implemented, metrics are operator-entered and must be treated as unverified.
+
+
+## Existing Telegram Bot Bridge
+
+Apply `sql/migrations/008_telegram_bridge_events.sql` after migration 007. Set `TELEGRAM_BRIDGE_SECRET` to a random secret of at least 32 characters in both the platform and the existing Telegram bot environment. Do not reuse the Telegram Bot API token as this secret.
+
+The platform exposes `POST /api/v1/integrations/telegram/events` for signed metric events only. It does not create a second Telegram bot, send messages, or publish campaigns.
+
+Headers:
+- `x-ioapimarket-timestamp`: Unix timestamp in seconds (maximum age 5 minutes).
+- `x-ioapimarket-signature`: lowercase hex HMAC-SHA256 of `timestamp + "." + canonicalJson(payload)`.
+
+Canonical JSON recursively sorts object keys lexicographically and preserves array order. Example sender-side Node.js signing:
+
+```js
+import { createHmac } from 'node:crypto';
+const canonical = value => value === null || typeof value !== 'object'
+  ? JSON.stringify(value)
+  : Array.isArray(value) ? '[' + value.map(canonical).join(',') + ']'
+  : '{' + Object.keys(value).sort().map(k => JSON.stringify(k) + ':' + canonical(value[k])).join(',') + '}';
+const timestamp = Math.floor(Date.now() / 1000);
+const signature = createHmac('sha256', process.env.TELEGRAM_BRIDGE_SECRET)
+  .update(timestamp + '.' + canonical(payload)).digest('hex');
+```
+
+Supported event: `campaign_metric` with `eventId`, `campaignId`, `metricDate`, and a `metrics` object. Event IDs are idempotent; replayed IDs are acknowledged without reapplying metrics. Signatures expire after five minutes. Use a cryptographically random shared secret and rotate it if exposed.

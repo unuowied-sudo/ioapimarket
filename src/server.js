@@ -16,6 +16,7 @@ import { canEditCampaign, canReviewCampaign, canSubmitCampaign } from './campaig
 import { generateContentDraft } from './ai/content-studio.js';
 import { scoreCommunityFit, validateResearchUrl } from './marketing/research.js';
 import { calculatePerformance, validateMetricInput } from './analytics/performance.js';
+import { verifyBridgeSignature, validateTelegramBridgeEvent, payloadHash } from './integrations/telegram-bridge.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const app = Fastify({ logger: { level: process.env.LOG_LEVEL || 'info' }, bodyLimit: 256 * 1024, trustProxy: process.env.TRUST_PROXY === 'true' });
@@ -30,7 +31,7 @@ await app.register(cors, { origin(origin, cb) { if (!origin || origins.includes(
 await app.register(rateLimit, { max: 120, timeWindow: '1 minute' });
 await app.register(fastifyStatic, { root: path.resolve(here, '../public'), prefix: '/' });
 
-const publicApiPaths = new Set(['/api/v1/auth/login']);
+const publicApiPaths = new Set(['/api/v1/auth/login','/api/v1/integrations/telegram/events']);
 app.decorateRequest('user', null);
 app.addHook('onRequest', async (req,reply)=>{
  if(req.url==='/health'||!req.url.startsWith('/api/')||publicApiPaths.has(req.url.split('?')[0]))return;
@@ -105,6 +106,46 @@ app.patch('/api/v1/research/communities/:id/status',{schema:{body:{type:'object'
 });
 
 
+
+app.post('/api/v1/integrations/telegram/events',{schema:{body:{type:'object',additionalProperties:false,required:['eventId','type','campaignId','metricDate','metrics'],properties:{
+ eventId:{type:'string',minLength:8,maxLength:128},
+ type:{type:'string',enum:['campaign_metric']},campaignId:{type:'string',format:'uuid'},metricDate:{type:'string',minLength:10,maxLength:10},
+ metrics:{type:'object',additionalProperties:false,properties:{
+  impressions:{type:'integer',minimum:0,maximum:1000000000},clicks:{type:'integer',minimum:0,maximum:1000000000},
+  reactions:{type:'integer',minimum:0,maximum:1000000000},comments:{type:'integer',minimum:0,maximum:1000000000},
+  leads:{type:'integer',minimum:0,maximum:1000000000},conversions:{type:'integer',minimum:0,maximum:1000000000},
+  spend:{type:'number',minimum:0,maximum:1000000000000},revenue:{type:'number',minimum:0,maximum:1000000000000},
+  currency:{type:'string',minLength:3,maxLength:3},notes:{type:'string',maxLength:2000}
+ }}
+}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const secret=process.env.TELEGRAM_BRIDGE_SECRET;
+ if(!secret||secret.length<32)return reply.code(503).send({error:'Telegram bridge is not configured'});
+ const timestamp=req.headers['x-ioapimarket-timestamp'],signature=req.headers['x-ioapimarket-signature'];
+ if(!verifyBridgeSignature({secret,timestamp,signature,payload:req.body}))return reply.code(401).send({error:'Invalid or expired webhook signature'});
+ const valid=validateTelegramBridgeEvent(req.body);
+ if(!valid.valid)return reply.code(400).send({error:'Invalid Telegram bridge event',field:valid.field});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const inserted=await client.query("INSERT INTO integration_webhook_events(source,event_id,event_type,payload_hash) VALUES('telegram',$1,$2,$3) ON CONFLICT(source,event_id) DO NOTHING RETURNING id",[req.body.eventId,req.body.type,payloadHash(req.body)]);
+  if(!inserted.rows[0]){
+   const existing=(await client.query("SELECT payload_hash FROM integration_webhook_events WHERE source='telegram' AND event_id=$1",[req.body.eventId])).rows[0];
+   await client.query('COMMIT');
+   if(existing?.payload_hash!==payloadHash(req.body))return reply.code(409).send({error:'Event ID was already used with a different payload'});
+   return {accepted:true,duplicate:true,eventId:req.body.eventId};
+  }
+  const campaign=(await client.query('SELECT id,created_by FROM campaigns WHERE id=$1',[req.body.campaignId])).rows[0];
+  if(!campaign){await client.query('ROLLBACK');return reply.code(404).send({error:'Campaign not found'});}
+  const m=req.body.metrics;
+  const values=[campaign.id,req.body.metricDate,m.impressions||0,m.clicks||0,m.reactions||0,m.comments||0,m.leads||0,m.conversions||0,m.spend||0,m.revenue||0,m.currency||'USD',m.notes||null,campaign.created_by];
+  await client.query("INSERT INTO campaign_metrics(campaign_id,metric_date,source,impressions,clicks,reactions,comments,leads,conversions,spend,revenue,currency,notes,created_by) VALUES($1,$2,'telegram',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT(campaign_id,metric_date,source) DO UPDATE SET impressions=EXCLUDED.impressions,clicks=EXCLUDED.clicks,reactions=EXCLUDED.reactions,comments=EXCLUDED.comments,leads=EXCLUDED.leads,conversions=EXCLUDED.conversions,spend=EXCLUDED.spend,revenue=EXCLUDED.revenue,currency=EXCLUDED.currency,notes=EXCLUDED.notes,updated_at=now()",values);
+  await client.query('UPDATE integration_webhook_events SET processed_at=now() WHERE id=$1',[inserted.rows[0].id]);
+  await client.query('COMMIT');
+  return {accepted:true,duplicate:false,eventId:req.body.eventId};
+ }catch(error){await client.query('ROLLBACK').catch(()=>{});req.log.error({err:error},'Telegram bridge event failed');return reply.code(500).send({error:'Webhook processing failed'});}
+ finally{client.release();}
+});
 app.get('/api/v1/analytics/summary',async()=>{
  const {rows}=await pool.query("SELECT currency,count(DISTINCT campaign_id)::int AS campaigns,coalesce(sum(impressions),0)::text AS impressions,coalesce(sum(clicks),0)::text AS clicks,coalesce(sum(reactions),0)::text AS reactions,coalesce(sum(comments),0)::text AS comments,coalesce(sum(leads),0)::text AS leads,coalesce(sum(conversions),0)::text AS conversions,coalesce(sum(spend),0)::text AS spend,coalesce(sum(revenue),0)::text AS revenue FROM campaign_metrics WHERE metric_date>=CURRENT_DATE-29 GROUP BY currency ORDER BY currency");
  return {periodDays:30,byCurrency:rows.map(row=>({...row,...calculatePerformance(row)}))};
