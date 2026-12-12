@@ -20,3 +20,12 @@ for(const portal of portals){
   await expect(page.locator('html')).toHaveAttribute('data-theme','light');
  });
 }
+
+test('buyer and seller navigation never exposes owner or admin entry points',async({page})=>{
+ for(const path of ['/marketplace.html','/seller.html']){
+  await page.goto(path);
+  const nav=page.locator('header nav');
+  await expect(nav.getByRole('link',{name:'Admin'})).toHaveCount(0);
+  await expect(nav.getByRole('link',{name:'Owner'})).toHaveCount(0);
+ }
+});
