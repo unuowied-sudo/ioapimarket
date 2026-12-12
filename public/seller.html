@@ -238,6 +238,26 @@ html[data-theme="dark"] .app-menu #logout:hover{background:#27272a!important}
 
 
 .workspace-tabs{display:flex;gap:6px;align-items:center;border-bottom:1px solid var(--line);margin:18px 0 20px;padding:0 2px;overflow-x:auto;scrollbar-width:none}.workspace-tabs::-webkit-scrollbar{display:none}.workspace-tab{flex:none;background:transparent!important;color:var(--muted)!important;border:0!important;border-bottom:2px solid transparent!important;border-radius:0!important;padding:10px 13px!important;font-size:13px!important;font-weight:600!important;white-space:nowrap}.workspace-tab.active{color:var(--accent)!important;border-bottom-color:var(--accent)!important}.workspace-tab:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}.workspace-tab-panel{min-width:0}.workspace-tab-panel.hidden{display:none!important}html[data-theme=dark] .workspace-tab{color:#a1a1aa!important}html[data-theme=dark] .workspace-tab.active{color:#6ee7b7!important;border-bottom-color:#6ee7b7!important}
+
+/* Theme parity: seller overview metrics must never retain the light preset surface. */
+html[data-theme="dark"] .stats-panel,
+html[data-theme="dark"] .connect-overview .stats-panel{
+  background:#17171b!important;
+  border-color:#303036!important;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.025)!important;
+}
+html[data-theme="dark"] .stats-panel .stat-item+.stat-item{
+  border-left-color:#3f3f46!important;
+}
+@media(max-width:640px){
+  html[data-theme="dark"] .stats-panel .stat-item:nth-child(3),
+  html[data-theme="dark"] .stats-panel .stat-item:nth-child(4){
+    border-top-color:#3f3f46!important;
+  }
+  html[data-theme="dark"] .stats-panel .stat-item:nth-child(3){border-left:0!important}
+  html[data-theme="dark"] .stats-panel .stat-item:nth-child(4){border-left:1px solid #3f3f46!important}
+}
+
 </style></head><body><header class="app-header">
  <div class="header-left">
   <details class="app-menu">
