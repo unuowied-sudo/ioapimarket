@@ -48,7 +48,8 @@ const hasType = (value,type) => {
  if(type==='null')return value===null;
  return typeof value===type;
 };
-const jsonEqual=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const canonicalJson=value=>Array.isArray(value)?'['+value.map(canonicalJson).join(',')+']':value&&typeof value==='object'?'{'+Object.keys(value).sort().map(key=>JSON.stringify(key)+':'+canonicalJson(value[key])).join(',')+'}':JSON.stringify(value);
+const jsonEqual=(a,b)=>canonicalJson(a)===canonicalJson(b);
 
 function validateSchemaValue(value,schema,path='$',depth=0,budget={nodes:0}) {
  if(depth>12||++budget.nodes>1000)return 'Tool schema exceeds validation limits';
@@ -88,7 +89,7 @@ function validateSchemaValue(value,schema,path='$',depth=0,budget={nodes:0}) {
   if(schema.minItems!==undefined&&value.length<schema.minItems)return path+' has too few items';
   if(schema.maxItems!==undefined&&value.length>schema.maxItems)return path+' has too many items';
   if(schema.uniqueItems!==undefined&&typeof schema.uniqueItems!=='boolean')return 'Tool schema uniqueItems must be boolean';
-  if(schema.uniqueItems&&new Set(value.map(item=>JSON.stringify(item))).size!==value.length)return path+' contains duplicate items';
+  if(schema.uniqueItems&&new Set(value.map(canonicalJson)).size!==value.length)return path+' contains duplicate items';
   if(schema.items!==undefined)for(let i=0;i<value.length;i++){const error=validateSchemaValue(value[i],schema.items,path+'['+i+']',depth+1,budget);if(error)return error;}
  }
  if(value!==null&&typeof value==='object'&&!Array.isArray(value)){
