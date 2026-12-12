@@ -34,12 +34,87 @@ export function openApiTools(listing) {
   return tools;
 }
 
+const SCHEMA_KEYS = new Set([
+ '$schema','title','description','default','examples','deprecated','readOnly','writeOnly',
+ 'type','properties','required','additionalProperties','items','enum','const',
+ 'minLength','maxLength','minimum','maximum','exclusiveMinimum','exclusiveMaximum',
+ 'multipleOf','minItems','maxItems','uniqueItems','minProperties','maxProperties'
+]);
+const hasType = (value,type) => {
+ if(type==='object')return value!==null&&typeof value==='object'&&!Array.isArray(value);
+ if(type==='array')return Array.isArray(value);
+ if(type==='integer')return typeof value==='number'&&Number.isSafeInteger(value);
+ if(type==='number')return typeof value==='number'&&Number.isFinite(value);
+ if(type==='null')return value===null;
+ return typeof value===type;
+};
+const jsonEqual=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+
+function validateSchemaValue(value,schema,path='$',depth=0,budget={nodes:0}) {
+ if(depth>12||++budget.nodes>1000)return 'Tool schema exceeds validation limits';
+ if(!schema||typeof schema!=='object'||Array.isArray(schema))return 'Tool schema is invalid';
+ if(Object.keys(schema).some(key=>!SCHEMA_KEYS.has(key)))return 'Tool schema uses an unsupported validation keyword';
+ if(schema.type!==undefined){
+  const types=Array.isArray(schema.type)?schema.type:[schema.type];
+  if(!types.length||!types.every(type=>['object','array','string','number','integer','boolean','null'].includes(type)))return 'Tool schema declares an unsupported type';
+  if(!types.some(type=>hasType(value,type)))return path+' has an invalid type';
+ }
+ if(schema.properties!==undefined&&(!schema.properties||typeof schema.properties!=='object'||Array.isArray(schema.properties)))return 'Tool schema properties are invalid';
+ if(schema.items!==undefined&&(!schema.items||typeof schema.items!=='object'||Array.isArray(schema.items)))return 'Tool schema items are invalid';
+ if(schema.additionalProperties!==undefined&&typeof schema.additionalProperties!=='boolean'&&(!schema.additionalProperties||typeof schema.additionalProperties!=='object'||Array.isArray(schema.additionalProperties)))return 'Tool schema additionalProperties is invalid';
+ if(schema.enum!==undefined&&(!Array.isArray(schema.enum)||!schema.enum.some(item=>jsonEqual(item,value))))return path+' is not an allowed value';
+ if(Object.hasOwn(schema,'const')&&!jsonEqual(schema.const,value))return path+' does not match the required value';
+ for(const key of ['minLength','maxLength','minItems','maxItems','minProperties','maxProperties']){
+  if(schema[key]!==undefined&&(!Number.isSafeInteger(schema[key])||schema[key]<0))return 'Tool schema has an invalid '+key+' constraint';
+ }
+ if(schema.minLength!==undefined&&schema.maxLength!==undefined&&schema.minLength>schema.maxLength)return 'Tool schema has inconsistent length constraints';
+ if(schema.minItems!==undefined&&schema.maxItems!==undefined&&schema.minItems>schema.maxItems)return 'Tool schema has inconsistent array constraints';
+ if(schema.minProperties!==undefined&&schema.maxProperties!==undefined&&schema.minProperties>schema.maxProperties)return 'Tool schema has inconsistent property constraints';
+ if(typeof value==='string'){
+  const length=Array.from(value).length;
+  if(schema.minLength!==undefined&&length<schema.minLength)return path+' is shorter than allowed';
+  if(schema.maxLength!==undefined&&length>schema.maxLength)return path+' is longer than allowed';
+ }
+ if(typeof value==='number'){
+  if(!Number.isFinite(value))return path+' must be finite';
+  for(const key of ['minimum','maximum','exclusiveMinimum','exclusiveMaximum','multipleOf'])if(schema[key]!==undefined&&typeof schema[key]!=='number')return 'Tool schema has an invalid numeric constraint';
+  if(schema.minimum!==undefined&&value<schema.minimum)return path+' is below the minimum';
+  if(schema.maximum!==undefined&&value>schema.maximum)return path+' exceeds the maximum';
+  if(schema.exclusiveMinimum!==undefined&&value<=schema.exclusiveMinimum)return path+' must be greater than the exclusive minimum';
+  if(schema.exclusiveMaximum!==undefined&&value>=schema.exclusiveMaximum)return path+' must be less than the exclusive maximum';
+  if(schema.multipleOf!==undefined&&(!Number.isFinite(schema.multipleOf)||schema.multipleOf<=0||Math.abs(value/schema.multipleOf-Math.round(value/schema.multipleOf))>1e-10))return path+' is not a valid multiple';
+ }
+ if(Array.isArray(value)){
+  if(schema.minItems!==undefined&&value.length<schema.minItems)return path+' has too few items';
+  if(schema.maxItems!==undefined&&value.length>schema.maxItems)return path+' has too many items';
+  if(schema.uniqueItems!==undefined&&typeof schema.uniqueItems!=='boolean')return 'Tool schema uniqueItems must be boolean';
+  if(schema.uniqueItems&&new Set(value.map(item=>JSON.stringify(item))).size!==value.length)return path+' contains duplicate items';
+  if(schema.items!==undefined)for(let i=0;i<value.length;i++){const error=validateSchemaValue(value[i],schema.items,path+'['+i+']',depth+1,budget);if(error)return error;}
+ }
+ if(value!==null&&typeof value==='object'&&!Array.isArray(value)){
+  const keys=Object.keys(value),properties=schema.properties||{};
+  if(schema.minProperties!==undefined&&keys.length<schema.minProperties)return path+' has too few properties';
+  if(schema.maxProperties!==undefined&&keys.length>schema.maxProperties)return path+' has too many properties';
+  if(schema.required!==undefined&&(!Array.isArray(schema.required)||schema.required.some(key=>typeof key!=='string')||new Set(schema.required).size!==schema.required.length))return 'Tool schema has an invalid required list';
+  for(const key of schema.required||[])if(!Object.hasOwn(value,key))return path+'.'+key+' is required';
+  for(const key of keys){
+   if(Object.hasOwn(properties,key)){const error=validateSchemaValue(value[key],properties[key],path+'.'+key,depth+1,budget);if(error)return error;}
+   else if(schema.additionalProperties===false||schema.additionalProperties===undefined)return path+'.'+key+' is not allowed';
+   else if(schema.additionalProperties&&typeof schema.additionalProperties==='object'){
+    const error=validateSchemaValue(value[key],schema.additionalProperties,path+'.'+key,depth+1,budget);if(error)return error;
+   }
+  }
+ }
+ return null;
+}
+
 export function validateOpenApiToolArgs(tool,args={}) {
-  if(!args||typeof args!=='object'||Array.isArray(args))return {ok:false,error:'Tool arguments must be an object'};
-  const allowed=new Set(Object.keys(tool.inputSchema?.properties||{}));
-  if(Object.keys(args).some(key=>!allowed.has(key)))return {ok:false,error:'Unknown tool argument'};
-  if((tool.inputSchema?.required||[]).some(key=>!Object.hasOwn(args,key)))return {ok:false,error:'Missing required tool argument'};
-  return {ok:true};
+ if(!args||typeof args!=='object'||Array.isArray(args))return {ok:false,error:'Tool arguments must be an object'};
+ const schema=tool?.inputSchema||{type:'object'};
+ const declared=schema.type===undefined?null:(Array.isArray(schema.type)?schema.type:[schema.type]);
+ if(declared&&!declared.includes('object'))return {ok:false,error:'Tool input schema must accept an object'};
+ const error=validateSchemaValue(args,schema);
+ return error?{ok:false,error}:{ok:true};
 }
 
 export async function callOpenApiTool(listing, tool, args = {}) {

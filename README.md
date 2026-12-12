@@ -10,7 +10,17 @@ MCP-first marketing operations platform for API products.
 - MCP endpoint hostname allowlist, HTTPS requirement for remote hosts, redirect rejection, DNS resolution checks and rejection of non-public IP ranges.
 - MCP per-tool permissions default to deny. Tool execution requires an explicit permission; publish/admin actions always require a separate human approval.
 - Approval requests are persisted, self-approval is blocked, execution is a separate action, and security events are written to the audit table.
-- MCP credentials are referenced only through configured `MCP_SECRET_*` environment variables; secret values are not accepted in tool arguments.
+- Seller-owned MCP connections support per-seller Bearer credentials encrypted at rest with AES-256-GCM; legacy `MCP_SECRET_*` references remain supported. Credential values are never returned by the API or written to logs.
+
+## Seller AI Agent / MCP connections
+
+Sellers can register a remote Streamable HTTP MCP endpoint from the Seller workspace. The server performs an MCP handshake and `tools/list` discovery immediately after registration, then stores the discovered tool metadata against the Seller-owned connection.
+
+- Authentication modes currently supported: no authentication or Bearer token. OAuth-based remote MCP authorization is not implemented yet.
+- Bearer tokens are encrypted with AES-256-GCM before being stored in PostgreSQL. Configure `MCP_CREDENTIALS_ENCRYPTION_KEY` as canonical base64 for exactly 32 random bytes in the deployment secret store. Keep a secure backup; rotating this key requires re-encrypting all stored credentials first.
+- Each remote hostname must be explicitly added to `MCP_ALLOWED_HOSTS`. HTTPS is mandatory for remote endpoints. Private/reserved IP ranges and redirects are rejected.
+- A successful connection only discovers tools. Seller tools remain private and require platform review/approval before marketplace exposure.
+- Runtime sessions are process-local and must be re-established after a service restart. Persistent connection metadata and encrypted credentials remain in PostgreSQL.
 
 ## Run locally
 
@@ -18,12 +28,10 @@ MCP-first marketing operations platform for API products.
 cp .env.example .env
 npm install
 # Configure DATABASE_URL, BOOTSTRAP_ADMIN_EMAIL and BOOTSTRAP_ADMIN_PASSWORD.
-# Apply the base schema and migrations in order before starting the service.
-psql "$DATABASE_URL" -f sql/schema.sql
-psql "$DATABASE_URL" -f sql/migrations/002_mcp_registry_indexes.sql
-psql "$DATABASE_URL" -f sql/migrations/003_admin_sessions.sql
-psql "$DATABASE_URL" -f sql/migrations/004_mcp_tool_approvals.sql
-# Continue with migrations 005 through 011 in numeric order.
+# Preview and apply the numbered migration sequence on a fresh database.
+npm run db:migrate:dry-run
+npm run db:migrate
+# Existing databases without a migration ledger must be inventoried and baselined manually after backup.
 npm run check
 npm test
 npm run dev
@@ -31,11 +39,49 @@ npm run dev
 
 The bootstrap owner is created only when no admin user exists. Use a unique password of at least 14 characters. Keep `.env` outside source control.
 
+## Database migration runner
+
+- `npm run db:migrate:dry-run` previews the base schema and pending migrations without writing to PostgreSQL.
+- `npm run db:migrate` applies `sql/schema.sql` on an empty database, then applies numbered migrations in order.
+- Each migration runs in its own transaction under a PostgreSQL advisory lock. The ledger stores the migration filename and SHA-256 checksum; changed historical migrations are rejected.
+- The runner deliberately refuses to guess the state of an existing database that has tables but no migration ledger. Back up the database, inventory the applied SQL, and baseline it under a controlled operator-reviewed procedure before using the runner.
+- The application does not auto-run migrations at startup. Production migration execution remains an explicit release operation.
+
 ## Authentication and roles
 
 All `/api` routes except `/health` and `POST /api/v1/auth/login` require a database-backed bearer session. Login returns an opaque token; only its SHA-256 hash is stored in PostgreSQL. Sessions expire after 12 hours.
 
 Roles are `owner`, `admin`, `operator`, and `viewer`. Viewers are read-only. MCP connection and permission management and approval review/execution are restricted to owner/admin. Operators have read-only registry visibility and may request read/draft tools when explicitly permitted; viewers cannot access MCP registry details or execute tools.
+
+## Seller Skill packages and usage pricing
+
+Apply migrations `025_skill_plan_pricing.sql` and `026_metered_skill_ledger_sources.sql` after migration 024.
+
+Each API listing must have six active package options before it can pass owner/admin review: Basic, Plus and Pro, each with monthly and yearly terms. Each tier uses one currency and one charge model across both terms.
+
+- **Per skill:** fixed monthly or yearly subscription price, with a positive included call allowance.
+- **Per call:** each successful tool call is charged from the buyer wallet at the configured unit price; monthly/yearly term controls entitlement expiry.
+- **Over-limit:** per-skill plans may permit additional calls at a configured per-call price, or block calls after the included quota.
+- **Maximum calls:** optional hard cap applies even when paid over-limit usage is enabled.
+- **Metering:** paid calls are debited from the buyer wallet and split between the seller payable and platform revenue using the configured marketplace commission. Failed upstream calls are credited back through a compensating, idempotent ledger transaction.
+- **Renewal and tier changes:** a Buyer can hold one active package per API at a time. Renewal or tier changes are accepted after the current package expires; no automatic proration or duplicate active subscription is created.
+- **Renewal:** terms expire monthly or yearly. Renewal is currently initiated manually by the buyer; automatic recurring wallet charging is not enabled.
+- **Currency:** prices are entered in minor units (IDR uses whole rupiah; USD uses cents).
+
+Plan settings are snapshotted into the order item and entitlement so changing a seller's future package prices does not rewrite existing buyer access. Buyers see the plan options and quota policy in API details before purchasing. The ledger source allowlist includes the metered call charge and refund transaction types.
+
+## Buyer AI Agent / MCP client access
+
+Buyers can create named, revocable MCP API keys from the Buyer workspace after Google sign-in. The raw key is shown once; only its SHA-256 hash is stored. The key is scoped to that buyer and exposes only currently active, paid API entitlements.
+
+- Streamable HTTP endpoint: `POST https://<your-domain>/mcp/v1`
+- Authentication: `Authorization: Bearer iom_live_...`
+- Supported MCP methods include `initialize`, `ping`, `tools/list`, and `tools/call`.
+- Tool calls are checked against the buyer's active purchase entitlement, remaining call quota, and per-listing rate limit.
+- Every `tools/call` request must include an `Idempotency-Key` HTTP header (8–128 characters: letters, numbers, `.`, `_`, `:`, `-`). Keys are scoped to the buyer account across all of that buyer’s API keys, not to an individual credential. Reuse the same key only when retrying the exact same logical call; a different payload with the same key is rejected. Completed responses are replayed without another upstream call or charge, including after API-key rotation. Calls still processing or with an unknown upstream outcome are not replayed or re-executed automatically; callers must retain the key and contact support for reconciliation rather than retry with a new key.
+- Revoke a key from Buyer workspace to immediately prevent further use.
+- For Claude Desktop, the dashboard generates a client configuration using `mcp-remote`. Keep the generated API key private; anyone holding it can use the buyer's entitled tools until it expires or is revoked.
+- A buyer API key does not grant access to admin, owner, seller, or unpublished listing tools.
 
 ## MCP API
 
@@ -65,9 +111,13 @@ This is a security baseline, not a claim of OWASP ASVS compliance or a guarantee
 - Configure protected branches and require the security workflow to pass before merge. The repository's branch protection must be enabled in GitHub settings.
 - Verify the GitHub artifact attestation for every release artifact before deployment. A successful workflow is not, by itself, proof of ASVS compliance.
 
+## Production readiness
+
+See [`docs/PRODUCTION-READINESS.md`](docs/PRODUCTION-READINESS.md) for production environment requirements, database release sequencing, provider boundaries and the explicit NO-GO checklist. Production startup requires PostgreSQL TLS, HTTPS CORS origins, a valid HTTPS public URL and an active owner/admin account.
+
 ## CI
 
-The workflow at `.github/workflows/security-baseline.yml` runs syntax checks across the server/security modules, tests, `npm audit --audit-level=high`, builds a source archive and generates a GitHub build-provenance attestation.
+The workflow at `.github/workflows/security-baseline.yml` runs syntax checks, unit tests, Chromium desktop/mobile portal smoke tests and `npm audit --audit-level=high`. Build provenance is generated only after a successful push to `main`; pull-request jobs do not receive attestation write permissions.
 
 
 ## Campaign management (first feature module)

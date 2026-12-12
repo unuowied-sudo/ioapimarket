@@ -4,13 +4,36 @@ import { assertPublicEndpoint } from './policy.js';
 export class McpRuntime {
   #connections = new Map();
   #sessions = new Map();
+  #connectPromises = new Map();
   #logger;
   constructor({ logger }) { this.#logger = logger; }
 
   register(connection) {
-    if (this.#connections.has(connection.id)) throw new Error('Duplicate connection id');
+    const existing = this.#connections.get(connection.id);
+    if (existing) {
+      Object.assign(existing, connection, { tools: [], status: 'registered', enabled: false });
+      return this.#public(existing);
+    }
     this.#connections.set(connection.id, { ...connection, tools: [], status: 'registered', enabled: false });
     return this.#public(this.#connections.get(connection.id));
+  }
+
+  async sync(connection) {
+    const existing = this.#connections.get(connection.id);
+    if (!existing) return this.register(connection);
+    const changed = existing.endpoint !== connection.endpoint
+      || existing.transport !== connection.transport
+      || existing.authToken !== connection.authToken
+      || existing.secretEnv !== connection.secretEnv;
+    if (changed) {
+      const pending = this.#connectPromises.get(connection.id);
+      if (pending) { try { await pending; } catch {} }
+      await this.disconnect(connection.id);
+      Object.assign(existing, connection, { tools: [], status: 'registered', enabled: false });
+    } else {
+      existing.name = connection.name;
+    }
+    return this.#public(existing);
   }
 
   listConnections() { return [...this.#connections.values()].map(item => this.#public(item)); }
@@ -23,6 +46,15 @@ export class McpRuntime {
   }
 
   async connect(id) {
+    const pending = this.#connectPromises.get(id);
+    if (pending) return pending;
+    const attempt = this.#connect(id);
+    this.#connectPromises.set(id, attempt);
+    try { return await attempt; }
+    finally { if (this.#connectPromises.get(id) === attempt) this.#connectPromises.delete(id); }
+  }
+
+  async #connect(id) {
     const item = this.#connections.get(id);
     if (!item) throw new Error('Connection not found');
     // Resolve and reject non-public DNS answers before opening the outbound MCP connection.
@@ -32,7 +64,9 @@ export class McpRuntime {
     await this.disconnect(id);
 
     const headers = new Headers();
-    if (item.secretEnv) {
+    if (item.authToken) {
+      headers.set('Authorization', `Bearer ${item.authToken}`);
+    } else if (item.secretEnv) {
       const secret = process.env[item.secretEnv];
       if (typeof secret !== 'string' || !secret.length) throw new Error('MCP server secret reference is not configured');
       headers.set('Authorization', `Bearer ${secret}`);
@@ -74,6 +108,15 @@ export class McpRuntime {
     return session.client.callTool({ name, arguments: args });
   }
 
+  async deactivate(id) {
+    const pending = this.#connectPromises.get(id);
+    if (pending) { try { await pending; } catch {} }
+    const disconnected = await this.disconnect(id);
+    const item = this.#connections.get(id);
+    if (item) item.tools = [];
+    return disconnected;
+  }
+
   async disconnect(id) {
     const session = this.#sessions.get(id);
     const item = this.#connections.get(id);
@@ -84,6 +127,7 @@ export class McpRuntime {
     }
     item.status = 'disconnected';
     item.enabled = false;
+    item.tools = [];
     return true;
   }
 
@@ -92,7 +136,7 @@ export class McpRuntime {
   }
 
   #public(item) {
-    const { secretEnv, ...safe } = item;
-    return { ...safe, hasSecretReference: Boolean(secretEnv) };
+    const { secretEnv, authToken, ...safe } = item;
+    return { ...safe, hasSecretReference: Boolean(secretEnv || authToken) };
   }
 }

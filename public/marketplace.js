@@ -1,11 +1,12 @@
 let customerToken=null,customer=null,currentListing=null,activeTab='browse';
+function cookieValue(name){const row=document.cookie.split('; ').find(x=>x.startsWith(name+'='));return row?decodeURIComponent(row.slice(name.length+1)):'';}
 const $=id=>document.getElementById(id);
 function escapeHtml(value){return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function notice(message){$('notice').textContent=message;$('notice').style.display='block';clearTimeout(notice.timer);notice.timer=setTimeout(()=>$('notice').style.display='none',6500);}
 async function api(path,options={}) {
  const headers={'Content-Type':'application/json',...(options.headers||{})};
- if(customerToken)headers.Authorization='Bearer '+customerToken;
- const response=await fetch(path,{...options,headers});
+ const csrf=cookieValue('iom_csrf');if(csrf&&options.method&&options.method!=='GET')headers['x-csrf-token']=csrf;
+ const response=await fetch(path,{...options,headers,credentials:'same-origin'});
  const body=await response.json().catch(()=>({}));
  if(!response.ok)throw new Error(body.error||'Request failed ('+response.status+')');
  return body;
@@ -15,6 +16,8 @@ function money(minor,currency='USD'){
  return new Intl.NumberFormat('en-US',{style:'currency',currency,maximumFractionDigits:currency==='IDR'?0:2}).format(value);
 }
 function priceLabel(item){
+ if(item.charge_model==='per_call')return money(item.price_per_call_minor,item.currency)+' / call · Basic';
+ if(item.plan_tier&&item.pricing_model==='subscription')return money(item.unit_amount_minor,item.currency)+' / '+(item.billing_interval||'month')+' · Basic';
  if(item.pricing_model==='freemium')return 'Free · '+Number(item.free_calls||0).toLocaleString()+' calls';
  if(item.pricing_model==='subscription')return money(item.unit_amount_minor,item.currency)+' / '+(item.billing_interval||'month');
  if(item.pricing_model==='pay_as_you_go')return money(item.price_per_call_minor,item.currency)+' / call';
@@ -50,9 +53,24 @@ async function openDetail(slug){
   $('detail-usecases').innerHTML=useCases.length?'<strong>Use cases</strong>'+useCases.map(x=>'<div class="review">'+escapeHtml(x)+'</div>').join(''):'';
   $('detail-meta').textContent=Number(item.average_rating||0).toFixed(1)+' / 5 · '+Number(item.review_count||0)+' reviews · Published '+(item.published_at?new Date(item.published_at).toLocaleDateString():'—');
   $('detail-rating').textContent='★'.repeat(Math.round(Number(item.average_rating||0)))+' '+Number(item.average_rating||0).toFixed(1);
-  $('detail-price').textContent=priceLabel(item);
-  $('detail-pricing-note').textContent=item.pricing_model==='subscription'?'Recurring subscription. Your wallet must hold the full amount in '+item.currency+'.':item.pricing_model==='freemium'?'Free access with the included call quota.':'Pay-as-you-go checkout is not enabled yet.';
-  $('buy-api').disabled=item.pricing_model==='pay_as_you_go';$('buy-api').textContent=item.pricing_model==='freemium'?'Activate free access':'Purchase API';
+  const plans=Array.isArray(item.plans)?item.plans:[];
+  $('plan-select').innerHTML=plans.length?plans.map(p=>'<option value="'+escapeHtml(p.id)+'">'+escapeHtml(p.tier.toUpperCase())+' · '+escapeHtml(p.billing_interval==='month'?'Monthly':'Yearly')+' · '+escapeHtml(p.charge_model==='per_skill'?'Per skill':'Per call')+'</option>').join(''):'<option value="">Legacy listing pricing</option>';
+  const renderSelectedPlan=()=>{
+   const plan=plans.find(p=>p.id===$('plan-select').value);
+   if(plan){
+    $('detail-price').textContent=plan.charge_model==='per_skill'?money(plan.price_minor,plan.currency)+' / '+(plan.billing_interval==='month'?'month':'year'):money(plan.per_call_price_minor,plan.currency)+' / call';
+    const quota=Number(plan.included_calls||0).toLocaleString();
+    const cap=plan.max_calls?Number(plan.max_calls).toLocaleString():(plan.charge_model==='per_skill'&&!plan.overage_enabled?'Included quota is the hard cap':'No hard cap');
+    const over=plan.charge_model==='per_call'?'Calls are billed individually.':plan.overage_enabled?'Over-limit calls: '+money(plan.overage_price_minor,plan.currency)+' each.':'Over-limit calls are blocked.';
+    $('detail-pricing-note').textContent=quota+' included calls · '+cap+' maximum · '+over+' '+(plan.billing_interval==='month'?'Monthly':'Yearly')+' access; renew manually at the end of the term.';
+    $('buy-api').disabled=false;$('buy-api').textContent='Choose '+plan.tier.toUpperCase()+' plan';
+   }else{
+    $('detail-price').textContent=priceLabel(item);
+    $('detail-pricing-note').textContent=item.pricing_model==='subscription'?'Recurring subscription. Your wallet must hold the full amount in '+item.currency+'.':item.pricing_model==='freemium'?'Free access with the included call quota.':'Pricing is not available for purchase yet.';
+    $('buy-api').disabled=item.pricing_model==='pay_as_you_go';$('buy-api').textContent=item.pricing_model==='freemium'?'Activate free access':'Purchase API';
+   }
+  };
+  $('plan-select').onchange=renderSelectedPlan;renderSelectedPlan();
   $('buy-note').textContent=customer?'Signed in as '+customer.email+'.':'Sign in to purchase. Subscription purchases use your matching wallet balance.';
   $('reviews').innerHTML=reviews.items.length?reviews.items.map(r=>'<article class="review"><div class="row"><strong>'+escapeHtml(r.title)+'</strong><span class="stars">'+'★'.repeat(r.rating)+'☆'.repeat(5-r.rating)+'</span></div><p>'+escapeHtml(r.body)+'</p><div class="muted small">'+escapeHtml(r.reviewer)+' · '+new Date(r.created_at).toLocaleDateString()+'</div></article>').join(''):'<div class="empty">No reviews yet.</div>';
   $('review-form').classList.toggle('hidden',!customer);
@@ -60,9 +78,9 @@ async function openDetail(slug){
  }catch(error){notice(error.message);}
 }
 function setCustomer(data){
- customerToken=data.token;customer=data.customer;
- $('auth-state').textContent='Signed in · '+customer.display_name;
- $('auth-panel').classList.add('hidden');$('buyer-panel').classList.remove('hidden');$('logout').classList.remove('hidden');
+ customerToken='cookie';customer=data.customer;
+
+ $('auth-panel').classList.add('hidden');$('buyer-panel').classList.remove('hidden');$('logout').classList.remove('hidden');$('current-account').classList.remove('hidden');$('current-account-email').textContent=customer.email;
  if(currentListing){$('buy-note').textContent='Signed in as '+customer.email+'.';$('review-form').classList.remove('hidden');}
  loadBuyer().catch(e=>notice(e.message));
 }
@@ -77,6 +95,20 @@ async function loadBuyer(){
  $('entitlement-count').textContent=active.length;
  $('orders').innerHTML=orders.items.length?orders.items.map(o=>'<div class="review row"><div><strong>'+escapeHtml(o.name)+'</strong><div class="muted small">'+new Date(o.created_at).toLocaleDateString()+' · '+escapeHtml(o.status)+'</div></div><strong>'+money(o.total_minor,o.currency)+'</strong></div>').join(''):'<div class="empty">No purchases yet.</div>';
  $('entitlements').innerHTML=active.length?active.map(e=>'<div class="review row"><div><strong>'+escapeHtml(e.name)+'</strong><div class="muted small">'+Number(e.calls_used).toLocaleString()+' / '+Number(e.call_limit).toLocaleString()+' calls · '+(e.expires_at?'Expires '+new Date(e.expires_at).toLocaleDateString():'No expiry')+'</div></div><span class="tag">Active</span></div>').join(''):'<div class="empty">No active API access.</div>';
+ $('mcp-endpoint').textContent=location.origin+'/mcp/v1';
+ await loadMcpKeys();
+}
+async function loadMcpKeys(){
+ if(!customerToken)return;
+ const data=await api('/api/v1/customers/api-keys');
+ $('mcp-key-list').innerHTML=data.items.length?data.items.map(k=>'<div class="mcp-key-item"><div><strong>'+escapeHtml(k.name)+'</strong><div class="muted small"><code>'+escapeHtml(k.key_prefix)+'…</code> · '+escapeHtml(k.status)+(k.expires_at?' · expires '+new Date(k.expires_at).toLocaleDateString():'')+'</div></div>'+(k.status==='active'?'<button type="button" class="secondary" data-revoke-mcp-key="'+escapeHtml(k.id)+'">Revoke</button>':'<span class="muted small">Revoked</span>')+'</div>').join(''):'<div class="muted small">No MCP keys yet. Create one to connect an AI agent.</div>';
+}
+function claudeConfig(apiKey){
+ return JSON.stringify({mcpServers:{'io-api-market':{command:'npx',args:['-y','mcp-remote',location.origin+'/mcp/v1','--header','Authorization: Bearer '+apiKey]}}},null,2);
+}
+async function copyText(value,label){
+ try{await navigator.clipboard.writeText(value);notice(label+' copied.');}
+ catch{notice('Clipboard access is unavailable in this browser. Select and copy the text manually.');}
 }
 $('search-btn').addEventListener('click',()=>loadListings().catch(e=>notice(e.message)));
 $('search').addEventListener('keydown',e=>{if(e.key==='Enter')loadListings().catch(err=>notice(err.message));});
@@ -86,24 +118,44 @@ $('tab-browse').addEventListener('click',()=>loadBrowse().catch(e=>notice(e.mess
 $('tab-popular').addEventListener('click',()=>loadPopular().catch(e=>notice(e.message)));
 $('api-grid').addEventListener('click',e=>{const b=e.target.closest('[data-open]');if(b)openDetail(b.dataset.open);});
 $('close-detail').addEventListener('click',()=>{$('detail-panel').classList.add('hidden');currentListing=null;});
-$('login-form').addEventListener('submit',async e=>{
- e.preventDefault();try{const data=await api('/api/v1/customers/login',{method:'POST',body:JSON.stringify({email:$('login-email').value,password:$('login-password').value})});setCustomer(data);notice('Signed in successfully.');}
- catch(error){notice(error.message);}
-});
-$('register-form').addEventListener('submit',async e=>{
- e.preventDefault();try{const data=await api('/api/v1/customers/register',{method:'POST',body:JSON.stringify({email:$('register-email').value,password:$('register-password').value,displayName:$('register-name').value})});setCustomer(data);notice('Account created. Welcome to IO API Market.');}
- catch(error){notice(error.message);}
-});
+async function restoreBuyer(){try{const data=await api('/api/v1/customers/me');setCustomer(data);}catch{customerToken=null;customer=null;$('buyer-panel').classList.add('hidden');$('logout').classList.add('hidden');$('current-account').classList.add('hidden');$('current-account-email').textContent='';$('auth-panel').classList.remove('hidden');}}
 $('logout').addEventListener('click',async()=>{
  try{await api('/api/v1/customers/logout',{method:'POST',body:'{}'});}catch{}
- customerToken=null;customer=null;$('auth-state').textContent='Guest browsing';$('auth-panel').classList.remove('hidden');$('buyer-panel').classList.add('hidden');$('logout').classList.add('hidden');$('review-form').classList.add('hidden');if(currentListing)$('buy-note').textContent='Sign in to purchase or activate an API.';
+ customerToken=null;customer=null;
+ // Return to the public entry page where Buyer and Seller sign-in choices are presented.
+ window.location.assign('/');
 });
 $('refresh-buyer').addEventListener('click',()=>loadBuyer().then(()=>notice('Wallet and purchases refreshed.')).catch(e=>notice(e.message)));
+$('mcp-key-form').addEventListener('submit',async e=>{
+ e.preventDefault();if(!customerToken)return;
+ const button=$('mcp-key-create');button.disabled=true;
+ try{
+  const result=await api('/api/v1/customers/api-keys',{method:'POST',body:JSON.stringify({name:$('mcp-key-name').value.trim()})});
+  $('mcp-key-value').textContent=result.apiKey;
+  $('mcp-config-json').textContent=claudeConfig(result.apiKey);
+  $('mcp-key-created').classList.remove('hidden');
+  $('mcp-key-name').value='';
+  await loadMcpKeys();
+  notice('MCP key created. Copy and store it securely; it will not be shown again.');
+ }catch(error){notice(error.message);}finally{button.disabled=false;}
+});
+$('mcp-key-copy').addEventListener('click',()=>copyText($('mcp-key-value').textContent,'MCP key'));
+$('mcp-endpoint-copy').addEventListener('click',()=>copyText($('mcp-endpoint').textContent,'MCP endpoint'));
+$('mcp-config-copy').addEventListener('click',()=>copyText($('mcp-config-json').textContent,'Claude Desktop configuration'));
+$('mcp-key-list').addEventListener('click',async e=>{
+ const button=e.target.closest('[data-revoke-mcp-key]');if(!button)return;
+ if(!confirm('Revoke this MCP key? AI clients using it will lose access.'))return;
+ button.disabled=true;
+ try{await api('/api/v1/customers/api-keys/revoke',{method:'POST',body:JSON.stringify({id:button.dataset.revokeMcpKey})});await loadMcpKeys();notice('MCP key revoked.');}
+ catch(error){notice(error.message);button.disabled=false;}
+});
+
 $('buy-api').addEventListener('click',async()=>{
  if(!customerToken){$('auth-panel').scrollIntoView({behavior:'smooth'});notice('Sign in first to purchase or activate an API.');return;}
  if(!currentListing)return;
  try{
-  const result=await api('/api/v1/customers/orders',{method:'POST',body:JSON.stringify({listingId:currentListing.id,idempotencyKey:crypto.randomUUID()})});
+  const selectedPlan=currentListing.plans?.find(p=>p.id===$('plan-select').value);
+  const result=await api('/api/v1/customers/orders',{method:'POST',body:JSON.stringify({listingId:currentListing.id,...(selectedPlan?{planId:selectedPlan.id}:{}),idempotencyKey:crypto.randomUUID()})});
   notice('Purchase completed. '+result.entitlement.call_limit+' API calls are now available.');
   await loadBuyer();await openDetail(currentListing.slug);
  }catch(error){notice(error.message);}
@@ -116,3 +168,31 @@ $('review-form').addEventListener('submit',async e=>{
  }catch(error){notice(error.message);}
 });
 Promise.all([loadCategories(),loadListings()]).catch(e=>notice(e.message));
+const params=new URLSearchParams(location.search);if(params.get('login')==='success'){history.replaceState({},'',location.pathname);notice('Google sign-in successful.');}restoreBuyer();
+
+
+/* Shared theme preference: Pure Daylight by default, Obsidian optional. */
+(function initTheme(){
+ const root=document.documentElement;
+ let saved='light';
+ try{saved=localStorage.getItem('ioapimarket-theme')||'light';}catch{}
+ const apply=theme=>{
+  const dark=theme==='dark';
+  root.dataset.theme=dark?'dark':'light';
+  /* Keep mobile browser chrome synchronized with the active theme. */
+const themeColorMeta=document.querySelector('meta[name="theme-color"]');
+if(themeColorMeta)themeColorMeta.setAttribute('content',dark?'#09090b':'#fafafa');
+  const toggle=document.getElementById('theme-toggle');
+  if(toggle){toggle.classList.toggle('is-dark',dark);toggle.setAttribute('aria-checked',String(dark));toggle.setAttribute('aria-label',dark?'Switch to light mode':'Switch to dark mode');toggle.title=dark?'Switch to light mode':'Switch to dark mode';}
+ };
+ apply(saved);
+ document.addEventListener('DOMContentLoaded',()=>{
+  const toggle=document.getElementById('theme-toggle');
+  if(!toggle)return;
+  toggle.addEventListener('click',()=>{
+   const next=root.dataset.theme==='dark'?'light':'dark';
+   apply(next);
+   try{localStorage.setItem('ioapimarket-theme',next);}catch{}
+  });
+ });
+})();

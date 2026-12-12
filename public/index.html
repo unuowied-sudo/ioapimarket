@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0b1020">
+  <meta name="theme-color" content="#fafafa">
   <title>IO API Market — Marketing Control Center</title>
   <style>
     :root{color-scheme:dark;--bg:#080d19;--panel:#111a2b;--line:#26344b;--muted:#8fa0ba;--text:#eef4ff;--accent:#73a7ff;--good:#77d9ad}
@@ -43,13 +43,273 @@
     footer{border-color:var(--line);padding:20px 4vw}
     @media(max-width:620px){header{padding:12px 16px}main{margin:18px auto;padding:0 14px}.form-grid{grid-template-columns:1fr}.span2{grid-column:auto}.grid{grid-template-columns:repeat(auto-fit,minmax(145px,1fr))}}
  
+
+    /* Obsidian Developer UI refresh — Geist-inspired system typography */
+    :root{color-scheme:dark;--bg:#09090b;--panel:#121215;--panel2:#17171b;--line:#27272a;--muted:#a1a1aa;--text:#fafafa;--accent:#10b981;--good:#10b981;--danger:#f87171;--radius:14px}
+    html{background:var(--bg);scroll-behavior:smooth}
+    body{background:radial-gradient(ellipse at 50% -28%,rgba(16,185,129,.09),transparent 52%),var(--bg);color:var(--text);font-family:"Geist","Inter",ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:14px;line-height:1.55;letter-spacing:-.01em}
+    header{position:sticky;top:0;z-index:20;padding:15px clamp(16px,4vw,56px);background:rgba(9,9,11,.88);backdrop-filter:blur(18px);border-bottom:1px solid rgba(63,63,70,.65)}
+    .brand{font-size:14px;font-weight:750;letter-spacing:-.035em}.brand span{color:var(--accent)}
+    main{max-width:1360px;margin:0 auto;padding:34px clamp(14px,3vw,42px) 64px}
+    h1{font-size:clamp(28px,3.3vw,40px);font-weight:680;letter-spacing:-.055em;line-height:1.08;margin:9px 0 12px}
+    h2{font-size:21px;letter-spacing:-.04em}h3{letter-spacing:-.025em}
+    .eyebrow{color:#6ee7b7;font-size:10px;font-weight:700;letter-spacing:.15em}
+    .muted{color:var(--muted)}.small{font-size:12px;color:#a1a1aa}
+    .row{gap:12px}
+    .grid{gap:14px;margin:20px 0}
+    .card{background:linear-gradient(145deg,rgba(24,24,27,.96),rgba(18,18,21,.98));border:1px solid var(--line);border-radius:var(--radius);box-shadow:0 8px 32px rgba(0,0,0,.16);padding:19px;margin:14px 0}
+    .metric{font-family:"Geist Mono","SFMono-Regular",Consolas,monospace;font-size:clamp(24px,3vw,31px);font-weight:650;letter-spacing:-.06em;color:#fff;margin-top:9px}
+    .status{display:inline-flex;align-items:center;gap:6px;background:rgba(16,185,129,.09);border:1px solid rgba(16,185,129,.28);color:#6ee7b7;border-radius:999px;padding:4px 10px;font-size:11px;font-weight:600;letter-spacing:.01em}
+    input,select,textarea{width:100%;background:#0c0c0f;color:#fafafa;border:1px solid #303036;border-radius:9px;padding:10px 12px;font:inherit;font-size:13px;transition:border-color .16s,box-shadow .16s}
+    input::placeholder,textarea::placeholder{color:#71717a}
+    input:focus,select:focus,textarea:focus{outline:none;border-color:#10b981;box-shadow:0 0 0 3px rgba(16,185,129,.12)}
+    textarea{min-height:110px;resize:vertical}
+    button{background:#10b981;border:1px solid #10b981;color:#04130e;border-radius:9px;padding:9px 14px;font:inherit;font-size:13px;font-weight:700;cursor:pointer;transition:transform .15s,background .15s,border-color .15s}
+    button:hover{background:#34d399;border-color:#34d399;transform:translateY(-1px)}
+    button.secondary{background:#1b1b20;color:#e4e4e7;border-color:#35353b}
+    button.secondary:hover{background:#27272a;border-color:#52525b}
+    button.danger{background:#2a1518;color:#fca5a5;border-color:#6b3038}
+    button:disabled{opacity:.48;cursor:not-allowed;transform:none}
+    label{display:block;color:#a1a1aa;font-size:11px;font-weight:600;letter-spacing:.02em;margin:10px 0 5px}
+    .form-grid{gap:12px}
+    .item{background:#0e0e11;border:1px solid #2b2b31;border-radius:11px;padding:14px}
+    .item h3{font-size:14px;color:#f4f4f5}
+    .actions{gap:8px}.actions button{font-size:12px;padding:7px 10px}
+    .check{align-items:center}.check label{margin:0;color:#d4d4d8}
+    #message{color:#a1a1aa;padding:6px 0}
+    footer{border-color:#27272a;color:#71717a;padding:22px clamp(16px,4vw,56px)}
+    a{color:#6ee7b7;text-decoration:none}a:hover{color:#a7f3d0}
+    #login-card{max-width:760px}
+    #workspace>.grid .card{min-height:112px}
+    #campaigns,#channels,#content-drafts,#research-items,#metric-history,#mcp-connections,#mcp-approvals{margin-top:14px}
+    .hidden{display:none!important}
+    @media(max-width:700px){header{padding:13px 15px}main{padding:24px 14px 44px}.card{padding:15px;border-radius:12px}.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.metric{font-size:24px}.row{align-items:flex-start}.form-grid{grid-template-columns:1fr}.span2{grid-column:auto}header .row{align-items:center}}
+    @media(max-width:390px){.grid{grid-template-columns:1fr 1fr}.status{font-size:10px;padding:3px 7px}}
+
+
+.portal-login-links{display:grid;grid-template-columns:1fr 1fr;gap:3px;margin:0 0 20px;padding:5px;background:#e8efff;border:1px solid #c7d7ff;border-radius:12px;overflow:hidden}
+.portal-login-link{display:flex;align-items:center;justify-content:center;min-width:0;min-height:48px;padding:10px 12px;border:0;border-radius:7px;background:#3569dc;color:#fff;font-size:13px;font-weight:700;text-decoration:none;transition:background .16s ease,transform .16s ease}
+.portal-login-link+ .portal-login-link{background:#16a085}
+.portal-login-link:hover{background:#2456c4;color:#fff;transform:translateY(-1px)}
+.portal-login-link+ .portal-login-link:hover{background:#0d896f}
+@media(max-width:380px){.portal-login-link{font-size:12px;padding:9px 6px;min-height:44px}}
+/* PRIMARY PRESET: Pure Daylight. Obsidian remains available as the alternate theme. */
+:root{color-scheme:light;--bg:#fafafa;--panel:#fff;--panel2:#f7f7f8;--line:#e4e4e7;--muted:#71717a;--text:#09090b;--accent:#315fcb;--good:#0b9870;--radius:12px}
+html,body{background:#fafafa;color:#09090b}
+body{background:#fafafa;font-family:"Geist","Inter",ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+header{background:rgba(255,255,255,.92);border-bottom:1px solid #e4e4e7;backdrop-filter:blur(16px)}
+.brand span{color:#315fcb}
+.eyebrow{color:#315fcb}
+.muted,.small{color:#71717a}
+.card{background:#fff;border:1px solid #e4e4e7;box-shadow:0 1px 2px rgba(9,9,11,.035)}
+.metric{color:#09090b}
+.status{background:#f0fdf8;border-color:#b7ead7;color:#087653}
+input,select,textarea{background:#fff;color:#09090b;border-color:#d4d4d8}
+input::placeholder,textarea::placeholder{color:#a1a1aa}
+input:focus,select:focus,textarea:focus{border-color:#315fcb;box-shadow:0 0 0 3px rgba(49,95,203,.12)}
+button{background:#315fcb;border-color:#315fcb;color:#fff}
+button:hover{background:#244fae;border-color:#244fae}
+button.secondary{background:#fff;color:#27272a;border-color:#d4d4d8}
+button.secondary:hover{background:#f4f4f5;border-color:#a1a1aa}
+button.danger{background:#fff1f2;color:#be123c;border-color:#fecdd3}
+label{color:#52525b}
+.item{background:#fff;border-color:#e4e4e7}
+.item h3{color:#18181b}
+.check label{color:#3f3f46}
+a{color:#315fcb}
+a:hover{color:#1d4ed8}
+footer{border-color:#e4e4e7;color:#71717a}
+#message{color:#52525b}
+.theme-toggle{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;min-width:36px;padding:0;border-radius:10px;white-space:nowrap}.theme-toggle svg{width:18px;height:18px;display:block}
+html[data-theme="dark"]{color-scheme:dark;--bg:#09090b;--panel:#121215;--panel2:#17171b;--line:#27272a;--muted:#a1a1aa;--text:#fafafa;--accent:#10b981;--good:#10b981}
+html[data-theme="dark"],html[data-theme="dark"] body{background:radial-gradient(ellipse at 50% -28%,rgba(16,185,129,.09),transparent 52%),#09090b;color:#fafafa}
+html[data-theme="dark"] header{background:rgba(9,9,11,.88);border-color:#27272a}
+html[data-theme="dark"] .brand span,html[data-theme="dark"] .eyebrow,html[data-theme="dark"] a{color:#6ee7b7}
+html[data-theme="dark"] .muted,html[data-theme="dark"] .small{color:#a1a1aa}
+html[data-theme="dark"] .card{background:linear-gradient(145deg,#18181b,#121215);border-color:#27272a;box-shadow:0 8px 32px rgba(0,0,0,.16)}
+html[data-theme="dark"] .metric{color:#fff}
+html[data-theme="dark"] .status{background:rgba(16,185,129,.09);border-color:rgba(16,185,129,.28);color:#6ee7b7}
+html[data-theme="dark"] input,html[data-theme="dark"] select,html[data-theme="dark"] textarea{background:#0c0c0f;color:#fafafa;border-color:#303036}
+html[data-theme="dark"] button{background:#10b981;border-color:#10b981;color:#04130e}
+html[data-theme="dark"] button.secondary{background:#1b1b20;color:#e4e4e7;border-color:#35353b}
+html[data-theme="dark"] button.danger{background:#2a1518;color:#fca5a5;border-color:#6b3038}
+html[data-theme="dark"] label{color:#a1a1aa}
+html[data-theme="dark"] .item{background:#0e0e11;border-color:#2b2b31}
+html[data-theme="dark"] .item h3{color:#f4f4f5}
+html[data-theme="dark"] footer{border-color:#27272a;color:#71717a}
+html[data-theme="dark"] #message{color:#a1a1aa}
+@media(max-width:700px){.theme-toggle{padding:7px 9px;font-size:11px}}
+
+
+.portal-nav{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.portal-nav a{font-size:11px;color:#52525b;border:1px solid #e4e4e7;border-radius:8px;padding:6px 9px;text-decoration:none}
+.portal-nav a:hover{background:#eff4ff;color:#315fcb}
+html[data-theme="dark"] .portal-nav a{color:#d4d4d8;border-color:#303036}
+html[data-theme="dark"] .portal-nav a:hover{background:#10231d;color:#6ee7b7}
+@media(max-width:700px){.portal-nav{gap:4px}.portal-nav a{padding:5px 7px;font-size:10px}}
+
+
+/* Unified responsive navigation: consistent menu sizing across all portals. */
+.app-header{display:flex;align-items:center;justify-content:space-between;gap:14px;position:sticky;top:0;z-index:40;padding:12px clamp(14px,4vw,42px);background:rgba(255,255,255,.96);backdrop-filter:blur(14px);border-bottom:1px solid #e4e4e7;box-sizing:border-box}
+.header-left,.header-actions{display:flex;align-items:center;gap:13px;min-width:0}.app-header .brand{font-size:16px;font-weight:800;letter-spacing:-.04em;color:#09090b;white-space:nowrap}.app-header .brand span{color:#315fcb}
+.app-menu,.inbox-menu{position:relative;flex:none}.menu-trigger,.inbox-trigger{list-style:none;display:flex;align-items:center;justify-content:center;width:40px;height:40px;min-width:40px;box-sizing:border-box;border:1px solid #d4d4d8;border-radius:10px;background:#fff;color:#27272a;cursor:pointer;padding:0}.menu-trigger::-webkit-details-marker,.inbox-trigger::-webkit-details-marker{display:none}
+.app-header .menu-trigger,.app-header .inbox-trigger{width:40px!important;min-width:40px!important;max-width:40px!important;flex:0 0 40px!important;padding:0!important}
+.menu-trigger svg,.inbox-trigger svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.menu-panel{position:absolute;top:calc(100% + 10px);left:0;width:min(260px,calc(100vw - 28px));min-width:0;max-width:calc(100vw - 28px);box-sizing:border-box;padding:10px;background:#fff;border:1px solid #e4e4e7;border-radius:12px;box-shadow:0 12px 35px rgba(9,9,11,.13);display:grid;gap:5px;z-index:50;overflow:hidden}
+.menu-panel a{display:block;min-width:0;box-sizing:border-box;padding:9px 10px;border-radius:8px;color:#27272a;text-decoration:none;font-size:13px;overflow-wrap:anywhere}.menu-panel a:hover{background:#f4f6fa;color:#315fcb}
+.menu-panel .theme-toggle,.menu-panel #logout{width:100%;max-width:100%;min-width:0;box-sizing:border-box;justify-content:flex-start;text-align:left;margin:0}.menu-divider{height:1px;background:#e4e4e7;margin:4px 0}
+.inbox-panel{position:absolute;top:calc(100% + 10px);left:auto;right:0;width:min(218px,calc(100vw - 28px));min-width:0;max-width:calc(100vw - 28px);box-sizing:border-box;padding:12px;background:#fff;border:1px solid #e4e4e7;border-radius:12px;box-shadow:0 12px 35px rgba(9,9,11,.13);display:grid;gap:5px;z-index:50;overflow-wrap:anywhere}.inbox-panel p{margin:8px 0 2px}
+html[data-theme="dark"] .app-header{background:rgba(9,9,11,.94);border-color:#27272a}.app-header .brand{color:#fafafa}.app-header .brand span{color:#6ee7b7}
+html[data-theme="dark"] .menu-trigger,html[data-theme="dark"] .inbox-trigger,html[data-theme="dark"] .menu-panel,html[data-theme="dark"] .inbox-panel{background:#17171b;color:#fafafa;border-color:#303036}
+html[data-theme="dark"] .menu-panel a{color:#e4e4e7}html[data-theme="dark"] .menu-panel a:hover{background:#27272a;color:#6ee7b7}html[data-theme="dark"] .menu-divider{background:#303036}
+@media(max-width:520px){.app-header{padding:10px 13px}.header-left{gap:10px}.app-header .brand{font-size:15px}.app-header .menu-trigger,.app-header .inbox-trigger{width:38px!important;height:38px;min-width:38px!important;max-width:38px!important;flex:0 0 38px!important}.menu-panel{width:min(260px,calc(100vw - 28px));left:0}.inbox-panel{width:min(218px,calc(100vw - 28px));right:0}}
+
+.current-account{padding:9px 10px 11px;border-bottom:1px solid #e4e4e7;margin-bottom:5px;min-width:190px}.current-account-label{font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:#71717a;margin-bottom:4px}.current-account-email{font-size:12px;font-weight:600;color:#27272a;overflow-wrap:anywhere;line-height:1.4}html[data-theme="dark"] .current-account{border-color:#303036}html[data-theme="dark"] .current-account-label{color:#a1a1aa}html[data-theme="dark"] .current-account-email{color:#fafafa}
+.theme-toggle{width:100%;min-height:42px;display:flex;align-items:center;justify-content:space-between;gap:14px;padding:7px 10px;border:1px solid #e4e4e7;border-radius:10px;background:#fafafa;color:#27272a;cursor:pointer}
+.theme-mode-label{font-size:13px;font-weight:600}
+.theme-switch-track{position:relative;display:flex;align-items:center;justify-content:space-between;width:54px;height:28px;padding:0 6px;border-radius:999px;background:#d4d4d8;transition:background .18s ease;flex:none}
+.theme-icon{font-size:12px;line-height:1;z-index:1;color:#52525b}
+.theme-switch-thumb{position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.2);transition:transform .18s ease}
+.theme-toggle.is-dark .theme-switch-track{background:#315fcb}
+.theme-toggle.is-dark .theme-switch-thumb{transform:translateX(26px)}
+.theme-toggle.is-dark .theme-icon{color:#fff}
+html[data-theme="dark"] .theme-toggle{background:#202026;border-color:#3f3f46;color:#fafafa}
+
+/* Canonical shared navigation: consistent menu, switch and full brand across every portal. */
+.app-header{min-height:64px!important;display:flex!important;align-items:center!important;justify-content:space-between!important;gap:12px!important;padding:10px clamp(14px,4vw,32px)!important;box-sizing:border-box!important}
+.app-header .header-left{display:flex!important;align-items:center!important;gap:12px!important;min-width:0!important}
+.app-header .brand{display:flex!important;align-items:center!important;gap:4px!important;white-space:nowrap!important;overflow:visible!important;flex:none!important;font-size:17px!important;line-height:1.2!important;font-weight:800!important;letter-spacing:-.055em!important;color:#111827!important;visibility:visible!important;opacity:1!important}
+.app-header .brand .brand-io,.app-header .brand .brand-market{color:#111827!important}
+.app-header .brand .brand-api{color:#315fcb!important}
+.app-menu,.inbox-menu{position:relative!important;flex:none!important}
+.app-menu>.menu-trigger,.inbox-menu>.inbox-trigger{width:40px!important;height:40px!important;min-width:40px!important;display:flex!important;align-items:center!important;justify-content:center!important;list-style:none!important;border:1px solid #d4d4d8!important;border-radius:11px!important;background:#fff!important;color:#27272a!important;cursor:pointer!important;padding:0!important}
+.menu-trigger::-webkit-details-marker,.inbox-trigger::-webkit-details-marker{display:none!important}
+.menu-trigger svg,.inbox-trigger svg{width:20px!important;height:20px!important;fill:none!important;stroke:currentColor!important;stroke-width:1.8!important;stroke-linecap:round!important;stroke-linejoin:round!important}
+.app-menu>.menu-panel{position:absolute!important;top:calc(100% + 9px)!important;left:0!important;right:auto!important;z-index:100!important;display:grid!important;grid-auto-flow:row!important;grid-template-columns:1fr!important;gap:3px!important;width:min(260px,calc(100vw - 28px))!important;min-width:0!important;max-height:min(72vh,560px)!important;overflow-y:auto!important;padding:10px!important;margin:0!important;border:1px solid #e4e4e7!important;border-radius:14px!important;background:#fff!important;box-shadow:0 14px 40px rgba(15,23,42,.16)!important;box-sizing:border-box!important}
+.app-menu>.menu-panel>a{display:flex!important;align-items:center!important;min-height:38px!important;padding:8px 11px!important;margin:0!important;border-radius:8px!important;background:transparent!important;color:#27272a!important;font-size:13px!important;font-weight:550!important;line-height:1.3!important;text-decoration:none!important;white-space:nowrap!important}
+.app-menu>.menu-panel>a:hover{background:#f1f5f9!important;color:#1d4ed8!important}
+.app-menu .current-account{display:block!important;padding:10px 11px!important;margin:0 0 5px!important;border-radius:9px!important;background:#f8fafc!important;border:1px solid #e5e7eb!important}
+.app-menu .current-account.hidden{display:none!important}
+.app-menu .current-account-label{font-size:10px!important;color:#64748b!important;text-transform:uppercase!important;letter-spacing:.08em!important}
+.app-menu .current-account-email{font-size:12px!important;color:#111827!important;font-weight:650!important;overflow-wrap:anywhere!important;margin-top:3px!important}
+.app-menu .menu-divider{display:block!important;height:1px!important;min-height:1px!important;background:#e5e7eb!important;margin:5px 0!important;border:0!important}
+.app-menu .theme-toggle{width:100%!important;min-height:42px!important;display:flex!important;align-items:center!important;justify-content:space-between!important;gap:12px!important;padding:7px 10px!important;margin:0!important;border:1px solid #e5e7eb!important;border-radius:9px!important;background:#f8fafc!important;color:#27272a!important;cursor:pointer!important}
+.app-menu .theme-mode-label{display:inline!important;font-size:13px!important;font-weight:600!important}
+.app-menu .theme-switch-track{position:relative!important;display:flex!important;align-items:center!important;justify-content:space-between!important;width:54px!important;height:28px!important;flex:none!important;padding:0 6px!important;border-radius:999px!important;background:#d4d4d8!important;box-sizing:border-box!important}
+.app-menu .theme-icon{display:block!important;font-size:12px!important;line-height:1!important;z-index:1!important;color:#52525b!important}
+.app-menu .theme-switch-thumb{position:absolute!important;top:3px!important;left:3px!important;width:22px!important;height:22px!important;border-radius:50%!important;background:#fff!important;box-shadow:0 1px 3px rgba(0,0,0,.2)!important;transition:transform .18s ease!important}
+.app-menu .theme-toggle.is-dark .theme-switch-track{background:#315fcb!important}
+.app-menu .theme-toggle.is-dark .theme-switch-thumb{transform:translateX(26px)!important}
+.app-menu .theme-toggle.is-dark .theme-icon{color:#fff!important}
+.app-menu #logout{width:100%!important;min-height:38px!important;display:block!important;padding:8px 11px!important;margin:0!important;text-align:left!important;border-radius:9px!important}
+.app-menu #logout.hidden{display:none!important}
+.app-header .header-actions{display:flex!important;align-items:center!important;margin-left:auto!important}
+.inbox-menu>.inbox-panel{position:absolute!important;top:calc(100% + 9px)!important;left:auto!important;right:0!important;z-index:100!important;width:min(218px,calc(100vw - 28px))!important;padding:12px!important;border:1px solid #e4e4e7!important;border-radius:13px!important;background:#fff!important;box-shadow:0 14px 40px rgba(15,23,42,.16)!important}
+html[data-theme="dark"] .app-header .brand .brand-io,html[data-theme="dark"] .app-header .brand .brand-market{color:#fafafa!important}
+html[data-theme="dark"] .app-header .brand .brand-api{color:#6ee7b7!important}
+html[data-theme="dark"] .app-menu>.menu-panel,html[data-theme="dark"] .inbox-menu>.inbox-panel{background:#17171b!important;border-color:#303036!important;color:#fafafa!important}
+html[data-theme="dark"] .app-menu>.menu-panel>a{color:#e4e4e7!important}
+html[data-theme="dark"] .app-menu .current-account,html[data-theme="dark"] .app-menu .theme-toggle{background:#202026!important;border-color:#3f3f46!important;color:#fafafa!important}
+html[data-theme="dark"] .app-menu .current-account-email{color:#fafafa!important}
+html[data-theme="dark"] .app-menu .menu-divider{background:#3f3f46!important}
+@media(max-width:520px){.app-header{padding:9px 13px!important}.app-header .brand{font-size:16px!important}.app-menu>.menu-trigger,.inbox-menu>.inbox-trigger{width:38px!important;height:38px!important;min-width:38px!important}}
+
+
+/* Inbox control is intentionally a 2:1 horizontal button, unlike the square menu trigger. */
+.app-header .inbox-menu>.inbox-trigger{width:76px!important;min-width:76px!important;height:38px!important;min-height:38px!important;aspect-ratio:2/1!important;border-radius:11px!important}
+.app-header .inbox-menu>.inbox-trigger svg{width:23px!important;height:23px!important}
+@media(max-width:520px){.app-header .inbox-menu>.inbox-trigger{width:76px!important;min-width:76px!important;height:38px!important;min-height:38px!important}}
+
+
+/* Inbox is a standalone envelope icon; remove the pill/capsule button chrome. */
+.app-header .inbox-menu>.inbox-trigger{width:33px!important;min-width:33px!important;max-width:33px!important;height:38px!important;min-height:38px!important;aspect-ratio:auto!important;padding:0!important;border:0!important;border-radius:0!important;background:transparent!important;box-shadow:none!important;color:inherit!important}
+.app-header .inbox-menu>.inbox-trigger:hover,.app-header .inbox-menu[open]>.inbox-trigger{background:transparent!important;opacity:.72}
+.app-header .inbox-menu>.inbox-trigger svg{width:25.5px!important;height:12.75px!important;display:block!important;flex:none!important}
+html[data-theme="dark"] .app-header .inbox-menu>.inbox-trigger{background:transparent!important;border:0!important;color:inherit!important}
+
+
+/* Theme setting is a flat menu row; only the actual switch track is pill-shaped. */
+.app-menu .theme-toggle{
+ width:100%!important;min-height:42px!important;
+ border:0!important;border-radius:0!important;
+ background:transparent!important;box-shadow:none!important;
+ padding:8px 11px!important;color:#27272a!important;
+}
+.app-menu .theme-toggle:hover{background:#f4f6fa!important}
+html[data-theme="dark"] .app-menu .theme-toggle{
+ background:transparent!important;border:0!important;color:#fafafa!important;
+}
+html[data-theme="dark"] .app-menu .theme-toggle:hover{background:#27272a!important}
+
+
+/* Canonical account-menu actions: flat, equal-height rows across every portal. */
+.app-menu .theme-toggle,
+.app-menu #logout{
+  width:100%!important;
+  min-width:0!important;
+  min-height:42px!important;
+  height:42px!important;
+  display:flex!important;
+  align-items:center!important;
+  justify-content:space-between!important;
+  box-sizing:border-box!important;
+  margin:0!important;
+  padding:8px 11px!important;
+  border:0!important;
+  border-radius:9px!important;
+  background:transparent!important;
+  box-shadow:none!important;
+  color:#27272a!important;
+  text-align:left!important;
+  font-size:13px!important;
+  font-weight:600!important;
+  line-height:1.3!important;
+}
+.app-menu #logout{justify-content:flex-start!important}
+.app-menu .theme-toggle:hover,
+.app-menu #logout:hover{background:#f4f6fa!important}
+.app-menu .theme-switch-track{flex:0 0 54px!important}
+html[data-theme="dark"] .app-menu .theme-toggle,
+html[data-theme="dark"] .app-menu #logout{background:transparent!important;color:#fafafa!important}
+html[data-theme="dark"] .app-menu .theme-toggle:hover,
+html[data-theme="dark"] .app-menu #logout:hover{background:#27272a!important}
+.app-menu #logout.hidden{display:none!important}
+.app-menu .theme-toggle:focus-visible,
+.app-menu #logout:focus-visible{outline:2px solid #315fcb!important;outline-offset:2px!important}
+
+
+/* Login provider group follows the active theme instead of retaining a light surface. */
+.portal-login-links{background:#f4f4f5;border-color:#e4e4e7}
+html[data-theme="dark"] .portal-login-links{
+  background:#202026!important;
+  border-color:#3f3f46!important;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.025);
+}
+
 </style>
 </head>
 <body>
-  <header><div class="brand">IO <span>API</span> MARKET</div><div class="row"><a href="/marketplace.html" style="color:#9ec5ff;margin-right:12px">Browse API Market</a><span class="status" id="session-state">Not connected</span><button id="logout" class="secondary hidden">Log out</button></div></header>
+  <header class="app-header">
+ <div class="header-left">
+  <details class="app-menu">
+   <summary class="menu-trigger" aria-label="Open navigation menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></summary>
+   <div class="menu-panel theme-settings-only" role="menu" aria-label="Theme settings">
+    <button type="button" class="theme-toggle" id="theme-toggle" role="switch" aria-checked="false" aria-label="Switch to dark mode" title="Switch to dark mode"><span class="theme-mode-label">Appearance</span><span class="theme-switch-track"><span class="theme-icon theme-sun" aria-hidden="true">☀</span><span class="theme-icon theme-moon" aria-hidden="true">☾</span><span class="theme-switch-thumb"></span></span></button>
+   </div>
+  </details>
+  <div class="brand"><span class="brand-io">IO</span><span class="brand-api">API</span><span class="brand-market">Market</span></div>
+ </div>
+ <div class="header-actions">
+
+ </div>
+</header>
   <main>
-    <div class="row"><div><div class="eyebrow">Marketing operations</div><h1>Campaign control center</h1><p class="muted">Create campaign drafts, confirm channel authorization and route content through human review.</p></div><span class="status">Campaigns · Module 02</span></div>
+    <div class="row"><div><div class="eyebrow">Grow your API business</div><h1>MCP-powered API marketing & automation.</h1><p class="muted">Connect MCP servers, discover available tools, generate API-focused campaign content, and manage channel approvals from one centralized workspace.</p></div><span class="status">API marketing · MCP integrations</span></div>
     <section class="card" id="login-card">
+      <div class="portal-login-links" aria-label="Other account sign-in options">
+        <a href="/api/v1/auth/google/buyer/start" class="portal-login-link">Login as Buyer</a>
+        <a href="/api/v1/auth/google/seller/start" class="portal-login-link">Login as Seller</a>
+      </div>
       <strong>Admin sign in</strong><p class="muted small">Sessions are held in memory for this browser tab and expire server-side after 12 hours.</p>
       <div class="form-grid"><div><label for="email">Email</label><input id="email" type="email" autocomplete="username" placeholder="admin@example.com"></div><div><label for="password">Password</label><input id="password" type="password" autocomplete="current-password" placeholder="Your password"></div></div>
       <div class="actions"><button id="login">Sign in</button></div><div id="login-message" role="status" class="muted small"></div>
@@ -168,6 +428,8 @@
     <div id="message" role="status"></div>
   </main>
   <footer>IO API Market · Public publishing remains disabled until the connected publishing integration and approval controls are configured.</footer>
+  <script src="/theme.js" defer></script>
   <script src="/app.js" defer></script>
+
 </body>
 </html>

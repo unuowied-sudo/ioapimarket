@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#080d19">
+<meta name="theme-color" content="#fafafa">
 <title>IO API Market — API Storefront</title>
 <style>
 :root{color-scheme:dark;--bg:#080d19;--panel:#111a2b;--panel2:#0d1626;--line:#26344b;--muted:#91a2bc;--text:#eef4ff;--accent:#79adff;--good:#77d9ad;--warn:#f0c878}
@@ -35,37 +35,359 @@ label{color:#566276;font-size:11px;margin:7px 0 4px}
 footer{border-color:var(--line);padding:20px 4vw}
 @media(max-width:760px){main{padding:18px 14px 36px}.hero,.detail,.auth{grid-template-columns:1fr}.filters{grid-template-columns:1fr 1fr}.filters input{grid-column:1/-1}.form-grid{grid-template-columns:1fr}.form-grid .wide{grid-column:auto}.grid{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}}
  
+
+/* Obsidian Developer storefront — shared Geist-inspired design system */
+:root{color-scheme:dark;--bg:#09090b;--panel:#121215;--panel2:#17171b;--line:#27272a;--muted:#a1a1aa;--text:#fafafa;--accent:#10b981;--good:#10b981;--warn:#fbbf24}
+html{background:var(--bg);scroll-behavior:smooth}
+body{background:radial-gradient(ellipse at 50% -25%,rgba(16,185,129,.10),transparent 50%),var(--bg);color:var(--text);font-family:"Geist","Inter",ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:14px;line-height:1.55;letter-spacing:-.01em}
+header{background:rgba(9,9,11,.88);backdrop-filter:blur(18px);border-color:rgba(63,63,70,.7);padding:14px clamp(15px,4vw,56px)}
+.brand{font-size:14px;font-weight:780;letter-spacing:-.035em}.brand span{color:var(--accent)}
+a{color:#6ee7b7;text-decoration:none}a:hover{color:#a7f3d0}
+main{max-width:1360px;padding:34px clamp(14px,3vw,42px) 64px}
+.eyebrow{color:#6ee7b7;font-size:10px;font-weight:700;letter-spacing:.16em}
+h1{font-size:clamp(32px,4.5vw,54px);line-height:1.02;letter-spacing:-.065em;font-weight:690;margin:9px 0 15px}
+h2{font-size:22px;letter-spacing:-.045em}h3{letter-spacing:-.03em}
+.muted{color:var(--muted)}.small{font-size:12px;color:#a1a1aa}
+.hero{grid-template-columns:minmax(0,1.6fr) minmax(260px,.8fr);gap:28px;padding:36px 0 34px}
+.panel{background:linear-gradient(145deg,rgba(24,24,27,.96),rgba(18,18,21,.98));border:1px solid var(--line);border-radius:15px;box-shadow:0 8px 32px rgba(0,0,0,.16);padding:19px;margin:14px 0}
+.filters{grid-template-columns:minmax(220px,1.8fr) minmax(140px,.8fr) minmax(140px,.8fr) auto;gap:9px;margin:16px 0 18px}
+.grid{gap:14px}
+.api-card{background:linear-gradient(155deg,#17171b,#111114);border:1px solid #2c2c32;border-radius:14px;padding:18px;min-height:225px;transition:border-color .18s,transform .18s,box-shadow .18s}
+.api-card:hover{border-color:rgba(16,185,129,.55);transform:translateY(-2px);box-shadow:0 14px 36px rgba(0,0,0,.24)}
+.api-card h3{font-size:17px;line-height:1.25;color:#fafafa;margin:11px 0 6px}
+.tag{background:rgba(16,185,129,.08);border:1px solid rgba(16,185,129,.25);color:#6ee7b7;border-radius:999px;padding:4px 9px;font-size:11px;font-weight:600}
+.meta{color:#a1a1aa;font-size:12px;gap:12px}
+.card-bottom{padding-top:15px;border-top:1px solid #29292f;margin-top:auto}
+.price{font-family:"Geist Mono","SFMono-Regular",Consolas,monospace;font-size:13px;font-weight:700;color:#f4f4f5;letter-spacing:-.035em}
+button,input,select,textarea{font:inherit;font-size:13px;color:#fafafa;background:#0c0c0f;border:1px solid #303036;border-radius:9px;padding:10px 12px;transition:border-color .16s,box-shadow .16s}
+input::placeholder,textarea::placeholder{color:#71717a}
+input:focus,select:focus,textarea:focus{outline:none;border-color:#10b981;box-shadow:0 0 0 3px rgba(16,185,129,.12)}
+button{background:#10b981;border-color:#10b981;color:#04130e;font-weight:700;cursor:pointer}
+button:hover{background:#34d399;border-color:#34d399}
+button.secondary,.tabs button.secondary{background:#1b1b20;color:#e4e4e7;border-color:#35353b}
+button.secondary:hover,.tabs button.secondary:hover{background:#27272a}
+.tabs{gap:8px}.tabs button{border-radius:9px;padding:8px 13px}.tabs button.active{background:#10b981;color:#04130e;border-color:#10b981}
+.section-title{margin:30px 0 13px}
+.detail{gap:18px}.detail>.panel{align-self:start}
+label{color:#a1a1aa;font-size:11px;font-weight:600;letter-spacing:.02em;margin:9px 0 5px}
+.form-grid{gap:12px}
+.review{background:#101014;border:1px solid #2c2c32;border-radius:11px;padding:14px}
+.stars{color:#fbbf24}
+.empty{border:1px dashed #3f3f46;border-radius:14px;color:#a1a1aa;padding:34px}
+#notice{background:#17171b;color:#f4f4f5;border:1px solid #3f3f46;border-radius:12px;box-shadow:0 12px 35px rgba(0,0,0,.35)}
+footer{border-color:#27272a;color:#71717a;padding:22px clamp(15px,4vw,56px)}
+.hidden{display:none!important}
+@media(max-width:760px){header{padding:12px 15px}main{padding:18px 14px 42px}.hero,.detail,.auth{grid-template-columns:1fr}.hero{padding:22px 0 24px;gap:10px}.filters{grid-template-columns:1fr 1fr}.filters input{grid-column:1/-1}.filters button{grid-column:1/-1}.form-grid{grid-template-columns:1fr}.form-grid .wide{grid-column:auto}.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.api-card{padding:14px;min-height:215px}.panel{padding:15px}.section-title{margin:23px 0 10px}}
+@media(max-width:420px){.grid{grid-template-columns:1fr}.api-card{min-height:unset}.card-bottom{margin-top:16px}}
+
+
+/* PRIMARY PRESET: Pure Daylight. Obsidian remains available as the alternate theme. */
+:root{color-scheme:light;--bg:#fafafa;--panel:#fff;--panel2:#f7f7f8;--line:#e4e4e7;--muted:#71717a;--text:#09090b;--accent:#315fcb;--good:#0b9870;--warn:#946b20}
+html,body{background:#fafafa;color:#09090b}
+body{background:#fafafa;font-family:"Geist","Inter",ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+header{background:rgba(255,255,255,.94);border-color:#e4e4e7}
+.brand span,.eyebrow,a{color:#315fcb}
+.muted,.small,.meta{color:#71717a}
+.panel,.api-card{background:#fff;border:1px solid #e4e4e7;box-shadow:0 1px 2px rgba(9,9,11,.035)}
+.api-card:hover{border-color:rgba(49,95,203,.45);box-shadow:0 10px 28px rgba(9,9,11,.08)}
+.api-card h3{color:#09090b}
+.tag{background:#eff4ff;border-color:#dbe6ff;color:#315fcb}
+.price{color:#09090b}
+button,input,select,textarea{background:#fff;color:#09090b;border-color:#d4d4d8}
+input::placeholder,textarea::placeholder{color:#a1a1aa}
+input:focus,select:focus,textarea:focus{border-color:#315fcb;box-shadow:0 0 0 3px rgba(49,95,203,.12)}
+button{background:#315fcb;border-color:#315fcb;color:#fff}
+button:hover{background:#244fae;border-color:#244fae}
+button.secondary,.tabs button.secondary{background:#fff;color:#27272a;border-color:#d4d4d8}
+button.secondary:hover,.tabs button.secondary:hover{background:#f4f4f5}
+.tabs button.active{background:#315fcb;color:#fff;border-color:#315fcb}
+label{color:#52525b}
+.review{background:#fafafa;border-color:#e4e4e7}
+.empty{border-color:#d4d4d8;color:#71717a}
+#notice{background:#fff;color:#18181b;border-color:#e4e4e7;box-shadow:0 12px 35px rgba(9,9,11,.12)}
+footer{border-color:#e4e4e7;color:#71717a}
+.theme-toggle{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;min-width:36px;padding:0;border-radius:10px;white-space:nowrap}.theme-toggle svg{width:18px;height:18px;display:block}
+html[data-theme="dark"]{color-scheme:dark;--bg:#09090b;--panel:#121215;--panel2:#17171b;--line:#27272a;--muted:#a1a1aa;--text:#fafafa;--accent:#10b981;--good:#10b981;--warn:#fbbf24}
+html[data-theme="dark"],html[data-theme="dark"] body{background:radial-gradient(ellipse at 50% -25%,rgba(16,185,129,.10),transparent 50%),#09090b;color:#fafafa}
+html[data-theme="dark"] header{background:rgba(9,9,11,.88);border-color:#3f3f46}
+html[data-theme="dark"] .brand span,html[data-theme="dark"] .eyebrow,html[data-theme="dark"] a{color:#6ee7b7}
+html[data-theme="dark"] .muted,html[data-theme="dark"] .small,html[data-theme="dark"] .meta{color:#a1a1aa}
+html[data-theme="dark"] .panel,html[data-theme="dark"] .api-card{background:linear-gradient(145deg,#18181b,#121215);border-color:#27272a;box-shadow:0 8px 32px rgba(0,0,0,.16)}
+html[data-theme="dark"] .api-card h3,html[data-theme="dark"] .price{color:#fafafa}
+html[data-theme="dark"] .tag{background:rgba(16,185,129,.08);border-color:rgba(16,185,129,.25);color:#6ee7b7}
+html[data-theme="dark"] button,html[data-theme="dark"] input,html[data-theme="dark"] select,html[data-theme="dark"] textarea{background:#0c0c0f;color:#fafafa;border-color:#303036}
+html[data-theme="dark"] button{background:#10b981;border-color:#10b981;color:#04130e}
+html[data-theme="dark"] button.secondary,html[data-theme="dark"] .tabs button.secondary{background:#1b1b20;color:#e4e4e7;border-color:#35353b}
+html[data-theme="dark"] .tabs button.active{background:#10b981;color:#04130e;border-color:#10b981}
+html[data-theme="dark"] label{color:#a1a1aa}
+html[data-theme="dark"] .review{background:#101014;border-color:#2c2c32}
+html[data-theme="dark"] .empty{border-color:#3f3f46;color:#a1a1aa}
+html[data-theme="dark"] #notice{background:#17171b;color:#f4f4f5;border-color:#3f3f46}
+html[data-theme="dark"] footer{border-color:#27272a;color:#71717a}
+@media(max-width:760px){.theme-toggle{padding:7px 9px;font-size:11px}}
+
+
+.portal-nav{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.portal-nav a{font-size:11px;color:#52525b;border:1px solid #e4e4e7;border-radius:8px;padding:6px 9px;text-decoration:none}
+.portal-nav a:hover{background:#eff4ff;color:#315fcb}
+html[data-theme="dark"] .portal-nav a{color:#d4d4d8;border-color:#303036}
+html[data-theme="dark"] .portal-nav a:hover{background:#10231d;color:#6ee7b7}
+@media(max-width:700px){.portal-nav{gap:4px}.portal-nav a{padding:5px 7px;font-size:10px}}
+
+.google-signin-button{display:inline-flex;align-items:center;justify-content:center;gap:11px;min-height:44px;padding:10px 18px;background:#f1f3f4!important;color:#3c4043!important;border:1px solid #dadce0!important;border-radius:8px;font-weight:600;box-shadow:0 1px 2px rgba(60,64,67,.12);cursor:pointer}
+.google-signin-button:hover{background:#e8eaed!important;border-color:#c6c9cc!important}
+.google-mark{display:block;flex:0 0 19px}
+
+/* Compact combined marketplace and buyer overview */
+.marketplace-overview{padding:12px;margin:10px 0 14px}
+.snapshot-metrics{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:9px;margin-top:9px}
+.snapshot-metrics>div{min-width:0;padding:7px 9px;background:#fafafa;border:1px solid #ececf0;border-radius:8px}
+.snapshot-metrics .small{font-size:10px}
+.snapshot-value{font-size:clamp(14px,1.8vw,20px);font-weight:750;letter-spacing:-.045em;overflow-wrap:anywhere;margin-top:2px}
+.snapshot-note{margin:9px 0 0;font-size:10px}
+.buyer-summary{border-top:1px solid #e4e4e7;margin-top:10px;padding-top:10px}
+.buyer-summary-head{margin-bottom:8px}
+.buyer-summary-head button{padding:6px 9px;font-size:11px}
+.buyer-history{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.buyer-history>div>strong{font-size:11px}
+.compact-stack{margin-top:6px;gap:5px}
+.compact-stack .review{padding:6px 8px;font-size:10px}
+.browse-heading{margin-top:14px}
+html[data-theme="dark"] .snapshot-metrics>div{background:#101014;border-color:#303036}
+html[data-theme="dark"] .buyer-summary{border-color:#303036}
+@media(max-width:760px){
+ .snapshot-metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+ .snapshot-metrics>div{padding:7px 8px}
+ .snapshot-metrics>.buyer-metric:last-child{grid-column:1/-1}
+ .buyer-history{grid-template-columns:1fr;gap:8px}
+ .marketplace-overview{padding:10px;margin:8px 0 12px}
+ .browse-heading{margin-top:12px}
+}
+
+
+/* Unified responsive navigation: consistent menu sizing across all portals. */
+.app-header{display:flex;align-items:center;justify-content:space-between;gap:14px;position:sticky;top:0;z-index:40;padding:12px clamp(14px,4vw,42px);background:rgba(255,255,255,.96);backdrop-filter:blur(14px);border-bottom:1px solid #e4e4e7;box-sizing:border-box}
+.header-left,.header-actions{display:flex;align-items:center;gap:13px;min-width:0}.app-header .brand{font-size:16px;font-weight:800;letter-spacing:-.04em;color:#09090b;white-space:nowrap}.app-header .brand span{color:#315fcb}
+.app-menu,.inbox-menu{position:relative;flex:none}.menu-trigger,.inbox-trigger{list-style:none;display:flex;align-items:center;justify-content:center;width:40px;height:40px;min-width:40px;box-sizing:border-box;border:1px solid #d4d4d8;border-radius:10px;background:#fff;color:#27272a;cursor:pointer;padding:0}.menu-trigger::-webkit-details-marker,.inbox-trigger::-webkit-details-marker{display:none}
+.app-header .menu-trigger,.app-header .inbox-trigger{width:40px!important;min-width:40px!important;max-width:40px!important;flex:0 0 40px!important;padding:0!important}
+.menu-trigger svg,.inbox-trigger svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.menu-panel{position:absolute;top:calc(100% + 10px);left:0;width:min(260px,calc(100vw - 28px));min-width:0;max-width:calc(100vw - 28px);box-sizing:border-box;padding:10px;background:#fff;border:1px solid #e4e4e7;border-radius:12px;box-shadow:0 12px 35px rgba(9,9,11,.13);display:grid;gap:5px;z-index:50;overflow:hidden}
+.menu-panel a{display:block;min-width:0;box-sizing:border-box;padding:9px 10px;border-radius:8px;color:#27272a;text-decoration:none;font-size:13px;overflow-wrap:anywhere}.menu-panel a:hover{background:#f4f6fa;color:#315fcb}
+.menu-panel .theme-toggle,.menu-panel #logout{width:100%;max-width:100%;min-width:0;box-sizing:border-box;justify-content:flex-start;text-align:left;margin:0}.menu-divider{height:1px;background:#e4e4e7;margin:4px 0}
+.inbox-panel{position:absolute;top:calc(100% + 10px);left:auto;right:0;width:min(218px,calc(100vw - 28px));min-width:0;max-width:calc(100vw - 28px);box-sizing:border-box;padding:12px;background:#fff;border:1px solid #e4e4e7;border-radius:12px;box-shadow:0 12px 35px rgba(9,9,11,.13);display:grid;gap:5px;z-index:50;overflow-wrap:anywhere}.inbox-panel p{margin:8px 0 2px}
+html[data-theme="dark"] .app-header{background:rgba(9,9,11,.94);border-color:#27272a}.app-header .brand{color:#fafafa}.app-header .brand span{color:#6ee7b7}
+html[data-theme="dark"] .menu-trigger,html[data-theme="dark"] .inbox-trigger,html[data-theme="dark"] .menu-panel,html[data-theme="dark"] .inbox-panel{background:#17171b;color:#fafafa;border-color:#303036}
+html[data-theme="dark"] .menu-panel a{color:#e4e4e7}html[data-theme="dark"] .menu-panel a:hover{background:#27272a;color:#6ee7b7}html[data-theme="dark"] .menu-divider{background:#303036}
+@media(max-width:520px){.app-header{padding:10px 13px}.header-left{gap:10px}.app-header .brand{font-size:15px}.app-header .menu-trigger,.app-header .inbox-trigger{width:38px!important;height:38px;min-width:38px!important;max-width:38px!important;flex:0 0 38px!important}.menu-panel{width:min(260px,calc(100vw - 28px));left:0}.inbox-panel{width:min(218px,calc(100vw - 28px));right:0}}
+
+.current-account{padding:9px 10px 11px;border-bottom:1px solid #e4e4e7;margin-bottom:5px;min-width:190px}.current-account-label{font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:#71717a;margin-bottom:4px}.current-account-email{font-size:12px;font-weight:600;color:#27272a;overflow-wrap:anywhere;line-height:1.4}html[data-theme="dark"] .current-account{border-color:#303036}html[data-theme="dark"] .current-account-label{color:#a1a1aa}html[data-theme="dark"] .current-account-email{color:#fafafa}
+.theme-toggle{width:100%;min-height:42px;display:flex;align-items:center;justify-content:space-between;gap:14px;padding:7px 10px;border:1px solid #e4e4e7;border-radius:10px;background:#fafafa;color:#27272a;cursor:pointer}
+.theme-mode-label{font-size:13px;font-weight:600}
+.theme-switch-track{position:relative;display:flex;align-items:center;justify-content:space-between;width:54px;height:28px;padding:0 6px;border-radius:999px;background:#d4d4d8;transition:background .18s ease;flex:none}
+.theme-icon{font-size:12px;line-height:1;z-index:1;color:#52525b}
+.theme-switch-thumb{position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.2);transition:transform .18s ease}
+.theme-toggle.is-dark .theme-switch-track{background:#315fcb}
+.theme-toggle.is-dark .theme-switch-thumb{transform:translateX(26px)}
+.theme-toggle.is-dark .theme-icon{color:#fff}
+html[data-theme="dark"] .theme-toggle{background:#202026;border-color:#3f3f46;color:#fafafa}
+
+/* Canonical shared navigation: consistent menu, switch and full brand across every portal. */
+.app-header{min-height:64px!important;display:flex!important;align-items:center!important;justify-content:space-between!important;gap:12px!important;padding:10px clamp(14px,4vw,32px)!important;box-sizing:border-box!important}
+.app-header .header-left{display:flex!important;align-items:center!important;gap:12px!important;min-width:0!important}
+.app-header .brand{display:flex!important;align-items:center!important;gap:4px!important;white-space:nowrap!important;overflow:visible!important;flex:none!important;font-size:17px!important;line-height:1.2!important;font-weight:800!important;letter-spacing:-.055em!important;color:#111827!important;visibility:visible!important;opacity:1!important}
+.app-header .brand .brand-io,.app-header .brand .brand-market{color:#111827!important}
+.app-header .brand .brand-api{color:#315fcb!important}
+.app-menu,.inbox-menu{position:relative!important;flex:none!important}
+.app-menu>.menu-trigger,.inbox-menu>.inbox-trigger{width:40px!important;height:40px!important;min-width:40px!important;display:flex!important;align-items:center!important;justify-content:center!important;list-style:none!important;border:1px solid #d4d4d8!important;border-radius:11px!important;background:#fff!important;color:#27272a!important;cursor:pointer!important;padding:0!important}
+.menu-trigger::-webkit-details-marker,.inbox-trigger::-webkit-details-marker{display:none!important}
+.menu-trigger svg,.inbox-trigger svg{width:20px!important;height:20px!important;fill:none!important;stroke:currentColor!important;stroke-width:1.8!important;stroke-linecap:round!important;stroke-linejoin:round!important}
+.app-menu>.menu-panel{position:absolute!important;top:calc(100% + 9px)!important;left:0!important;right:auto!important;z-index:100!important;display:grid!important;grid-auto-flow:row!important;grid-template-columns:1fr!important;gap:3px!important;width:min(260px,calc(100vw - 28px))!important;min-width:0!important;max-height:min(72vh,560px)!important;overflow-y:auto!important;padding:10px!important;margin:0!important;border:1px solid #e4e4e7!important;border-radius:14px!important;background:#fff!important;box-shadow:0 14px 40px rgba(15,23,42,.16)!important;box-sizing:border-box!important}
+.app-menu>.menu-panel>a{display:flex!important;align-items:center!important;min-height:38px!important;padding:8px 11px!important;margin:0!important;border-radius:8px!important;background:transparent!important;color:#27272a!important;font-size:13px!important;font-weight:550!important;line-height:1.3!important;text-decoration:none!important;white-space:nowrap!important}
+.app-menu>.menu-panel>a:hover{background:#f1f5f9!important;color:#1d4ed8!important}
+.app-menu .current-account{display:block!important;padding:10px 11px!important;margin:0 0 5px!important;border-radius:9px!important;background:#f8fafc!important;border:1px solid #e5e7eb!important}
+.app-menu .current-account.hidden{display:none!important}
+.app-menu .current-account-label{font-size:10px!important;color:#64748b!important;text-transform:uppercase!important;letter-spacing:.08em!important}
+.app-menu .current-account-email{font-size:12px!important;color:#111827!important;font-weight:650!important;overflow-wrap:anywhere!important;margin-top:3px!important}
+.app-menu .menu-divider{display:block!important;height:1px!important;min-height:1px!important;background:#e5e7eb!important;margin:5px 0!important;border:0!important}
+.app-menu .theme-toggle{width:100%!important;min-height:42px!important;display:flex!important;align-items:center!important;justify-content:space-between!important;gap:12px!important;padding:7px 10px!important;margin:0!important;border:1px solid #e5e7eb!important;border-radius:9px!important;background:#f8fafc!important;color:#27272a!important;cursor:pointer!important}
+.app-menu .theme-mode-label{display:inline!important;font-size:13px!important;font-weight:600!important}
+.app-menu .theme-switch-track{position:relative!important;display:flex!important;align-items:center!important;justify-content:space-between!important;width:54px!important;height:28px!important;flex:none!important;padding:0 6px!important;border-radius:999px!important;background:#d4d4d8!important;box-sizing:border-box!important}
+.app-menu .theme-icon{display:block!important;font-size:12px!important;line-height:1!important;z-index:1!important;color:#52525b!important}
+.app-menu .theme-switch-thumb{position:absolute!important;top:3px!important;left:3px!important;width:22px!important;height:22px!important;border-radius:50%!important;background:#fff!important;box-shadow:0 1px 3px rgba(0,0,0,.2)!important;transition:transform .18s ease!important}
+.app-menu .theme-toggle.is-dark .theme-switch-track{background:#315fcb!important}
+.app-menu .theme-toggle.is-dark .theme-switch-thumb{transform:translateX(26px)!important}
+.app-menu .theme-toggle.is-dark .theme-icon{color:#fff!important}
+.app-menu #logout{width:100%!important;min-height:38px!important;display:block!important;padding:8px 11px!important;margin:0!important;text-align:left!important;border-radius:9px!important}
+.app-menu #logout.hidden{display:none!important}
+.app-header .header-actions{display:flex!important;align-items:center!important;margin-left:auto!important}
+.inbox-menu>.inbox-panel{position:absolute!important;top:calc(100% + 9px)!important;left:auto!important;right:0!important;z-index:100!important;width:min(218px,calc(100vw - 28px))!important;padding:12px!important;border:1px solid #e4e4e7!important;border-radius:13px!important;background:#fff!important;box-shadow:0 14px 40px rgba(15,23,42,.16)!important}
+html[data-theme="dark"] .app-header .brand .brand-io,html[data-theme="dark"] .app-header .brand .brand-market{color:#fafafa!important}
+html[data-theme="dark"] .app-header .brand .brand-api{color:#6ee7b7!important}
+html[data-theme="dark"] .app-menu>.menu-panel,html[data-theme="dark"] .inbox-menu>.inbox-panel{background:#17171b!important;border-color:#303036!important;color:#fafafa!important}
+html[data-theme="dark"] .app-menu>.menu-panel>a{color:#e4e4e7!important}
+html[data-theme="dark"] .app-menu .current-account,html[data-theme="dark"] .app-menu .theme-toggle{background:#202026!important;border-color:#3f3f46!important;color:#fafafa!important}
+html[data-theme="dark"] .app-menu .current-account-email{color:#fafafa!important}
+html[data-theme="dark"] .app-menu .menu-divider{background:#3f3f46!important}
+@media(max-width:520px){.app-header{padding:9px 13px!important}.app-header .brand{font-size:16px!important}.app-menu>.menu-trigger,.inbox-menu>.inbox-trigger{width:38px!important;height:38px!important;min-width:38px!important}}
+
+
+
+
+
+.menu-account-type{display:flex;align-items:center;gap:9px;min-height:38px;padding:8px 11px;margin:0 0 4px;border-radius:9px;background:#eff6ff;color:#1d4ed8;font-size:13px;font-weight:650}
+.menu-account-dot{width:8px;height:8px;border-radius:50%;background:#2563eb;flex:none}
+html[data-theme="dark"] .menu-account-type{background:#172554;color:#bfdbfe}
+html[data-theme="dark"] .menu-account-dot{background:#60a5fa}
+
+
+/* Inbox icon: compact control with a proportional, non-flattened envelope. */
+.app-header .inbox-menu>.inbox-trigger{width:33px!important;min-width:33px!important;max-width:33px!important;height:38px!important;min-height:38px!important;aspect-ratio:auto!important;padding:0!important;border:0!important;border-radius:9px!important;background:transparent!important;box-shadow:none!important;color:inherit!important}
+.app-header .inbox-menu>.inbox-trigger:hover,.app-header .inbox-menu[open]>.inbox-trigger{background:#f4f4f5!important;opacity:1}
+.app-header .inbox-menu>.inbox-trigger svg{width:22px!important;height:22px!important;display:block!important;flex:none!important}
+html[data-theme="dark"] .app-header .inbox-menu>.inbox-trigger{background:transparent!important;border:0!important;color:inherit!important}
+html[data-theme="dark"] .app-header .inbox-menu>.inbox-trigger:hover,html[data-theme="dark"] .app-header .inbox-menu[open]>.inbox-trigger{background:#27272a!important}
+
+
+.mcp-client-panel{margin-top:12px;padding:12px;border:1px solid #e4e4e7;border-radius:10px;background:#fafafa}
+.mcp-client-panel h3{font-size:15px;margin:5px 0}
+.mcp-key-form{display:flex;gap:8px;margin:10px 0;align-items:center}
+.mcp-key-form input{flex:1;min-width:0}
+.mcp-key-created{margin:10px 0;padding:11px;border:1px solid #bfdbfe;border-radius:9px;background:#eff6ff;color:#172554}
+.mcp-key-created.hidden{display:none}
+.mcp-secret-row{display:flex;align-items:center;gap:8px;margin:8px 0 12px}
+.mcp-secret-row code{flex:1;min-width:0;overflow-wrap:anywhere;padding:8px;border:1px solid #dbeafe;border-radius:7px;background:#fff;color:#111827}
+.mcp-config{max-width:100%;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:9px;border-radius:8px;background:#111827;color:#f8fafc;font-size:10px}
+.mcp-key-list-head{display:flex;justify-content:space-between;align-items:center;margin:12px 0 5px}
+.mcp-key-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid #e5e7eb}
+.mcp-key-item code{font-size:10px}
+.mcp-key-item button{padding:5px 8px;font-size:10px}
+html[data-theme="dark"] .mcp-client-panel{background:#101014;border-color:#303036}
+html[data-theme="dark"] .mcp-key-created{background:#172554;border-color:#1d4ed8;color:#dbeafe}
+html[data-theme="dark"] .mcp-secret-row code{background:#09090b;border-color:#1e3a8a;color:#f8fafc}
+html[data-theme="dark"] .mcp-key-item{border-color:#303036}
+@media(max-width:560px){.mcp-key-form{align-items:stretch;flex-direction:column}.mcp-key-form button{width:100%}.mcp-secret-row{align-items:stretch;flex-direction:column}.mcp-secret-row button{width:100%}}
+
+
+.mcp-endpoint-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 0}
+.mcp-endpoint-row code{overflow-wrap:anywhere;font-size:10px}
+.mcp-endpoint-row button{flex:none;padding:6px 9px;font-size:10px}
+@media(max-width:560px){.mcp-endpoint-row{align-items:flex-start;flex-direction:column}.mcp-endpoint-row button{width:100%}}
+
+
+#plan-select{box-sizing:border-box;max-width:100%;padding:9px;border:1px solid #d4d4d8;border-radius:8px;background:#fff;color:#18181b;font-size:12px}
+html[data-theme="dark"] #plan-select{background:#17171b;border-color:#303036;color:#f4f4f5}
+
+/* Canonical account-menu actions: flat, equal-height rows across every portal. */
+.app-menu .theme-toggle,
+.app-menu #logout{
+  width:100%!important;
+  min-width:0!important;
+  min-height:42px!important;
+  height:42px!important;
+  display:flex!important;
+  align-items:center!important;
+  justify-content:space-between!important;
+  box-sizing:border-box!important;
+  margin:0!important;
+  padding:8px 11px!important;
+  border:0!important;
+  border-radius:9px!important;
+  background:transparent!important;
+  box-shadow:none!important;
+  color:#27272a!important;
+  text-align:left!important;
+  font-size:13px!important;
+  font-weight:600!important;
+  line-height:1.3!important;
+}
+.app-menu #logout{justify-content:flex-start!important}
+.app-menu .theme-toggle:hover,
+.app-menu #logout:hover{background:#f4f6fa!important}
+.app-menu .theme-switch-track{flex:0 0 54px!important}
+html[data-theme="dark"] .app-menu .theme-toggle,
+html[data-theme="dark"] .app-menu #logout{background:transparent!important;color:#fafafa!important}
+html[data-theme="dark"] .app-menu .theme-toggle:hover,
+html[data-theme="dark"] .app-menu #logout:hover{background:#27272a!important}
+.app-menu #logout.hidden{display:none!important}
+.app-menu .theme-toggle:focus-visible,
+.app-menu #logout:focus-visible{outline:2px solid #315fcb!important;outline-offset:2px!important}
+
 </style>
 </head>
 <body>
-<header><div class="brand">IO <span>API</span> MARKET</div><div class="row"><span id="auth-state" class="tag">Guest browsing</span><button id="logout" class="secondary hidden">Sign out</button></div></header>
+<header class="app-header">
+ <div class="header-left">
+  <details class="app-menu">
+   <summary class="menu-trigger" aria-label="Open navigation menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></summary>
+   <div class="menu-panel" role="menu">
+    <div class="current-account hidden" id="current-account"><div class="current-account-label">Signed in as</div><div class="current-account-email" id="current-account-email"></div></div>
+    <div class="menu-account-type" aria-label="Buyer account"><span class="menu-account-dot" aria-hidden="true"></span><span>Buyer account</span></div>
+    <div class="menu-divider"></div>
+    <button type="button" class="theme-toggle" id="theme-toggle" role="switch" aria-checked="false" aria-label="Switch to dark mode" title="Switch to dark mode"><span class="theme-mode-label">Appearance</span><span class="theme-switch-track"><span class="theme-icon theme-sun" aria-hidden="true">☀</span><span class="theme-icon theme-moon" aria-hidden="true">☾</span><span class="theme-switch-thumb"></span></span></button>
+    <button type="button" id="logout" class="secondary hidden">Sign out</button>
+   </div>
+  </details>
+  <div class="brand"><span class="brand-io">IO</span><span class="brand-api">API</span><span class="brand-market">Market</span></div>
+ </div>
+ <div class="header-actions">
+  <details class="inbox-menu">
+   <summary class="inbox-trigger" aria-label="Open notifications" title="Notifications"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="m3 7 9 7 9-7"/></svg></summary>
+   <div class="inbox-panel"><strong>Notifications</strong><p class="muted small">You’re all caught up. New account and marketplace updates will appear here.</p></div>
+  </details>
+ </div>
+</header>
 <main>
 <section class="hero">
  <div><div class="eyebrow">Developer API marketplace</div><h1>Discover APIs.<br>Build without limits.</h1><p class="muted">Browse reviewed APIs, compare pricing, explore usage popularity and read verified buyer reviews. Connect your purchase to your own API key or AI agent workflow.</p></div>
- <div class="panel"><div class="eyebrow">Marketplace snapshot</div><div class="row"><div><div class="muted small">Available APIs</div><div id="total-count" style="font-size:32px;font-weight:800">—</div></div><div><div class="muted small">Categories</div><div id="category-count" style="font-size:32px;font-weight:800">—</div></div></div><p class="muted small">Only approved and published listings appear here.</p></div>
+ <section class="panel marketplace-overview" id="snapshot-panel">
+  <div class="eyebrow">Marketplace snapshot</div>
+  <div class="snapshot-metrics">
+   <div><div class="muted small">Available APIs</div><div id="total-count" class="snapshot-value">—</div></div>
+   <div><div class="muted small">Categories</div><div id="category-count" class="snapshot-value">—</div></div>
+   <div class="buyer-metric"><div class="muted small">IDR wallet</div><div class="snapshot-value" id="wallet-idr">—</div></div>
+   <div class="buyer-metric"><div class="muted small">USD wallet</div><div class="snapshot-value" id="wallet-usd">—</div></div>
+   <div class="buyer-metric"><div class="muted small">Active API access</div><div class="snapshot-value" id="entitlement-count">—</div></div>
+  </div>
+  <p class="muted small snapshot-note">Only approved and published listings appear here.</p>
+  <div id="buyer-panel" class="buyer-summary hidden">
+   <div class="row buyer-summary-head"><div><strong>Buyer workspace</strong><div class="muted small" id="buyer-email"></div></div><button id="refresh-buyer" class="secondary">Refresh</button></div>
+   <div class="buyer-history">
+    <div><strong>Recent purchases</strong><div id="orders" class="stack compact-stack"></div></div>
+    <div><strong>Your API access</strong><div id="entitlements" class="stack compact-stack"></div></div>
+   </div>
+   <section class="mcp-client-panel">
+    <div class="eyebrow">AI agent connection</div>
+    <h3>Connect your APIs to an AI agent</h3>
+    <p class="muted small">Create a private MCP key to let Claude Desktop and compatible MCP clients use only the APIs you have purchased and activated.</p>
+    <form id="mcp-key-form" class="mcp-key-form">
+     <input id="mcp-key-name" type="text" minlength="2" maxlength="80" required placeholder="Connection name (e.g. Claude Desktop)">
+     <button type="submit" id="mcp-key-create">Create MCP key</button>
+    </form>
+    <div id="mcp-key-created" class="mcp-key-created hidden" aria-live="polite">
+     <strong>Copy your new key now</strong>
+     <p class="muted small">This secret is shown only once. Store it securely. You can revoke it at any time.</p>
+     <div class="mcp-secret-row"><code id="mcp-key-value"></code><button type="button" class="secondary" id="mcp-key-copy">Copy key</button></div>
+     <strong>Claude Desktop configuration</strong>
+     <pre class="mcp-config"><code id="mcp-config-json"></code></pre>
+     <button type="button" class="secondary" id="mcp-config-copy">Copy configuration</button>
+    </div>
+    <div class="mcp-key-list-head"><strong>Your MCP keys</strong><span class="muted small">Manage access</span></div>
+    <div id="mcp-key-list" class="stack compact-stack"><div class="muted small">Loading MCP keys…</div></div>
+    <div class="mcp-endpoint-row"><div><strong>Remote MCP endpoint</strong><div class="muted small"><code id="mcp-endpoint"></code></div></div><button type="button" class="secondary" id="mcp-endpoint-copy">Copy URL</button></div>
+    <p class="muted small">For other MCP clients that support remote Streamable HTTP, use this URL with the header <code>Authorization: Bearer YOUR_API_KEY</code>.</p>
+   </section>
+  </div>
+ </section>
 </section>
-<section class="panel" id="auth-panel">
- <div class="row"><strong>Buyer account</strong><span class="tag">Customer access</span></div>
- <div class="auth">
-  <form id="login-form"><h3>Sign in</h3><label>Email</label><input id="login-email" type="email" required autocomplete="username"><label>Password</label><input id="login-password" type="password" required autocomplete="current-password"><div style="margin-top:12px"><button>Sign in</button></div></form>
-  <form id="register-form"><h3>Create account</h3><label>Display name</label><input id="register-name" required minlength="2" maxlength="80"><label>Email</label><input id="register-email" type="email" required><label>Password (14+ characters)</label><input id="register-password" type="password" required minlength="14" maxlength="256"><div style="margin-top:12px"><button class="secondary">Create account</button></div></form>
- </div>
- <p class="muted small">Your customer session is held in memory for this browser tab. Sign in again after refreshing the page.</p>
-</section>
-<section class="panel hidden" id="buyer-panel">
- <div class="row"><div><strong>Buyer workspace</strong><div class="muted small" id="buyer-email"></div></div><button id="refresh-buyer" class="secondary">Refresh wallet & orders</button></div>
- <div class="grid">
-  <div class="api-card"><div class="muted small">IDR wallet</div><div class="price" id="wallet-idr" style="font-size:25px">—</div></div>
-  <div class="api-card"><div class="muted small">USD wallet</div><div class="price" id="wallet-usd" style="font-size:25px">—</div></div>
-  <div class="api-card"><div class="muted small">Active API entitlements</div><div class="price" id="entitlement-count" style="font-size:25px">—</div></div>
- </div>
- <div class="row"><strong>Recent purchases</strong><span class="muted small">Wallet purchases are charged atomically.</span></div><div id="orders" class="stack"></div>
- <div class="row" style="margin-top:14px"><strong>Your API access</strong><span class="muted small">Create a buyer API key in your workspace.</span></div><div id="entitlements" class="stack"></div>
-</section>
-<div class="section-title"><div><div class="eyebrow">Explore</div><h2 style="margin:4px 0">Browse APIs</h2></div><span class="muted small">Search · Category · Popularity · Reviews</span></div>
+
+<div class="section-title browse-heading"><div><div class="eyebrow">Explore</div><h2 style="margin:4px 0">Browse APIs</h2></div><span class="muted small">Search · Category · Popularity · Reviews</span></div>
 <div class="filters"><input id="search" type="search" placeholder="Search APIs by name or description"><select id="category"><option value="">All categories</option></select><select id="sort"><option value="popular">Most popular</option><option value="rating">Top rated</option><option value="newest">Newest</option><option value="name">Name A–Z</option></select><button id="search-btn">Search</button></div>
 <div class="tabs"><button id="tab-browse" class="active">Browse all</button><button id="tab-popular" class="secondary">Most popular</button></div>
 <div id="api-grid" class="grid"><div class="empty">Loading marketplace…</div></div>
+<section class="panel hidden" id="auth-panel">
+ <div class="row"><strong>Buyer account</strong><span class="tag">Customer access</span></div>
+ <div class="panel" style="margin-top:14px"><p class="muted small">Secure sign-in with your Google account. Buyer access is assigned automatically.</p><a href="/api/v1/auth/google/buyer/start"><button type="button" class="google-signin-button"><svg class="google-mark" aria-hidden="true" viewBox="0 0 48 48" width="19" height="19" focusable="false"><path fill="#4285F4" d="M43.6 24.5c0-1.4-.1-2.8-.4-4.1H24v7.8h11a9.4 9.4 0 0 1-4.1 6.2v5.1h6.6c3.9-3.6 6.1-8.8 6.1-15Z"/><path fill="#34A853" d="M24 44c5.5 0 10.1-1.8 13.5-4.9l-6.6-5.1c-1.8 1.2-4 1.9-6.9 1.9-5.3 0-9.8-3.6-11.4-8.4H5.8v5.3A20 20 0 0 0 24 44Z"/><path fill="#FBBC05" d="M12.6 27.5a12 12 0 0 1 0-7v-5.3H5.8a20 20 0 0 0 0 17.6l6.8-5.3Z"/><path fill="#EA4335" d="M24 12.1c3 0 5.7 1 7.8 3.1l5.8-5.8C34.1 6.1 29.5 4 24 4A20 20 0 0 0 5.8 15.2l6.8 5.3c1.6-4.8 6.1-8.4 11.4-8.4Z"/></svg><span>Continue with Google</span></button></a></div>
+ </section>
 <section id="detail-panel" class="panel hidden">
  <div class="row"><div><div class="eyebrow">API details</div><h2 id="detail-name" style="margin:5px 0"></h2></div><button id="close-detail" class="secondary">Close</button></div>
  <div class="detail">
@@ -73,7 +395,7 @@ footer{border-color:var(--line);padding:20px 4vw}
    <div class="section-title"><strong>Buyer reviews</strong><span id="detail-rating" class="stars"></span></div><div id="reviews" class="stack"></div>
    <form id="review-form" class="panel hidden"><strong>Write a verified-purchase review</strong><div class="form-grid"><div><label>Rating</label><select id="review-rating"><option value="5">5 — Excellent</option><option value="4">4 — Good</option><option value="3">3 — Average</option><option value="2">2 — Poor</option><option value="1">1 — Bad</option></select></div><div><label>Title</label><input id="review-title" minlength="3" maxlength="120" required></div><div class="wide"><label>Review</label><textarea id="review-body" minlength="10" maxlength="3000" required></textarea></div><div class="wide"><button>Submit review</button></div></div></form>
   </div>
-  <aside class="panel"><div class="muted small">Pricing</div><div id="detail-price" style="font-size:24px;font-weight:800;margin:6px 0"></div><div id="detail-pricing-note" class="muted small"></div><button id="buy-api" style="width:100%;margin-top:16px">Purchase API</button><p class="muted small" id="buy-note">Sign in to purchase. Subscription purchases use your matching IDR or USD wallet balance.</p></aside>
+  <aside class="panel"><div class="muted small">Choose a package</div><label for="plan-select" class="small">Plan and billing cycle</label><select id="plan-select" style="width:100%;margin-top:5px"></select><div id="detail-price" style="font-size:24px;font-weight:800;margin:10px 0 6px"></div><div id="detail-pricing-note" class="muted small"></div><button id="buy-api" style="width:100%;margin-top:16px">Purchase API</button><p class="muted small" id="buy-note">Sign in to purchase. Subscription purchases use your matching IDR or USD wallet balance.</p></aside>
  </div>
 </section>
 <div id="notice" role="status"></div>

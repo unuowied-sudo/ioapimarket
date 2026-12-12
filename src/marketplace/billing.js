@@ -76,3 +76,25 @@ export function validateXenditPaymentSessionEvent(body,intent) {
   if(body.event==='payment_session.completed'&&(data.status!=='COMPLETED'||typeof data.payment_id!=='string'))return {ok:false,error:'Payment session is not completed'};
   return {ok:true};
 }
+
+/** Build balanced marketplace call charge/refund postings from a verified split. */
+export function buildUsageLedgerPostings({walletId,sellerId,platformId,amountMinor,platformFeeMinor,developerEarningMinor,direction='charge'}) {
+ const amount=BigInt(amountMinor),fee=BigInt(platformFeeMinor),earning=BigInt(developerEarningMinor);
+ if(!walletId||!sellerId||!platformId||amount<=0n||fee<0n||earning<0n||fee+earning!==amount)throw new Error('Invalid marketplace usage ledger split');
+ if(!['charge','refund'].includes(direction))throw new Error('Invalid marketplace usage ledger direction');
+ const debit=direction==='charge',postings=[
+  {accountId:walletId,debit:debit?amount.toString():'0',credit:debit?'0':amount.toString()},
+  {accountId:sellerId,debit:debit?'0':earning.toString(),credit:debit?earning.toString():'0'}
+ ];
+ if(fee>0n)postings.push({accountId:platformId,debit:debit?'0':fee.toString(),credit:debit?fee.toString():'0'});
+ const totalDebit=postings.reduce((sum,p)=>sum+BigInt(p.debit),0n),totalCredit=postings.reduce((sum,p)=>sum+BigInt(p.credit),0n);
+ if(totalDebit!==amount||totalCredit!==amount)throw new Error('Marketplace usage ledger postings are not balanced');
+ return postings;
+}
+
+/** Calculate owner funds available for a new payout request, excluding requests not yet reserved in the ledger. */
+export function calculatePayoutRequestAvailability(balanceMinor,pendingRequestedMinor) {
+ const balance=BigInt(balanceMinor),pending=BigInt(pendingRequestedMinor);
+ if(balance<0n||pending<0n)throw new Error('Payout balances cannot be negative');
+ return balance>pending?balance-pending:0n;
+}

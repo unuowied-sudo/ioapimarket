@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { encryptBankAccount, decryptBankAccount, bankAccountFingerprint, postBalancedTransaction, verifyXenditCallbackToken, validateXenditPaymentSessionEvent } from '../src/marketplace/billing.js';
+import { calculatePayoutRequestAvailability, encryptBankAccount, decryptBankAccount, bankAccountFingerprint, postBalancedTransaction, buildUsageLedgerPostings, verifyXenditCallbackToken, validateXenditPaymentSessionEvent } from '../src/marketplace/billing.js';
 
 test('encrypts and decrypts a bank account using AES-256-GCM',()=>{
  process.env.MARKETPLACE_PAYOUT_ENCRYPTION_KEY=Buffer.alloc(32,7).toString('base64');
@@ -37,4 +37,28 @@ test('Xendit payment session callback must match session, merchant reference, am
  assert.equal(validateXenditPaymentSessionEvent({...body,data:{...body.data,amount:50001}},intent).ok,false);
  assert.equal(validateXenditPaymentSessionEvent({...body,data:{...body.data,currency:'USD'}},intent).ok,false);
  assert.equal(validateXenditPaymentSessionEvent({...body,data:{...body.data,reference_id:'forged'}},intent).ok,false);
+});
+
+test('metered Skill charge and refund postings are exact reversals',()=>{
+ const split={walletId:'wallet',sellerId:'seller',platformId:'platform',amountMinor:'10001',platformFeeMinor:'1500',developerEarningMinor:'8501'};
+ const charge=buildUsageLedgerPostings({...split,direction:'charge'});
+ const refund=buildUsageLedgerPostings({...split,direction:'refund'});
+ assert.deepEqual(charge.map(x=>[x.accountId,x.debit,x.credit]),[
+  ['wallet','10001','0'],['seller','0','8501'],['platform','0','1500']
+ ]);
+ assert.deepEqual(refund.map(x=>[x.accountId,x.debit,x.credit]),[
+  ['wallet','0','10001'],['seller','8501','0'],['platform','1500','0']
+ ]);
+});
+test('metered Skill ledger refuses an unbalanced split or unknown direction',()=>{
+ const base={walletId:'wallet',sellerId:'seller',platformId:'platform',amountMinor:'100',platformFeeMinor:'15',developerEarningMinor:'85'};
+ assert.throws(()=>buildUsageLedgerPostings({...base,developerEarningMinor:'84'}),/Invalid marketplace usage ledger split/);
+ assert.throws(()=>buildUsageLedgerPostings({...base,direction:'reverse'}),/Invalid marketplace usage ledger direction/);
+});
+
+test('payout request availability excludes pending requests and never goes negative',()=>{
+ assert.equal(calculatePayoutRequestAvailability('100000','25000'),75000n);
+ assert.equal(calculatePayoutRequestAvailability('100000','100000'),0n);
+ assert.equal(calculatePayoutRequestAvailability('100000','125000'),0n);
+ assert.throws(()=>calculatePayoutRequestAvailability('-1','0'),/cannot be negative/);
 });
