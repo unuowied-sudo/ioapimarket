@@ -12,6 +12,7 @@ import { McpRuntime } from './mcp/runtime.js';
 import { validateRemoteEndpoint, validateSecretEnvName, assertPublicEndpoint } from './mcp/policy.js';
 import { hashPassword, verifyPassword, hashToken, createSessionToken } from './auth.js';
 import { PERMISSIONS, canRequestTool, requiresHumanApproval, validateToolRequest } from './mcp/permissions.js';
+import { canEditCampaign, canReviewCampaign, canSubmitCampaign } from './campaigns/policy.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const app = Fastify({ logger: { level: process.env.LOG_LEVEL || 'info' }, bodyLimit: 256 * 1024, trustProxy: process.env.TRUST_PROXY === 'true' });
@@ -31,7 +32,7 @@ app.decorateRequest('user', null);
 app.addHook('onRequest', async (req,reply)=>{
  if(req.url==='/health'||!req.url.startsWith('/api/')||publicApiPaths.has(req.url.split('?')[0]))return;
  if(!pool)return reply.code(503).send({error:'Database-backed identity is required; configure DATABASE_URL'});
- const m=/^Bearer\\s+([A-Za-z0-9_-]{32,})$/i.exec(req.headers.authorization||'');
+ const m=/^Bearer\s+([A-Za-z0-9_-]{32,})$/i.exec(req.headers.authorization||'');
  if(!m)return reply.code(401).send({error:'Authentication required'});
  const {rows}=await pool.query('SELECT u.id,u.email,u.role FROM admin_sessions s JOIN admin_users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now() AND u.is_active=true',[hashToken(m[1])]);
  if(!rows[0])return reply.code(401).send({error:'Invalid or expired session'});
@@ -43,6 +44,8 @@ app.addHook('preHandler',async(req,reply)=>{
  if(req.user?.role==='viewer'&&!['GET','HEAD'].includes(req.method))return reply.code(403).send({error:'Insufficient role'});
  if(path.startsWith('/api/v1/mcp/') && !path.includes('/tools/') && !path.includes('/approvals') && !['owner','admin'].includes(req.user?.role))return reply.code(403).send({error:'Admin role required for MCP management'});
  if(path.includes('/approvals') && !['owner','admin'].includes(req.user?.role))return reply.code(403).send({error:'Admin role required to review approvals'});
+ if(path.startsWith('/api/v1/campaigns/') && path.endsWith('/review') && !['owner','admin'].includes(req.user?.role))return reply.code(403).send({error:'Admin role required to review campaigns'});
+ if(path.startsWith('/api/v1/marketing/channels') && req.method !== 'GET' && !['owner','admin'].includes(req.user?.role))return reply.code(403).send({error:'Admin role required to manage channel authorization'});
 });
 app.post('/api/v1/auth/login',{schema:{body:{type:'object',additionalProperties:false,required:['email','password'],properties:{email:{type:'string',format:'email',maxLength:254},password:{type:'string',minLength:1,maxLength:256}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is not configured'});
@@ -53,16 +56,173 @@ app.post('/api/v1/auth/login',{schema:{body:{type:'object',additionalProperties:
  return {token,tokenType:'Bearer',expiresIn:43200,user:{id:rows[0].id,email:rows[0].email,role:rows[0].role}};
 });
 app.get('/api/v1/auth/me',async req=>({user:req.user}));
-app.post('/api/v1/auth/logout',async(req)=>{const m=/^Bearer\\s+([A-Za-z0-9_-]{32,})$/i.exec(req.headers.authorization||'');if(m)await pool.query('DELETE FROM admin_sessions WHERE token_hash=$1',[hashToken(m[1])]);return{success:true};});
+app.post('/api/v1/auth/logout',async(req)=>{const m=/^Bearer\s+([A-Za-z0-9_-]{32,})$/i.exec(req.headers.authorization||'');if(m)await pool.query('DELETE FROM admin_sessions WHERE token_hash=$1',[hashToken(m[1])]);return{success:true};});
 app.get('/health', async () => {
   let database = 'not-configured';
   if (pool) { try { await pool.query('SELECT 1'); database = 'ok'; } catch { database = 'error'; } }
   return { status: database === 'error' ? 'degraded' : 'ok', database, service: 'ioapimarket-api', timestamp: new Date().toISOString() };
 });
 app.get('/api/v1/overview', async () => {
-  const mcpConnections = pool ? Number((await pool.query('SELECT count(*)::int AS n FROM mcp_connections')).rows[0].n) : runtime.listConnections().length;
-  return { service: 'IO API Market', environment: process.env.NODE_ENV || 'development', persistence: pool ? 'postgresql' : 'in-memory', mcpConnections, campaigns: { drafts: 0, pendingApproval: 0, published: 0 } };
+  const mcpConnections = Number((await pool.query('SELECT count(*)::int AS n FROM mcp_connections')).rows[0].n);
+  const counts = (await pool.query("SELECT count(*) FILTER (WHERE status='draft')::int AS drafts, count(*) FILTER (WHERE status='pending_approval')::int AS \"pendingApproval\", count(*) FILTER (WHERE status='published')::int AS published FROM campaigns")).rows[0];
+  return { service: 'IO API Market', environment: process.env.NODE_ENV || 'development', persistence: 'postgresql', mcpConnections, campaigns: counts };
 });
+
+app.get('/api/v1/campaigns', async (req, reply) => {
+  const status = req.query.status;
+  const allowed = ['draft','pending_approval','approved','scheduled','published','rejected','failed'];
+  if (status && !allowed.includes(status)) return reply.code(400).send({ error: 'Invalid campaign status' });
+  const values = [];
+  let sql = 'SELECT c.id,c.title,c.objective,c.platform,c.external_channel_id,c.channel,c.status,c.content,c.created_by,c.approved_by,c.approved_at,c.created_at,c.updated_at,u.email AS created_by_email FROM campaigns c LEFT JOIN admin_users u ON u.id=c.created_by';
+  if (status) { values.push(status); sql += ' WHERE c.status=$1'; }
+  sql += ' ORDER BY c.created_at DESC LIMIT 100';
+  const { rows } = await pool.query(sql, values);
+  return { items: rows };
+});
+
+app.get('/api/v1/campaigns/:id', async (req, reply) => {
+  const { rows } = await pool.query('SELECT c.*,u.email AS created_by_email FROM campaigns c LEFT JOIN admin_users u ON u.id=c.created_by WHERE c.id=$1', [req.params.id]);
+  if (!rows[0]) return reply.code(404).send({ error: 'Campaign not found' });
+  return rows[0];
+});
+
+app.post('/api/v1/campaigns', { schema: { body: {
+  type: 'object', additionalProperties: false, required: ['title','platform','externalChannelId','content'],
+  properties: {
+    title: { type: 'string', minLength: 3, maxLength: 160 },
+    objective: { type: 'string', maxLength: 1000 },
+    platform: { type: 'string', enum: ['telegram','discord','x','reddit','other'] },
+    externalChannelId: { type: 'string', minLength: 1, maxLength: 180 },
+    content: { type: 'string', minLength: 1, maxLength: 12000 }
+  }
+}}}, async (req, reply) => {
+  const { title, objective, platform, externalChannelId, content } = req.body;
+  const { rows } = await pool.query(
+    "INSERT INTO campaigns(title,objective,platform,external_channel_id,channel,content,created_by,status) VALUES($1,$2,$3,$4,$4,$5,$6,'draft') RETURNING id,title,objective,platform,external_channel_id,channel,content,status,created_by,created_at",
+    [title, objective || null, platform, externalChannelId, content, req.user.id]
+  );
+  await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'campaign.created','campaign',$2,$3::jsonb)",
+    [req.user.id, rows[0].id, JSON.stringify({ platform, externalChannelId })]);
+  return reply.code(201).send(rows[0]);
+});
+
+app.patch('/api/v1/campaigns/:id', { schema: { body: {
+  type: 'object', additionalProperties: false,
+  properties: {
+    title: { type: 'string', minLength: 3, maxLength: 160 },
+    objective: { type: 'string', maxLength: 1000 },
+    platform: { type: 'string', enum: ['telegram','discord','x','reddit','other'] },
+    externalChannelId: { type: 'string', minLength: 1, maxLength: 180 },
+    content: { type: 'string', minLength: 1, maxLength: 12000 }
+  }
+}}}, async (req, reply) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const found = await client.query('SELECT id,status,created_by FROM campaigns WHERE id=$1 FOR UPDATE', [req.params.id]);
+    const campaign = found.rows[0];
+    if (!campaign) { await client.query('ROLLBACK'); return reply.code(404).send({ error: 'Campaign not found' }); }
+    if (!canEditCampaign(req.user.role, campaign.created_by, req.user.id, campaign.status)) {
+      await client.query('ROLLBACK');
+      return reply.code(403).send({ error: 'Only the creator or an admin may edit a draft or rejected campaign' });
+    }
+    const body = req.body;
+    const updated = await client.query(
+      'UPDATE campaigns SET title=COALESCE($2,title),objective=COALESCE($3,objective),platform=COALESCE($4,platform),external_channel_id=COALESCE($5,external_channel_id),channel=COALESCE($5,channel),content=COALESCE($6,content),updated_at=now() WHERE id=$1 RETURNING id,title,objective,platform,external_channel_id,content,status,updated_at',
+      [req.params.id, body.title ?? null, body.objective ?? null, body.platform ?? null, body.externalChannelId ?? null, body.content ?? null]
+    );
+    await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'campaign.updated','campaign',$2,'{}'::jsonb)", [req.user.id, req.params.id]);
+    await client.query('COMMIT');
+    return updated.rows[0];
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally { client.release(); }
+});
+
+app.post('/api/v1/campaigns/:id/submit', async (req, reply) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const found = await client.query(
+      'SELECT c.id,c.status,c.platform,c.external_channel_id,c.created_by,cp.permission_status,cp.verified_at FROM campaigns c LEFT JOIN channel_permissions cp ON cp.platform=c.platform AND cp.external_channel_id=c.external_channel_id WHERE c.id=$1 FOR UPDATE OF c',
+      [req.params.id]
+    );
+    const campaign = found.rows[0];
+    if (!campaign) { await client.query('ROLLBACK'); return reply.code(404).send({ error: 'Campaign not found' }); }
+    if (campaign.created_by !== req.user.id && !['owner','admin'].includes(req.user.role)) { await client.query('ROLLBACK'); return reply.code(403).send({ error: 'Only the campaign creator or an admin may submit it' }); }
+    if (!canSubmitCampaign(campaign.status, campaign.permission_status, campaign.verified_at)) {
+      await client.query('ROLLBACK');
+      return reply.code(409).send({ error: 'Campaign must be a draft and its channel must be admin-confirmed as authorized before review' });
+    }
+    const updated = await client.query("UPDATE campaigns SET status='pending_approval',updated_at=now() WHERE id=$1 RETURNING id,status,updated_at", [req.params.id]);
+    await client.query("INSERT INTO approval_events(campaign_id,actor_id,action) VALUES($1,$2,'submitted')", [req.params.id, req.user.id]);
+    await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'campaign.submitted','campaign',$2,'{}'::jsonb)", [req.user.id, req.params.id]);
+    await client.query('COMMIT');
+    return updated.rows[0];
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally { client.release(); }
+});
+
+app.post('/api/v1/campaigns/:id/review', { schema: { body: {
+  type: 'object', additionalProperties: false, required: ['decision'],
+  properties: { decision: { type: 'string', enum: ['approved','rejected'] }, note: { type: 'string', maxLength: 1000 } }
+}}}, async (req, reply) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const found = await client.query('SELECT id,status,created_by FROM campaigns WHERE id=$1 FOR UPDATE', [req.params.id]);
+    const campaign = found.rows[0];
+    if (!campaign) { await client.query('ROLLBACK'); return reply.code(404).send({ error: 'Campaign not found' }); }
+    if (!canReviewCampaign(req.user.role, campaign.created_by, req.user.id, campaign.status)) {
+      await client.query('ROLLBACK');
+      return reply.code(409).send({ error: 'Campaign cannot be reviewed by this user in its current state' });
+    }
+    const nextStatus = req.body.decision;
+    const updated = await client.query("UPDATE campaigns SET status=$1,approved_by=$2,approved_at=CASE WHEN $4 THEN now() ELSE NULL END,updated_at=now() WHERE id=$3 RETURNING id,status,approved_by,approved_at,updated_at",
+      [nextStatus, req.user.id, req.params.id, nextStatus === 'approved']);
+    await client.query('INSERT INTO approval_events(campaign_id,actor_id,action,note) VALUES($1,$2,$3,$4)',
+      [req.params.id, req.user.id, nextStatus, req.body.note || null]);
+    await client.query('INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,$2,$3,$4,$5::jsonb)',
+      [req.user.id, 'campaign.' + nextStatus, 'campaign', req.params.id, JSON.stringify({ note: req.body.note || null })]);
+    await client.query('COMMIT');
+    return updated.rows[0];
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally { client.release(); }
+});
+
+app.get('/api/v1/marketing/channels', async () => {
+  const { rows } = await pool.query('SELECT id,platform,external_channel_id,display_name,permission_status,verified_at,verification_method,updated_at FROM channel_permissions ORDER BY platform,display_name');
+  return { items: rows };
+});
+
+app.post('/api/v1/marketing/channels', { schema: { body: {
+  type: 'object', additionalProperties: false, required: ['platform','externalChannelId','displayName','permissionStatus','confirmed'],
+  properties: {
+    platform: { type: 'string', enum: ['telegram','discord','x','reddit','other'] },
+    externalChannelId: { type: 'string', minLength: 1, maxLength: 180 },
+    displayName: { type: 'string', minLength: 1, maxLength: 160 },
+    permissionStatus: { type: 'string', enum: ['unknown','bot_admin','partner_authorized','not_authorized'] },
+    confirmed: { type: 'boolean' }
+  }
+}}}, async (req, reply) => {
+  const authorized = ['bot_admin','partner_authorized'].includes(req.body.permissionStatus);
+  if (authorized && req.body.confirmed !== true) return reply.code(400).send({ error: 'Explicit admin confirmation is required for an authorized channel' });
+  const verifiedAt = authorized && req.body.confirmed ? new Date().toISOString() : null;
+  const method = verifiedAt ? 'admin_attestation' : null;
+  const { rows } = await pool.query(
+    'INSERT INTO channel_permissions(platform,external_channel_id,display_name,permission_status,verified_at,verification_method) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(platform,external_channel_id) DO UPDATE SET display_name=EXCLUDED.display_name,permission_status=EXCLUDED.permission_status,verified_at=EXCLUDED.verified_at,verification_method=EXCLUDED.verification_method,updated_at=now() RETURNING id,platform,external_channel_id,display_name,permission_status,verified_at,verification_method',
+    [req.body.platform, req.body.externalChannelId, req.body.displayName, req.body.permissionStatus, verifiedAt, method]
+  );
+  await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'marketing.channel.permission_updated','channel',$2,$3::jsonb)",
+    [req.user.id, rows[0].id, JSON.stringify({ platform: req.body.platform, permissionStatus: req.body.permissionStatus, verificationMethod: method })]);
+  return reply.code(200).send(rows[0]);
+});
+
 app.get('/api/v1/mcp/connections', async () => ({ items: runtime.listConnections() }));
 
 app.post('/api/v1/mcp/connections', { schema: { body: {
