@@ -1,8 +1,9 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual, createPublicKey, verify as verifySignature } from 'node:crypto';
 
 const GOOGLE_AUTH = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_TOKEN = 'https://oauth2.googleapis.com/token';
-const GOOGLE_TOKENINFO = 'https://oauth2.googleapis.com/tokeninfo';
+const GOOGLE_JWKS = 'https://www.googleapis.com/oauth2/v3/certs';
+let jwksCache=null,jwksCacheUntil=0;
 
 export const randomSecret = (bytes=32) => randomBytes(bytes).toString('base64url');
 export const sha256 = value => createHash('sha256').update(value).digest('hex');
@@ -31,21 +32,41 @@ export async function exchangeGoogleCode({code,codeVerifier,clientId,clientSecre
   if(typeof data.id_token!=='string'||!data.id_token) throw new Error('Google did not return an OpenID ID token');
   return data;
 }
-// Google tokeninfo validates the signed ID token with Google's issuer keys and returns verified claims.
+// Verify Google ID tokens locally against Google's published signing keys.
 export async function verifyGoogleIdToken(idToken,{clientId,expectedNonce,fetchImpl=fetch,now=Date.now()}) {
   if(typeof idToken!=='string'||idToken.length>10000) throw new Error('Invalid Google ID token');
-  const response=await fetchImpl(GOOGLE_TOKENINFO+'?id_token='+encodeURIComponent(idToken),{headers:{accept:'application/json'},signal:AbortSignal.timeout(10000)});
-  if(!response.ok) throw new Error('Google ID token verification failed');
-  const claims=await response.json();
-  const audience=claims.aud;
-  const audiences=Array.isArray(audience)?audience:[audience];
-  if(!audiences.includes(clientId)) throw new Error('Google ID token audience mismatch');
-  if(!['accounts.google.com','https://accounts.google.com'].includes(claims.iss)) throw new Error('Google ID token issuer mismatch');
+  const parts=idToken.split('.');
+  if(parts.length!==3) throw new Error('Malformed Google ID token');
+  let header,claims;
+  try { header=JSON.parse(Buffer.from(parts[0],'base64url').toString('utf8')); claims=JSON.parse(Buffer.from(parts[1],'base64url').toString('utf8')); }
+  catch { throw new Error('Malformed Google ID token'); }
+  if(header.alg!=='RS256'||typeof header.kid!=='string') throw new Error('Unsupported Google ID token signing algorithm');
+  if(!jwksCache||jwksCacheUntil<=now) {
+    const response=await fetchImpl(GOOGLE_JWKS,{headers:{accept:'application/json'},signal:AbortSignal.timeout(10000)});
+    if(!response.ok) throw new Error('Unable to retrieve Google signing keys');
+    const data=await response.json();
+    if(!Array.isArray(data.keys)) throw new Error('Invalid Google signing-key response');
+    jwksCache=data.keys;
+    const cacheControl=response.headers?.get?.('cache-control')||'';
+    const maxAge=Number(/max-age=(\\d+)/i.exec(cacheControl)?.[1]||3600);
+    jwksCacheUntil=now+Math.min(Math.max(maxAge,60),86400)*1000;
+  }
+  const jwk=jwksCache.find(key=>key.kid===header.kid&&key.kty==='RSA'&&(!key.use||key.use==='sig'));
+  if(!jwk) { jwksCache=null;jwksCacheUntil=0;throw new Error('Unknown Google signing key'); }
+  const publicKey=createPublicKey({key:jwk,format:'jwk'});
+  const signingInput=Buffer.from(parts[0]+'.'+parts[1]);
+  const signature=Buffer.from(parts[2],'base64url');
+  if(!verifySignature('RSA-SHA256',signingInput,publicKey,signature)) throw new Error('Invalid Google ID token signature');
+  if(![ 'accounts.google.com','https://accounts.google.com' ].includes(claims.iss)) throw new Error('Google ID token issuer mismatch');
+  if(claims.aud!==clientId) throw new Error('Google ID token audience mismatch');
+  if(claims.azp&&claims.azp!==clientId) throw new Error('Google ID token authorized-party mismatch');
   if(!claims.sub||typeof claims.sub!=='string'||claims.sub.length>255) throw new Error('Google subject is missing');
-  if(claims.email_verified!==true&&claims.email_verified!=='true') throw new Error('Google email is not verified');
+  if(claims.email_verified!==true) throw new Error('Google email is not verified');
   if(typeof claims.email!=='string'||claims.email.length>254||!claims.email.includes('@')) throw new Error('Google email claim is invalid');
   if(!claims.nonce||!safeEqualText(claims.nonce,expectedNonce)) throw new Error('Google ID token nonce mismatch');
-  const expiry=Number(claims.exp)*1000;
-  if(!Number.isFinite(expiry)||expiry<=now||expiry>now+3600_000) throw new Error('Google ID token is expired or has an invalid lifetime');
+  const expiry=Number(claims.exp)*1000,issued=Number(claims.iat)*1000;
+  if(!Number.isFinite(expiry)||expiry<=now||expiry>now+3600_000||!Number.isFinite(issued)||issued>now+300_000||issued<now-3600_000)
+    throw new Error('Google ID token has an invalid lifetime');
+  if(claims.nbf!==undefined&&Number(claims.nbf)*1000>now+300_000) throw new Error('Google ID token is not yet valid');
   return {subject:claims.sub,email:claims.email.toLowerCase(),name:typeof claims.name==='string'?claims.name.slice(0,120):''};
 }
