@@ -71,9 +71,10 @@
     }
     function renderRefundQueue(items) {
       $('refund-review-items').innerHTML = items.length ? items.map(job => {
-        const amount = Number(job.amount_minor || 0) / 100;
+        const amount = Number(job.amount_minor || 0) / (job.currency === 'IDR' ? 1 : 100);
+        const amountLabel = new Intl.NumberFormat('en-US',{style:'currency',currency:job.currency,minimumFractionDigits:job.currency === 'IDR' ? 0 : 2,maximumFractionDigits:job.currency === 'IDR' ? 0 : 2}).format(amount);
         const reviewable = job.status === 'manual_review';
-        return '<article class="item"><div class="row"><strong>' + esc(job.currency) + ' ' + esc(amount.toFixed(2)) + '</strong>' + statusPill(job.status) + '</div>' +
+        return '<article class="item"><div class="row"><strong>' + esc(amountLabel) + '</strong>' + statusPill(job.status) + '</div>' +
           '<p class="muted small">Usage ' + esc(job.usage_id) + ' · Entitlement ' + esc(job.entitlement_id) + '</p>' +
           '<p class="muted small">Attempts: ' + esc(job.attempts) + ' · Updated: ' + esc(job.updated_at) + '</p>' +
           (job.last_error ? '<p class="muted small">Review context: ' + esc(job.last_error) + '</p>' : '') +
