@@ -467,6 +467,17 @@ app.post('/mcp/v1',async(req,reply)=>{
  }
  return {jsonrpc:'2.0',id,error:{code:-32601,message:'Method not found'}};
 });
+app.get('/api/v1/publisher/overview',async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const profile=(await pool.query("SELECT id,legal_name,display_name,technical_email,support_url,documentation_url,verification_status,created_at FROM developer_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0]||null;
+ if(!profile)return {profile:null,listings:[],mcpServers:[],summary:{totalListings:0,pendingListings:0,approvedListings:0,mcpServers:0}};
+ const [listings,servers]=await Promise.all([
+  pool.query("SELECT id,slug,name,category,status,created_at,published_at FROM api_listings WHERE developer_id=$1 ORDER BY created_at DESC LIMIT 100",[profile.id]),
+  pool.query("SELECT id,name,endpoint,status,discovered_tools,last_connected_at,last_error_code,created_at FROM seller_mcp_servers WHERE developer_id=$1 ORDER BY created_at DESC LIMIT 100",[profile.id])
+ ]);
+ const items=listings.rows;
+ return {profile,listings:items,mcpServers:servers.rows,summary:{totalListings:items.length,pendingListings:items.filter(x=>x.status==='pending_review').length,approvedListings:items.filter(x=>x.status==='approved').length,mcpServers:servers.rowCount}};
+});
 app.post('/api/v1/publisher/profile',{schema:{body:{type:'object',additionalProperties:false,required:['legalName','displayName','technicalEmail'],properties:{legalName:{type:'string',minLength:2,maxLength:200},displayName:{type:'string',minLength:2,maxLength:120},technicalEmail:{type:'string',format:'email',maxLength:254},supportUrl:{type:'string',format:'uri',maxLength:2048},documentationUrl:{type:'string',format:'uri',maxLength:2048}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  const {rows}=await pool.query("INSERT INTO developer_profiles(owner_user_id,legal_name,display_name,technical_email,support_url,documentation_url) VALUES($1,$2,$3,lower($4),$5,$6) ON CONFLICT(owner_user_id) DO UPDATE SET legal_name=EXCLUDED.legal_name,display_name=EXCLUDED.display_name,technical_email=EXCLUDED.technical_email,support_url=EXCLUDED.support_url,documentation_url=EXCLUDED.documentation_url,updated_at=now() RETURNING id,legal_name,display_name,technical_email,verification_status",[req.user.id,req.body.legalName.trim(),req.body.displayName.trim(),req.body.technicalEmail,req.body.supportUrl||null,req.body.documentationUrl||null]);
