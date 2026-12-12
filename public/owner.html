@@ -89,6 +89,12 @@ html[data-theme="dark"] .app-menu .current-account-email{color:#fafafa!important
 html[data-theme="dark"] .app-menu .menu-divider{background:#3f3f46!important}
 @media(max-width:520px){.app-header{padding:9px 13px!important}.app-header .brand{font-size:16px!important}.app-menu>.menu-trigger,.inbox-menu>.inbox-trigger{width:38px!important;height:38px!important;min-width:38px!important}}
 
+
+/* Inbox control is intentionally a 2:1 horizontal button, unlike the square menu trigger. */
+.app-header .inbox-menu>.inbox-trigger{width:76px!important;min-width:76px!important;height:38px!important;min-height:38px!important;aspect-ratio:2/1!important;border-radius:11px!important}
+.app-header .inbox-menu>.inbox-trigger svg{width:23px!important;height:23px!important}
+@media(max-width:520px){.app-header .inbox-menu>.inbox-trigger{width:76px!important;min-width:76px!important;height:38px!important;min-height:38px!important}}
+
 </style></head><body><header class="app-header">
  <div class="header-left">
   <details class="app-menu">
