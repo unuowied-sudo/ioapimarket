@@ -37,6 +37,10 @@ All `/api` routes except `/health` and `POST /api/v1/auth/login` require a datab
 
 Roles are `owner`, `admin`, `operator`, and `viewer`. Viewers are read-only. MCP connection and permission management and approval review/execution are restricted to owner/admin. Operators have read-only registry visibility and may request read/draft tools when explicitly permitted; viewers cannot access MCP registry details or execute tools.
 
+## Payment webhook HMAC
+
+An additional Xendit payment callback endpoint is available at `POST /api/v1/integrations/payments/webhook`. It verifies the exact raw request body with HMAC-SHA256 using `PAYMENT_WEBHOOK_HMAC_SECRET`, requires a timestamp within five minutes, and uses `X-Platform-Timestamp` plus `X-Platform-Signature` headers. The callback is restricted to existing Xendit payment intents and validates provider reference, amount and IDR currency before posting a balanced wallet ledger transaction. Event IDs are idempotent; reuse of an event ID with a different payload is rejected. Configure an independent random secret of at least 32 characters and rotate it through the deployment secret manager. This endpoint is an additional callback adapter; it does not create checkout sessions or replace Xendit's native callback-token verification.
+
 ## MCP API
 
 - `POST /api/v1/auth/login`, `GET /api/v1/auth/me`, `POST /api/v1/auth/logout`

@@ -24,6 +24,7 @@ import { encryptBankAccount, bankAccountFingerprint, ensureBillingAccount, postB
 import { createPayPalOrder, capturePayPalOrder, verifyBep20Payment, verifySolanaPayment, uniqueStablecoinAmount } from './marketplace/alternative-payments.js';
 import { calculateRevenueSplit, subscriptionExpiry } from './marketplace/purchases.js';
 import { verifyLemonSqueezyWebhook, verifyWiseWebhook, providerWebhookPayloadHash, settlementEventIdentity } from './integrations/settlement-webhooks.js';
+import { verifyPaymentWebhook, hashPaymentWebhook } from './integrations/payment-webhook.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const app = Fastify({ logger: { level: process.env.LOG_LEVEL || 'info' }, bodyLimit: 256 * 1024, trustProxy: process.env.TRUST_PROXY === 'true' });
@@ -39,7 +40,7 @@ await app.register(cors, { origin(origin, cb) { if (!origin || origins.includes(
 await app.register(rateLimit, { max: 120, timeWindow: '1 minute' });
 await app.register(fastifyStatic, { root: path.resolve(here, '../public'), prefix: '/' });
 
-const publicApiPaths = new Set(['/api/v1/auth/login','/api/v1/integrations/telegram/events','/api/v1/integrations/telegram/campaigns/claim','/api/v1/integrations/telegram/campaigns/result','/api/v1/storefront/categories','/api/v1/storefront/apis','/api/v1/storefront/apis/popular','/api/v1/customers/register','/api/v1/customers/login','/api/v1/customers/logout','/api/v1/customers/api-keys','/api/v1/customers/api-keys/revoke','/api/v1/customers/orders','/api/v1/customers/entitlements','/api/v1/customers/wallet','/api/v1/customers/wallet/topups','/api/v1/customers/wallet/payment-methods','/api/v1/customers/wallet/alternative-topups','/api/v1/customers/wallet/alternative-topups/tx','/api/v1/customers/wallet/paypal/capture','/api/v1/integrations/gateway/usage','/api/v1/integrations/xendit/payment-sessions','/api/v1/integrations/settlements/lemon-squeezy/webhook','/api/v1/integrations/settlements/wise-business/webhook','/mcp/v1']);
+const publicApiPaths = new Set(['/api/v1/auth/login','/api/v1/integrations/telegram/events','/api/v1/integrations/telegram/campaigns/claim','/api/v1/integrations/telegram/campaigns/result','/api/v1/storefront/categories','/api/v1/storefront/apis','/api/v1/storefront/apis/popular','/api/v1/customers/register','/api/v1/customers/login','/api/v1/customers/logout','/api/v1/customers/api-keys','/api/v1/customers/api-keys/revoke','/api/v1/customers/orders','/api/v1/customers/entitlements','/api/v1/customers/wallet','/api/v1/customers/wallet/topups','/api/v1/customers/wallet/payment-methods','/api/v1/customers/wallet/alternative-topups','/api/v1/customers/wallet/alternative-topups/tx','/api/v1/customers/wallet/paypal/capture','/api/v1/integrations/gateway/usage','/api/v1/integrations/xendit/payment-sessions','/api/v1/integrations/settlements/lemon-squeezy/webhook','/api/v1/integrations/settlements/wise-business/webhook','/api/v1/integrations/payments/webhook','/mcp/v1']);
 app.decorateRequest('user', null);
 app.addHook('onRequest', async (req,reply)=>{
  if(req.url==='/health'||!req.url.startsWith('/api/')||publicApiPaths.has(req.url.split('?')[0])||(req.method==='POST'&&/^\/api\/v1\/storefront\/apis\/[^/]+\/reviews$/.test(req.url.split('?')[0]))||(req.method==='GET'&&req.url.split('?')[0].startsWith('/api/v1/storefront/')))return;
@@ -1400,6 +1401,57 @@ app.post('/api/v1/integrations/settlements/wise-business/webhook',{config:{rawBo
   if(incoming.length!==stored.length||!timingSafeEqual(incoming,stored))return reply.code(409).send({error:'Wise delivery identity was reused with a different payload'});
  }
  return {accepted:true,duplicate:!result.rowCount,processing:'manual_review'};
+});
+app.post('/api/v1/integrations/payments/webhook',{config:{rawBody:true},schema:{body:{type:'object',additionalProperties:false,required:['provider','providerEventId','providerReference','eventType','status','amountMinor','currency'],properties:{provider:{type:'string',enum:['xendit']},providerEventId:{type:'string',minLength:3,maxLength:200},providerReference:{type:'string',minLength:3,maxLength:200},eventType:{type:'string',minLength:3,maxLength:100},status:{type:'string',enum:['paid','failed','expired']},amountMinor:{type:'integer',minimum:10000,maximum:100000000000},currency:{type:'string',enum:['IDR']},businessId:{type:'string',maxLength:120}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const rawBody=req.rawBody,timestamp=req.headers['x-platform-timestamp'],signature=req.headers['x-platform-signature'];
+ const secret=process.env.PAYMENT_WEBHOOK_HMAC_SECRET||'';
+ if(typeof rawBody!=='string'||!verifyPaymentWebhook({rawBody,timestamp,signature,secret})){
+  req.log.warn({provider:req.body?.provider},'Rejected unauthenticated payment webhook');
+  return reply.code(401).send({error:'Invalid payment webhook signature'});
+ }
+ if(process.env.PAYMENT_PROVIDER_BUSINESS_ID&&req.body.businessId!==process.env.PAYMENT_PROVIDER_BUSINESS_ID)
+  return reply.code(403).send({error:'Payment provider business ID mismatch'});
+ const payloadHash=hashPaymentWebhook(rawBody),client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const inserted=await client.query("INSERT INTO marketplace_payment_webhook_events(provider,provider_event_id,payload_hash,event_type,processing_status) VALUES($1,$2,$3,$4,'received') ON CONFLICT(provider,provider_event_id) DO NOTHING RETURNING id",['xendit',req.body.providerEventId,payloadHash,req.body.eventType]);
+  if(!inserted.rows[0]){
+   const prior=(await client.query("SELECT payload_hash FROM marketplace_payment_webhook_events WHERE provider='xendit' AND provider_event_id=$1", [req.body.providerEventId])).rows[0];
+   const priorHash=Buffer.from(prior?.payload_hash||'','hex'),incomingHash=Buffer.from(payloadHash,'hex');
+   await client.query('ROLLBACK');
+   if(priorHash.length!==incomingHash.length||!timingSafeEqual(priorHash,incomingHash)){
+    req.log.warn({providerEventId:req.body.providerEventId},'Rejected payment webhook event ID reused with different payload');
+    return reply.code(409).send({error:'Payment event identity payload mismatch'});
+   }
+   return {accepted:true,duplicate:true};
+  }
+  const eventId=inserted.rows[0].id;
+  const intent=(await client.query("SELECT id,customer_id,amount_minor,currency,status FROM marketplace_payment_intents WHERE provider='xendit' AND provider_reference=$1 FOR UPDATE",[req.body.providerReference])).rows[0];
+  if(!intent||Number(intent.amount_minor)!==req.body.amountMinor||intent.currency!==req.body.currency){
+   await client.query("UPDATE marketplace_payment_webhook_events SET processing_status='rejected',processed_at=now() WHERE id=$1",[eventId]);
+   await client.query('COMMIT');
+   return reply.code(409).send({error:'Payment reference, amount or currency mismatch'});
+  }
+  if(intent.status==='paid'){
+   await client.query("UPDATE marketplace_payment_webhook_events SET processing_status='processed',processed_at=now() WHERE id=$1",[eventId]);
+   await client.query('COMMIT');
+   return {accepted:true,duplicatePayment:true};
+  }
+  if(req.body.status==='paid'){
+   const updated=await client.query("UPDATE marketplace_payment_intents SET status='paid',paid_at=now(),updated_at=now() WHERE id=$1 AND status='pending' RETURNING id",[intent.id]);
+   if(updated.rowCount){
+    const walletId=await ensureBillingAccount(client,{type:'buyer_wallet',ownerRef:intent.customer_id,currency:intent.currency,normalBalance:'credit'});
+    const clearingId=await ensureBillingAccount(client,{type:'psp_clearing',currency:intent.currency,normalBalance:'debit'});
+    await postBalancedTransaction(client,{idempotencyKey:'wallet-topup:'+intent.id,source:'wallet_topup',description:'Verified HMAC payment top-up '+intent.id,metadata:{provider:'xendit',providerReference:req.body.providerReference,providerEventId:req.body.providerEventId},postings:[{accountId:clearingId,debit:req.body.amountMinor},{accountId:walletId,credit:req.body.amountMinor}]});
+   }
+  }else{
+   await client.query("UPDATE marketplace_payment_intents SET status=$1,updated_at=now() WHERE id=$2 AND status='pending'",[req.body.status,intent.id]);
+  }
+  await client.query("UPDATE marketplace_payment_webhook_events SET processing_status='processed',processed_at=now() WHERE id=$1",[eventId]);
+  await client.query('COMMIT');
+  return {accepted:true,duplicate:false};
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
 app.setNotFoundHandler((req,reply)=>req.url.startsWith('/api/')?reply.code(404).send({error:'Not found'}):reply.code(404).type('text/plain').send('Not found'));
 app.addHook('onClose', async()=>{ await runtime.closeAll(); if(pool) await pool.end(); });
