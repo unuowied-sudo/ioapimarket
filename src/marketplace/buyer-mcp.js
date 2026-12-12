@@ -148,9 +148,10 @@ export async function callOpenApiTool(listing, tool, args = {}) {
 export function validateOpenApiToolArgs(tool,args={}) {
  if(!args||typeof args!=='object'||Array.isArray(args))return {ok:false,error:'Tool arguments must be an object'};
  const schema=tool?.inputSchema||{type:'object'};
- if(schema.type!==undefined&&!['object',['object']].some(type=>Array.isArray(type)?type.includes(schema.type):schema.type===type)&&!(Array.isArray(schema.type)&&schema.type.includes('object')))return {ok:false,error:'Tool input schema must accept an object'};
+ const declared=schema.type===undefined?null:(Array.isArray(schema.type)?schema.type:[schema.type]);
+ if(declared&&!declared.includes('object'))return {ok:false,error:'Tool input schema must accept an object'};
  const error=validateSchemaValue(args,schema);
- return error?{ok:false,error}: {ok:true};
+ return error?{ok:false,error}:{ok:true};
 }
 
 export async function callOpenApiTool(listing, tool, args = {}) {
