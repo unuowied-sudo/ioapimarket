@@ -120,3 +120,18 @@ const signature = createHmac('sha256', process.env.TELEGRAM_BRIDGE_SECRET)
 ```
 
 Supported event: `campaign_metric` with `eventId`, `campaignId`, `metricDate`, and a `metrics` object. Event IDs are idempotent; replayed IDs are acknowledged without reapplying metrics. Signatures expire after five minutes. Use a cryptographically random shared secret and rotate it if exposed.
+
+
+## Approved Telegram Campaign Dispatch
+
+Apply `sql/migrations/009_telegram_campaign_dispatch.sql` after migration 008. The existing Telegram bot can now act as the publishing worker; IO API Market does not send Telegram messages itself.
+
+1. An admin approves a campaign. The campaign must target Telegram and its channel must have a confirmed `bot_admin` or `partner_authorized` permission.
+2. The bot signs a `POST /api/v1/integrations/telegram/campaigns/claim` request using the same HMAC headers described above. Body: `{ requestId, workerId, limit }`. Use a fresh request ID for each poll; retrying the same request ID returns the same claim response.
+3. The response contains only eligible approved campaigns, with `campaignId`, `channelId`, `content`, and a short-lived `claimToken`.
+4. The bot publishes using its own Telegram Bot API token, then signs a `POST /api/v1/integrations/telegram/campaigns/result` callback. Report `outcome: "published"` with Telegram's message ID and HTTPS URL, or `outcome: "failed"` with a short error.
+5. The platform validates the claim token and changes the campaign status to published or failed. Admins can requeue eligible failures with `POST /api/v1/campaigns/:id/requeue`.
+
+Claims have a five-minute lease. Claim tokens are derived from the shared secret and request ID, while only their hashes are stored with the campaign. Claim/result event IDs are idempotent; reusing an ID with a different payload is rejected. The bot should persist its own send state and avoid repeating a Telegram send if it already received a successful Telegram response but has not yet received the platform callback: external delivery and callback cannot be made exactly-once as a single transaction.
+
+The bridge only dispatches approved campaigns to explicitly authorized channels. The bot remains responsible for Telegram API delivery, retries and its own token security.
