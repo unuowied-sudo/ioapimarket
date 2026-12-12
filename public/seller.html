@@ -42,7 +42,40 @@ html[data-theme=dark] .pill{background:#10231d;color:#6ee7b7;border-color:#175a4
 .listing-results{border-top:1px solid var(--line);margin-top:16px;padding-top:12px}
 .listing-results h3{font-size:15px;margin:0 0 10px}
 @media(max-width:640px){.connect-overview{padding:13px}.connect-overview .row{gap:10px}.connect-overview .stats-panel{padding:8px 3px}.connect-overview .stats-grid{row-gap:7px}}
-</style></head><body><header><div class="brand">IO <span>API</span> Market</div><nav><a href="/marketplace.html">Buyer</a><a href="/seller.html" class="active">Seller</a></nav><div class="row"><button type="button" id="theme-toggle" class="secondary theme-toggle" aria-label="Switch color theme" title="Switch color theme">☾</button><button id="logout" class="secondary hidden">Log out</button></div></header><main><div class="eyebrow">PUBLISHER PORTAL</div><h1>Seller workspace</h1><p class="muted">A unified workspace for the IO API Market ecosystem.</p><div id="notice"></div><section id="login-card" class="card"><h2>Seller sign in</h2><p class="muted small">Seller accounts use Google authentication. Your Seller role is assigned securely by IO API Market.</p><a href="/api/v1/auth/google/seller/start"><button type="button" class="google-signin-button"><svg class="google-mark" aria-hidden="true" viewBox="0 0 48 48" width="19" height="19" focusable="false"><path fill="#4285F4" d="M43.6 24.5c0-1.4-.1-2.8-.4-4.1H24v7.8h11a9.4 9.4 0 0 1-4.1 6.2v5.1h6.6c3.9-3.6 6.1-8.8 6.1-15Z"/><path fill="#34A853" d="M24 44c5.5 0 10.1-1.8 13.5-4.9l-6.6-5.1c-1.8 1.2-4 1.9-6.9 1.9-5.3 0-9.8-3.6-11.4-8.4H5.8v5.3A20 20 0 0 0 24 44Z"/><path fill="#FBBC05" d="M12.6 27.5a12 12 0 0 1 0-7v-5.3H5.8a20 20 0 0 0 0 17.6l6.8-5.3Z"/><path fill="#EA4335" d="M24 12.1c3 0 5.7 1 7.8 3.1l5.8-5.8C34.1 6.1 29.5 4 24 4A20 20 0 0 0 5.8 15.2l6.8 5.3c1.6-4.8 6.1-8.4 11.4-8.4Z"/></svg><span>Continue with Google</span></button></a><p id="login-message" class="small muted"></p></section><section id="workspace" class="hidden">
+
+/* Unified navigation: hamburger on the left, notification inbox on the right. */
+.app-header{display:flex;align-items:center;justify-content:space-between;gap:14px;position:sticky;top:0;z-index:20;padding:12px clamp(14px,4vw,42px);background:rgba(255,255,255,.96);backdrop-filter:blur(14px);border-bottom:1px solid #e4e4e7}
+.header-left,.header-actions{display:flex;align-items:center;gap:13px}.app-header .brand{font-size:16px;font-weight:800;letter-spacing:-.04em;color:#09090b}.app-header .brand span{color:#315fcb}
+.app-menu,.inbox-menu{position:relative}.menu-trigger,.inbox-trigger{list-style:none;display:flex;align-items:center;justify-content:center;width:40px;height:40px;border:1px solid #d4d4d8;border-radius:10px;background:#fff;color:#27272a;cursor:pointer}.menu-trigger::-webkit-details-marker,.inbox-trigger::-webkit-details-marker{display:none}
+.menu-trigger svg,.inbox-trigger svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.menu-panel,.inbox-panel{position:absolute;top:calc(100% + 10px);left:0;min-width:210px;padding:10px;background:#fff;border:1px solid #e4e4e7;border-radius:12px;box-shadow:0 12px 35px rgba(9,9,11,.13);display:grid;gap:5px;z-index:30}
+.menu-panel a{display:block;padding:9px 10px;border-radius:8px;color:#27272a;text-decoration:none;font-size:13px}.menu-panel a:hover{background:#f4f6fa;color:#315fcb}
+.menu-panel .theme-toggle,.menu-panel #logout{width:100%;justify-content:flex-start;text-align:left;margin:0}.menu-divider{height:1px;background:#e4e4e7;margin:4px 0}
+.inbox-panel{left:auto;right:0;width:min(290px,calc(100vw - 28px));padding:15px}.inbox-panel p{margin:8px 0 2px}
+html[data-theme="dark"] .app-header{background:rgba(9,9,11,.94);border-color:#27272a}.app-header .brand{color:#fafafa}.app-header .brand span{color:#6ee7b7}
+html[data-theme="dark"] .menu-trigger,html[data-theme="dark"] .inbox-trigger,html[data-theme="dark"] .menu-panel,html[data-theme="dark"] .inbox-panel{background:#17171b;color:#fafafa;border-color:#303036}
+html[data-theme="dark"] .menu-panel a{color:#e4e4e7}html[data-theme="dark"] .menu-panel a:hover{background:#27272a;color:#6ee7b7}html[data-theme="dark"] .menu-divider{background:#303036}
+@media(max-width:520px){.app-header{padding:10px 13px}.header-left{gap:10px}.app-header .brand{font-size:15px}.menu-trigger,.inbox-trigger{width:38px;height:38px}}
+</style></head><body><header class="app-header">
+ <div class="header-left">
+  <details class="app-menu">
+   <summary class="menu-trigger" aria-label="Open navigation menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></summary>
+   <div class="menu-panel" role="menu">
+    <a href="/">Admin</a><a href="/owner.html">Owner</a><a href="/seller.html">Seller</a><a href="/marketplace.html">Buyer</a>
+    <div class="menu-divider"></div>
+    <button type="button" class="secondary theme-toggle" id="theme-toggle" aria-label="Switch color theme" title="Switch color theme">☾</button>
+    <button type="button" id="logout" class="secondary hidden">Sign out</button>
+   </div>
+  </details>
+  <div class="brand">IO <span>API</span> Market</div>
+ </div>
+ <div class="header-actions">
+  <details class="inbox-menu">
+   <summary class="inbox-trigger" aria-label="Open notifications" title="Notifications"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v13a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 18.5z"/><path d="M4.5 6 12 12l7.5-6"/></svg></summary>
+   <div class="inbox-panel"><strong>Notifications</strong><p class="muted small">You’re all caught up. New account and marketplace updates will appear here.</p></div>
+  </details>
+ </div>
+</header><main><div class="eyebrow">PUBLISHER PORTAL</div><h1>Seller workspace</h1><p class="muted">A unified workspace for the IO API Market ecosystem.</p><div id="notice"></div><section id="login-card" class="card"><h2>Seller sign in</h2><p class="muted small">Seller accounts use Google authentication. Your Seller role is assigned securely by IO API Market.</p><a href="/api/v1/auth/google/seller/start"><button type="button" class="google-signin-button"><svg class="google-mark" aria-hidden="true" viewBox="0 0 48 48" width="19" height="19" focusable="false"><path fill="#4285F4" d="M43.6 24.5c0-1.4-.1-2.8-.4-4.1H24v7.8h11a9.4 9.4 0 0 1-4.1 6.2v5.1h6.6c3.9-3.6 6.1-8.8 6.1-15Z"/><path fill="#34A853" d="M24 44c5.5 0 10.1-1.8 13.5-4.9l-6.6-5.1c-1.8 1.2-4 1.9-6.9 1.9-5.3 0-9.8-3.6-11.4-8.4H5.8v5.3A20 20 0 0 0 24 44Z"/><path fill="#FBBC05" d="M12.6 27.5a12 12 0 0 1 0-7v-5.3H5.8a20 20 0 0 0 0 17.6l6.8-5.3Z"/><path fill="#EA4335" d="M24 12.1c3 0 5.7 1 7.8 3.1l5.8-5.8C34.1 6.1 29.5 4 24 4A20 20 0 0 0 5.8 15.2l6.8 5.3c1.6-4.8 6.1-8.4 11.4-8.4Z"/></svg><span>Continue with Google</span></button></a><p id="login-message" class="small muted"></p></section><section id="workspace" class="hidden">
 <section class="card connect-overview">
 <div class="row"><div><h2>Connect your AI Agent / MCP Server</h2><p class="muted small">Connect an external AI agent or MCP server to IO API Market. Add its server URL and credential reference to register the connection.</p></div><button id="refresh" class="secondary">Refresh</button></div>
 <div class="stats-panel" aria-label="Seller account summary"><div class="stats-grid">
