@@ -165,3 +165,5 @@ Migration `013_buyer_seller_mcp_gateway.sql` enables buyer API keys, a marketpla
 Migration `014_billing_wallet_owner_payout.sql` adds the double-entry ledger and owner personal-bank payout workflow. Configure `MARKETPLACE_PAYOUT_ENCRYPTION_KEY`; see `docs/PUBLISHER-PORTAL.md` for owner onboarding and withdrawal steps.
 
 Migration `015_xendit_wallet_topups.sql` and the Xendit Payment Sessions adapter enable hosted IDR wallet top-ups. Configure `XENDIT_SECRET_KEY`, `XENDIT_CALLBACK_TOKEN` and `APP_PUBLIC_URL`; see `docs/PUBLISHER-PORTAL.md`.
+
+Migration `015_pt_perorangan_hmac_payments.sql` adds PT Perorangan merchant identity fields and payment webhook event controls. Configure a strong `PAYMENT_WEBHOOK_HMAC_SECRET` in a secret manager; see `docs/PUBLISHER-PORTAL.md`.
