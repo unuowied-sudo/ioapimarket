@@ -7,9 +7,6 @@ export async function processDueMarketplaceRefunds(pool, logger, { limit = 20 } 
   localRun = true;
   let processed = 0, failed = 0;
   try {
-    await pool.query(
-      "UPDATE marketplace_call_refund_jobs SET status='manual_review',last_error=COALESCE(last_error,'Upstream result was not durably recorded; manual verification required'),updated_at=now() WHERE status='awaiting_result' AND created_at<now()-interval '5 minutes'"
-    );
     for (let i = 0; i < Math.min(Math.max(Number(limit) || 20, 1), 100); i++) {
       const client = await pool.connect();
       let usageId = null;
