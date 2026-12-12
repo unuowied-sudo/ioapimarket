@@ -11,6 +11,11 @@ for(const portal of portals){
   expect(response?.status()).toBe(200);
   await expect(page).toHaveTitle(portal.title);
   await expect(page.locator('h1').first()).toBeVisible();
+  await expect(page.locator('header .brand')).toContainText('IO');
+  await expect(page.locator('header .brand')).toContainText('API');
+  await expect(page.locator('header .brand')).toContainText('Market');
+  const menu=page.locator('.app-menu');
+  await menu.locator('summary').click();
   const toggle=page.locator('#theme-toggle');
   await expect(toggle).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-theme','light');
@@ -21,11 +26,15 @@ for(const portal of portals){
  });
 }
 
-test('buyer and seller navigation never exposes owner or admin entry points',async({page})=>{
- for(const path of ['/marketplace.html','/seller.html']){
+test('buyer and seller menus show only their own account marker',async({page})=>{
+ for(const [path,role] of [['/marketplace.html','Buyer'],['/seller.html','Seller']]){
   await page.goto(path);
-  const nav=page.locator('header nav');
-  await expect(nav.getByRole('link',{name:'Admin'})).toHaveCount(0);
-  await expect(nav.getByRole('link',{name:'Owner'})).toHaveCount(0);
+  const menu=page.locator('.app-menu');
+  await menu.locator('summary').click();
+  await expect(menu.locator('.menu-account-type')).toHaveText(role+' account');
+  await expect(menu.getByRole('link',{name:'Admin'})).toHaveCount(0);
+  await expect(menu.getByRole('link',{name:'Owner'})).toHaveCount(0);
+  await expect(menu.getByRole('link',{name:'Buyer'})).toHaveCount(0);
+  await expect(menu.getByRole('link',{name:'Seller'})).toHaveCount(0);
  }
 });
