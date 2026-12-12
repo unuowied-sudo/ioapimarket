@@ -178,7 +178,8 @@ html[data-theme="dark"] .app-header{background:rgba(9,9,11,.94);border-color:#27
 html[data-theme="dark"] .menu-trigger,html[data-theme="dark"] .inbox-trigger,html[data-theme="dark"] .menu-panel,html[data-theme="dark"] .inbox-panel{background:#17171b;color:#fafafa;border-color:#303036}
 html[data-theme="dark"] .menu-panel a{color:#e4e4e7}html[data-theme="dark"] .menu-panel a:hover{background:#27272a;color:#6ee7b7}html[data-theme="dark"] .menu-divider{background:#303036}
 @media(max-width:520px){.app-header{padding:10px 13px}.header-left{gap:10px}.app-header .brand{font-size:15px}.menu-trigger,.inbox-trigger{width:38px;height:38px}}
-</style>
+
+.current-account{padding:9px 10px 11px;border-bottom:1px solid #e4e4e7;margin-bottom:5px;min-width:190px}.current-account-label{font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:#71717a;margin-bottom:4px}.current-account-email{font-size:12px;font-weight:600;color:#27272a;overflow-wrap:anywhere;line-height:1.4}html[data-theme="dark"] .current-account{border-color:#303036}html[data-theme="dark"] .current-account-label{color:#a1a1aa}html[data-theme="dark"] .current-account-email{color:#fafafa}</style>
 </head>
 <body>
 <header class="app-header">
@@ -186,6 +187,7 @@ html[data-theme="dark"] .menu-panel a{color:#e4e4e7}html[data-theme="dark"] .men
   <details class="app-menu">
    <summary class="menu-trigger" aria-label="Open navigation menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></summary>
    <div class="menu-panel" role="menu">
+    <div class="current-account hidden" id="current-account"><div class="current-account-label">Signed in as</div><div class="current-account-email" id="current-account-email"></div></div>
     <a href="/">Admin</a><a href="/owner.html">Owner</a><a href="/seller.html">Seller</a><a href="/marketplace.html">Buyer</a>
     <div class="menu-divider"></div>
     <button type="button" class="secondary theme-toggle" id="theme-toggle" aria-label="Switch color theme" title="Switch color theme">☾</button>
