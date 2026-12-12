@@ -1,0 +1,26 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { verifyBep20Receipt, verifySolanaTokenTransaction, amountMinorToTokenUnits, uniqueStablecoinAmount } from '../src/marketplace/alternative-payments.js';
+
+const contract='0x55d398326f99059ff775485246999027b3197955';
+const recipient='0x1111111111111111111111111111111111111111';
+const topic='0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+const recipientTopic='0x'+recipient.slice(2).padStart(64,'0');
+
+test('validates exact BEP20 token contract, recipient and amount',()=>{
+ const receipt={status:'0x1',logs:[{address:contract,topics:[topic,'0x'+'2'.repeat(64),recipientTopic],data:'0x2710'}]};
+ assert.equal(verifyBep20Receipt(receipt,{contractAddress:contract,recipientAddress:recipient,expectedUnits:'10000'}),true);
+ assert.equal(verifyBep20Receipt(receipt,{contractAddress:contract,recipientAddress:recipient,expectedUnits:'10001'}),false);
+ assert.equal(verifyBep20Receipt({...receipt,status:'0x0'},{contractAddress:contract,recipientAddress:recipient,expectedUnits:'10000'}),false);
+});
+test('validates Solana finalized token balance delta by mint and owner',()=>{
+ const tx={meta:{err:null,preTokenBalances:[{mint:'mint1',owner:'wallet1',uiTokenAmount:{amount:'100'}}],postTokenBalances:[{mint:'mint1',owner:'wallet1',uiTokenAmount:{amount:'1100'}}]}};
+ assert.equal(verifySolanaTokenTransaction(tx,{mintAddress:'mint1',recipientOwner:'wallet1',expectedUnits:'1000'}),true);
+ assert.equal(verifySolanaTokenTransaction(tx,{mintAddress:'mint2',recipientOwner:'wallet1',expectedUnits:'1000'}),false);
+});
+test('converts stablecoin minor amount to raw units and adds unique dust',()=>{
+ assert.equal(amountMinorToTokenUnits(1000,6),'10000000');
+ const a=uniqueStablecoinAmount(1000,6);
+ assert.equal(BigInt(a.units)>10000000n,true);
+ assert.match(a.display,/^10\.[0-9]{6}$/);
+});
