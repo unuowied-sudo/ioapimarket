@@ -539,7 +539,7 @@ app.post('/mcp/v1',async(req,reply)=>{
   const name=message.params?.name,args=message.params?.arguments||{};
   if(typeof name!=='string'||!args||typeof args!=='object'||Array.isArray(args))return {jsonrpc:'2.0',id,error:{code:-32602,message:'Invalid tool call parameters'}};
   const idempotencyKey=String(req.headers['idempotency-key']||'').trim();
-  if(!/^[A-Za-z0-9._:-]{8,128}$/.test(idempotencyKey))return reply.code(400).send({error:'A valid Idempotency-Key header (8-128 safe characters) is required for billable MCP tool calls'});
+  if(!/^[A-Za-z0-9._:-]{8,128}$/.test(idempotencyKey))return reply.code(400).send({error:'A valid Idempotency-Key header (8-128 safe characters) is required for every MCP tool call'});
 
   const tools=await buyerTools(key.customer_id,req),tool=tools.find(item=>item.name===name);
   const safeArgs=validateToolRequest(name,args);
