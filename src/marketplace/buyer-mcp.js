@@ -99,7 +99,7 @@ function validateSchemaValue(value,schema,path='$',depth=0,budget={nodes:0}) {
   for(const key of schema.required||[])if(!Object.hasOwn(value,key))return path+'.'+key+' is required';
   for(const key of keys){
    if(Object.hasOwn(properties,key)){const error=validateSchemaValue(value[key],properties[key],path+'.'+key,depth+1,budget);if(error)return error;}
-   else if(schema.additionalProperties===false)return path+'.'+key+' is not allowed';
+   else if(schema.additionalProperties===false||schema.additionalProperties===undefined)return path+'.'+key+' is not allowed';
    else if(schema.additionalProperties&&typeof schema.additionalProperties==='object'){
     const error=validateSchemaValue(value[key],schema.additionalProperties,path+'.'+key,depth+1,budget);if(error)return error;
    }
