@@ -118,3 +118,17 @@ Migration `014_billing_wallet_owner_payout.sql` adds a balanced double-entry led
 - Owner funds, seller payable balances and buyer wallets are separate account types. The owner payout flow never reads or transfers seller balances.
 - This PR implements the accounting and approval workflow, not an automatic bank transfer or a live buyer checkout. Xendit payment-session and money-out adapters, signed payment/payout webhooks, reconciliation and production KYC checks remain a separate integration stage.
 - Do not enable personal-bank payouts for a company-registered merchant unless the PSP confirms the individual account is an eligible withdrawal destination. Xendit's Indonesian guidance distinguishes individual businesses from non-sole-proprietorship entities.
+
+
+## Xendit hosted checkout for buyer wallet top-ups
+
+Migration `015_xendit_wallet_topups.sql` adds a unique merchant reference to each payment intent.
+
+- Configure `XENDIT_SECRET_KEY`, `XENDIT_CALLBACK_TOKEN` and a public HTTPS `APP_PUBLIC_URL` in the secret manager/runtime.
+- Buyer wallet balance and top-up history: `GET /api/v1/customers/wallet`.
+- Create an IDR top-up (Rp10,000–Rp50,000,000): `POST /api/v1/customers/wallet/topups` with `{"amountIdr":50000}`. The API returns a hosted checkout URL; redirect the buyer to it.
+- Configure Xendit's Payment Session Completed and Expired webhook to `POST /api/v1/integrations/xendit/payment-sessions`. Verify the `x-callback-token` header using the dashboard webhook token.
+- Only a completed `PAY` session with the matching merchant reference, payment session ID, amount and IDR currency credits the buyer wallet. Browser redirects never mark a payment paid.
+- Webhook event IDs are idempotent; ledger top-ups are posted as balanced debit/credit entries. Expired sessions do not credit wallets.
+
+This integration uses Xendit's hosted Payment Sessions (`POST /sessions`), not the legacy Invoice endpoint. It currently funds buyer wallets only; it does not yet purchase API listings, split seller/platform revenue, or execute owner bank payouts automatically. Test Mode and webhook delivery must be validated before enabling Live Mode.
