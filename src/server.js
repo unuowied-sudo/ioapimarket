@@ -11,7 +11,7 @@ import { pool, initDatabase } from './db.js';
 import { McpRuntime } from './mcp/runtime.js';
 import { validateRemoteEndpoint, validateSecretEnvName, assertPublicEndpoint } from './mcp/policy.js';
 import { hashPassword, verifyPassword, hashToken, createSessionToken } from './auth.js';
-import { PERMISSIONS, canRequestTool, requiresHumanApproval, validateToolRequest } from './mcp/permissions.js';
+import { PERMISSIONS, canReadMcpRegistry, canRequestTool, requiresHumanApproval, validateToolRequest } from './mcp/permissions.js';
 import { canEditCampaign, canReviewCampaign, canSubmitCampaign } from './campaigns/policy.js';
 import { generateContentDraft } from './ai/content-studio.js';
 import { scoreCommunityFit, validateResearchUrl } from './marketing/research.js';
@@ -47,7 +47,7 @@ app.addHook('preHandler',async(req,reply)=>{
  const path=req.url.split('?')[0];
  if(!path.startsWith('/api/')||publicApiPaths.has(path)||path==='/api/v1/auth/me'||path==='/api/v1/auth/logout')return;
  if(req.user?.role==='viewer'&&!['GET','HEAD'].includes(req.method))return reply.code(403).send({error:'Insufficient role'});
- if(path.startsWith('/api/v1/mcp/') && !path.includes('/tools/') && !path.includes('/approvals') && !['owner','admin'].includes(req.user?.role))return reply.code(403).send({error:'Admin role required for MCP management'});
+ if(path.startsWith('/api/v1/mcp/') && !path.includes('/tools/') && !path.includes('/approvals') && !(req.method==='GET' && canReadMcpRegistry(req.user?.role)) && !['owner','admin'].includes(req.user?.role))return reply.code(403).send({error:'Admin role required for MCP management'});
  if(path.includes('/approvals') && !['owner','admin'].includes(req.user?.role))return reply.code(403).send({error:'Admin role required to review approvals'});
  if(path.startsWith('/api/v1/campaigns/') && path.endsWith('/review') && !['owner','admin'].includes(req.user?.role))return reply.code(403).send({error:'Admin role required to review campaigns'});
  if(path.startsWith('/api/v1/marketing/channels') && req.method !== 'GET' && !['owner','admin'].includes(req.user?.role))return reply.code(403).send({error:'Admin role required to manage channel authorization'});
