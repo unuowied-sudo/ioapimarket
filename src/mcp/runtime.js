@@ -17,6 +17,22 @@ export class McpRuntime {
     return this.#public(this.#connections.get(connection.id));
   }
 
+  async sync(connection) {
+    const existing = this.#connections.get(connection.id);
+    if (!existing) return this.register(connection);
+    const changed = existing.endpoint !== connection.endpoint
+      || existing.transport !== connection.transport
+      || existing.authToken !== connection.authToken
+      || existing.secretEnv !== connection.secretEnv;
+    if (changed) {
+      await this.disconnect(connection.id);
+      Object.assign(existing, connection, { tools: [], status: 'registered', enabled: false });
+    } else {
+      existing.name = connection.name;
+    }
+    return this.#public(existing);
+  }
+
   listConnections() { return [...this.#connections.values()].map(item => this.#public(item)); }
 
   getTools(id) {
