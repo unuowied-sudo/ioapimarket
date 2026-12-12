@@ -10,7 +10,17 @@ MCP-first marketing operations platform for API products.
 - MCP endpoint hostname allowlist, HTTPS requirement for remote hosts, redirect rejection, DNS resolution checks and rejection of non-public IP ranges.
 - MCP per-tool permissions default to deny. Tool execution requires an explicit permission; publish/admin actions always require a separate human approval.
 - Approval requests are persisted, self-approval is blocked, execution is a separate action, and security events are written to the audit table.
-- MCP credentials are referenced only through configured `MCP_SECRET_*` environment variables; secret values are not accepted in tool arguments.
+- Seller-owned MCP connections support per-seller Bearer credentials encrypted at rest with AES-256-GCM; legacy `MCP_SECRET_*` references remain supported. Credential values are never returned by the API or written to logs.
+
+## Seller AI Agent / MCP connections
+
+Sellers can register a remote Streamable HTTP MCP endpoint from the Seller workspace. The server performs an MCP handshake and `tools/list` discovery immediately after registration, then stores the discovered tool metadata against the Seller-owned connection.
+
+- Authentication modes currently supported: no authentication or Bearer token. OAuth-based remote MCP authorization is not implemented yet.
+- Bearer tokens are encrypted with AES-256-GCM before being stored in PostgreSQL. Configure `MCP_CREDENTIALS_ENCRYPTION_KEY` as canonical base64 for exactly 32 random bytes in the deployment secret store. Keep a secure backup; rotating this key requires re-encrypting all stored credentials first.
+- Each remote hostname must be explicitly added to `MCP_ALLOWED_HOSTS`. HTTPS is mandatory for remote endpoints. Private/reserved IP ranges and redirects are rejected.
+- A successful connection only discovers tools. Seller tools remain private and require platform review/approval before marketplace exposure.
+- Runtime sessions are process-local and must be re-established after a service restart. Persistent connection metadata and encrypted credentials remain in PostgreSQL.
 
 ## Run locally
 
