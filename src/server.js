@@ -21,6 +21,7 @@ import { verifyBridgeSignature, validateTelegramBridgeEvent, payloadHash } from 
 import { validateClaimRequest, validatePublishResult, deriveClaimToken } from './integrations/telegram-dispatch.js';
 import { openApiTools, callOpenApiTool, validateOpenApiToolArgs } from './marketplace/buyer-mcp.js';
 import { encryptBankAccount, bankAccountFingerprint, ensureBillingAccount, postBalancedTransaction, getBillingBalance, verifyXenditCallbackToken, validateXenditPaymentSessionEvent } from './marketplace/billing.js';
+import { createPayPalOrder, capturePayPalOrder, verifyBep20Payment, verifySolanaPayment, uniqueStablecoinAmount } from './marketplace/alternative-payments.js';
 import { verifyLemonSqueezyWebhook, verifyWiseWebhook, providerWebhookPayloadHash, settlementEventIdentity } from './integrations/settlement-webhooks.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -37,7 +38,7 @@ await app.register(cors, { origin(origin, cb) { if (!origin || origins.includes(
 await app.register(rateLimit, { max: 120, timeWindow: '1 minute' });
 await app.register(fastifyStatic, { root: path.resolve(here, '../public'), prefix: '/' });
 
-const publicApiPaths = new Set(['/api/v1/auth/login','/api/v1/integrations/telegram/events','/api/v1/integrations/telegram/campaigns/claim','/api/v1/integrations/telegram/campaigns/result','/api/v1/storefront/categories','/api/v1/storefront/apis','/api/v1/storefront/apis/popular','/api/v1/customers/register','/api/v1/customers/login','/api/v1/customers/logout','/api/v1/customers/api-keys','/api/v1/customers/api-keys/revoke','/api/v1/customers/wallet','/api/v1/customers/wallet/topups','/api/v1/integrations/gateway/usage','/api/v1/integrations/xendit/payment-sessions','/api/v1/integrations/settlements/lemon-squeezy/webhook','/api/v1/integrations/settlements/wise-business/webhook','/mcp/v1']);
+const publicApiPaths = new Set(['/api/v1/auth/login','/api/v1/integrations/telegram/events','/api/v1/integrations/telegram/campaigns/claim','/api/v1/integrations/telegram/campaigns/result','/api/v1/storefront/categories','/api/v1/storefront/apis','/api/v1/storefront/apis/popular','/api/v1/customers/register','/api/v1/customers/login','/api/v1/customers/logout','/api/v1/customers/api-keys','/api/v1/customers/api-keys/revoke','/api/v1/customers/wallet','/api/v1/customers/wallet/topups','/api/v1/customers/wallet/payment-methods','/api/v1/customers/wallet/alternative-topups','/api/v1/customers/wallet/alternative-topups/tx','/api/v1/customers/wallet/paypal/capture','/api/v1/integrations/gateway/usage','/api/v1/integrations/xendit/payment-sessions','/api/v1/integrations/settlements/lemon-squeezy/webhook','/api/v1/integrations/settlements/wise-business/webhook','/mcp/v1']);
 app.decorateRequest('user', null);
 app.addHook('onRequest', async (req,reply)=>{
  if(req.url==='/health'||!req.url.startsWith('/api/')||publicApiPaths.has(req.url.split('?')[0])||(req.method==='POST'&&/^\/api\/v1\/storefront\/apis\/[^/]+\/reviews$/.test(req.url.split('?')[0]))||(req.method==='GET'&&req.url.split('?')[0].startsWith('/api/v1/storefront/')))return;
@@ -163,6 +164,122 @@ app.post('/api/v1/customers/wallet/topups',{schema:{body:{type:'object',addition
  const {rows}=await pool.query("INSERT INTO marketplace_payment_intents(customer_id,provider,provider_reference,merchant_reference,amount_minor,currency,status,checkout_url,expires_at) VALUES($1,'xendit',$2,$3,$4,'IDR','pending',$5,$6) RETURNING id,amount_minor,currency,status,checkout_url,expires_at,created_at",
  [customer.id,provider.payment_session_id,referenceId,req.body.amountIdr,provider.payment_link_url,provider.expires_at||null]);
  return reply.code(201).send(rows[0]);
+});
+
+app.get('/api/v1/customers/wallet/payment-methods',async(req,reply)=>{
+ const customer=await getMarketplaceCustomer(req);if(!customer)return reply.code(401).send({error:'Customer authentication required'});
+ return {items:[
+  {id:'paypal',label:'PayPal',currency:'USD',enabled:Boolean(process.env.PAYPAL_CLIENT_ID&&process.env.PAYPAL_CLIENT_SECRET),settlement:'automatic'},
+  {id:'usdt_bep20',label:'USDT (BEP-20)',currency:'USD',network:'BSC',enabled:Boolean(process.env.USDT_BEP20_DEPOSIT_ADDRESS&&process.env.USDT_BEP20_RPC_URL&&process.env.USDT_BEP20_CONTRACT_ADDRESS),settlement:'on_chain'},
+  {id:'usdc_solana',label:'USDC (Solana)',currency:'USD',network:'Solana',enabled:Boolean(process.env.USDC_SOLANA_DEPOSIT_ADDRESS&&process.env.USDC_SOLANA_RPC_URL&&process.env.USDC_SOLANA_MINT_ADDRESS),settlement:'on_chain'},
+  {id:'wise_transfer',label:'Wise bank transfer',currency:'IDR',enabled:Boolean(process.env.WISE_RECEIVING_BANK_NAME&&process.env.WISE_RECEIVING_ACCOUNT_NAME&&process.env.WISE_RECEIVING_ACCOUNT_NUMBER),settlement:'manual_bank_review'}
+ ]};
+});
+app.post('/api/v1/customers/wallet/alternative-topups',{schema:{body:{type:'object',additionalProperties:false,required:['paymentMethod','amountMinor'],properties:{paymentMethod:{type:'string',enum:['paypal','usdt_bep20','usdc_solana','wise_transfer']},amountMinor:{type:'integer',minimum:1000,maximum:1000000000}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const customer=await getMarketplaceCustomer(req);if(!customer)return reply.code(401).send({error:'Customer authentication required'});
+ const method=req.body.paymentMethod,amount=req.body.amountMinor;
+ const isWise=method==='wise_transfer',walletCurrency=isWise?'IDR':'USD',assetCode=method==='usdt_bep20'?'USDT':method==='usdc_solana'?'USDC':isWise?'IDR':'USD';
+ if(isWise&&amount<10000)return reply.code(400).send({error:'Wise transfer minimum is IDR 10,000'});
+ if(!isWise&&amount<1000)return reply.code(400).send({error:'Minimum PayPal or stablecoin top-up is USD 10.00'});
+ const now=new Date(),expires=new Date(now.getTime()+30*60*1000),reference='alt-'+randomUUID();
+ let config={};
+ if(method==='paypal'&&(!process.env.PAYPAL_CLIENT_ID||!process.env.PAYPAL_CLIENT_SECRET))return reply.code(503).send({error:'PayPal is not configured'});
+ if(method==='usdt_bep20'){
+  if(!process.env.USDT_BEP20_DEPOSIT_ADDRESS||!process.env.USDT_BEP20_RPC_URL||!process.env.USDT_BEP20_CONTRACT_ADDRESS)return reply.code(503).send({error:'USDT BEP-20 is not configured'});
+  config={address:process.env.USDT_BEP20_DEPOSIT_ADDRESS,contract:process.env.USDT_BEP20_CONTRACT_ADDRESS,network:'BSC'};
+ }
+ if(method==='usdc_solana'){
+  if(!process.env.USDC_SOLANA_DEPOSIT_ADDRESS||!process.env.USDC_SOLANA_RPC_URL||!process.env.USDC_SOLANA_MINT_ADDRESS)return reply.code(503).send({error:'USDC Solana is not configured'});
+  config={address:process.env.USDC_SOLANA_DEPOSIT_ADDRESS,mint:process.env.USDC_SOLANA_MINT_ADDRESS,network:'Solana'};
+ }
+ if(isWise&&(!process.env.WISE_RECEIVING_BANK_NAME||!process.env.WISE_RECEIVING_ACCOUNT_NAME||!process.env.WISE_RECEIVING_ACCOUNT_NUMBER))return reply.code(503).send({error:'Wise bank transfer instructions are not configured'});
+ const {rows}=await pool.query("INSERT INTO marketplace_alt_payment_intents(customer_id,payment_method,wallet_currency,amount_minor,asset_code,asset_amount,provider_reference,status,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,payment_method,wallet_currency,amount_minor,asset_code,asset_amount,status,expires_at",
+ [customer.id,method,walletCurrency,amount,assetCode,isWise?(amount/100).toFixed(2):(amount/100).toFixed(2),reference,method==='paypal'?'pending':'awaiting_payment',expires]);
+ const intent=rows[0];
+ if(method==='paypal'){
+  try{
+   const order=await createPayPalOrder({amountMinor:amount,currency:'USD',referenceId:intent.id});
+   await pool.query("UPDATE marketplace_alt_payment_intents SET provider_reference=$1,checkout_url=$2,updated_at=now() WHERE id=$3",[order.orderId,order.approvalUrl,intent.id]);
+   return reply.code(201).send({...intent,providerReference:order.orderId,checkoutUrl:order.approvalUrl});
+  }catch(error){await pool.query("UPDATE marketplace_alt_payment_intents SET status='failed',updated_at=now() WHERE id=$1",[intent.id]);req.log.warn({err:error},'PayPal order creation failed');return reply.code(502).send({error:'Could not create PayPal checkout'});}
+ }
+ if(method==='usdt_bep20'||method==='usdc_solana'){
+  const decimals=Number.parseInt(method==='usdt_bep20'?(process.env.USDT_BEP20_DECIMALS||'18'):(process.env.USDC_SOLANA_DECIMALS||'6'),10);
+  let unique;try{unique=uniqueStablecoinAmount(amount,decimals);}catch{return reply.code(503).send({error:'Invalid stablecoin decimal configuration'});}
+  await pool.query("UPDATE marketplace_alt_payment_intents SET asset_amount=$1,expected_asset_units=$2,deposit_address=$3,network=$4,token_contract_or_mint=$5,metadata=$6::jsonb,updated_at=now() WHERE id=$7",
+   [unique.display,unique.units,config.address,config.network,method==='usdt_bep20'?config.contract:config.mint,JSON.stringify({decimals}),intent.id]);
+  return reply.code(201).send({...intent,assetAmount:unique.display,depositAddress:config.address,network:config.network,tokenContractOrMint:method==='usdt_bep20'?config.contract:config.mint,instructions:'Send the exact token amount and network shown. Submit the transaction hash after sending. Do not send assets on another network.'});
+ }
+ return reply.code(201).send({...intent,reference,bankTransfer:{bankName:process.env.WISE_RECEIVING_BANK_NAME,accountName:process.env.WISE_RECEIVING_ACCOUNT_NAME,accountNumber:process.env.WISE_RECEIVING_ACCOUNT_NUMBER},instructions:'Send the exact IDR amount and include the reference in the transfer note. Payment is credited only after independent bank-statement review.'});
+});
+app.post('/api/v1/customers/wallet/alternative-topups/tx',{schema:{body:{type:'object',additionalProperties:false,required:['intentId','transactionReference'],properties:{intentId:{type:'string',format:'uuid'},transactionReference:{type:'string',minLength:32,maxLength:120}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const customer=await getMarketplaceCustomer(req);if(!customer)return reply.code(401).send({error:'Customer authentication required'});
+ const intent=(await pool.query("SELECT * FROM marketplace_alt_payment_intents WHERE id=$1 AND customer_id=$2",[req.body.intentId,customer.id])).rows[0];
+ if(!intent)return reply.code(404).send({error:'Payment intent not found'});
+ if(!['usdt_bep20','usdc_solana'].includes(intent.payment_method)||intent.status!=='awaiting_payment')return reply.code(409).send({error:'Payment intent is not awaiting an on-chain transaction'});
+ if(new Date(intent.expires_at).getTime()<Date.now())return reply.code(409).send({error:'Payment intent has expired'});
+ let verified;
+ try{
+  if(intent.payment_method==='usdt_bep20')verified=await verifyBep20Payment(req.body.transactionReference,{rpcUrl:process.env.USDT_BEP20_RPC_URL,contractAddress:intent.token_contract_or_mint,recipientAddress:intent.deposit_address,expectedUnits:intent.expected_asset_units,minConfirmations:Number.parseInt(process.env.USDT_BEP20_MIN_CONFIRMATIONS||'15',10)});
+  else verified=await verifySolanaPayment(req.body.transactionReference,{rpcUrl:process.env.USDC_SOLANA_RPC_URL,mintAddress:intent.token_contract_or_mint,recipientOwner:intent.deposit_address,expectedUnits:intent.expected_asset_units});
+ }catch(error){req.log.warn({err:error},'On-chain payment verification unavailable');return reply.code(502).send({error:'Blockchain verification is temporarily unavailable'});}
+ if(!verified.verified){
+  if(verified.reason==='confirmations_pending')return reply.code(202).send({status:'confirmations_pending',confirmations:verified.confirmations});
+  if(verified.reason==='not_found'||verified.reason==='not_finalized_or_not_found')return reply.code(202).send({status:'pending_chain_confirmation'});
+  return reply.code(409).send({error:'Transaction does not match the exact payment intent',reason:verified.reason});
+ }
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const locked=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE id=$1 AND customer_id=$2 FOR UPDATE",[intent.id,customer.id])).rows[0];
+  if(!locked||locked.status!=='awaiting_payment'){await client.query('ROLLBACK');return reply.code(409).send({error:'Payment intent has already been processed'});}
+  const duplicate=(await client.query("SELECT id FROM marketplace_alt_payment_intents WHERE transaction_reference=$1",[req.body.transactionReference])).rows[0];
+  if(duplicate){await client.query('ROLLBACK');return reply.code(409).send({error:'Transaction has already been claimed'});}
+  const walletId=await ensureBillingAccount(client,{type:'buyer_wallet',ownerRef:customer.id,currency:'USD',normalBalance:'credit'});
+  const clearingId=await ensureBillingAccount(client,{type:'psp_clearing',currency:'USD',normalBalance:'debit'});
+  await postBalancedTransaction(client,{idempotencyKey:'alt-wallet-topup:'+locked.id,source:'wallet_topup',description:'Verified stablecoin wallet top-up',metadata:{method:locked.payment_method,transactionReference:req.body.transactionReference},postings:[{accountId:clearingId,debit:locked.amount_minor},{accountId:walletId,credit:locked.amount_minor}]});
+  await client.query("UPDATE marketplace_alt_payment_intents SET status='paid',transaction_reference=$1,paid_at=now(),updated_at=now() WHERE id=$2",[req.body.transactionReference,locked.id]);
+  await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,$2,$3,$4,$5,'verified') ON CONFLICT(provider,external_event_id) DO NOTHING",[locked.id,locked.payment_method,req.body.transactionReference,createHmac('sha256',process.env.MARKETPLACE_METERING_SECRET||'development-only').update(req.body.transactionReference).digest('hex'),locked.payment_method==='usdt_bep20'?'bsc_rpc':'solana_rpc']);
+  await client.query('COMMIT');return {success:true,status:'paid',walletCurrency:'USD',amountMinor:locked.amount_minor};
+ }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Transaction has already been claimed'});throw error;}finally{client.release();}
+});
+app.post('/api/v1/customers/wallet/paypal/capture',{schema:{body:{type:'object',additionalProperties:false,required:['intentId','orderId'],properties:{intentId:{type:'string',format:'uuid'},orderId:{type:'string',minLength:8,maxLength:64}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const customer=await getMarketplaceCustomer(req);if(!customer)return reply.code(401).send({error:'Customer authentication required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const intent=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE id=$1 AND customer_id=$2 FOR UPDATE",[req.body.intentId,customer.id])).rows[0];
+  if(!intent||intent.payment_method!=='paypal'){await client.query('ROLLBACK');return reply.code(404).send({error:'PayPal payment intent not found'});}
+  if(intent.status==='paid'){await client.query('COMMIT');return {success:true,duplicate:true,status:'paid'};}
+  if(intent.status!=='pending'||intent.provider_reference!==req.body.orderId||new Date(intent.expires_at).getTime()<Date.now()){await client.query('ROLLBACK');return reply.code(409).send({error:'PayPal order does not match an active intent'});}
+  let capture;try{capture=await capturePayPalOrder(intent.provider_reference);}catch(error){await client.query('ROLLBACK');req.log.warn({err:error},'PayPal capture failed');return reply.code(502).send({error:'PayPal capture could not be verified'});}
+  if(capture.status!=='COMPLETED'||capture.amountMinor!==Number(intent.amount_minor)||capture.currency!=='USD'||capture.referenceId!==intent.id){await client.query('ROLLBACK');return reply.code(409).send({error:'PayPal capture amount, currency or reference mismatch'});}
+  const walletId=await ensureBillingAccount(client,{type:'buyer_wallet',ownerRef:customer.id,currency:'USD',normalBalance:'credit'});
+  const clearingId=await ensureBillingAccount(client,{type:'psp_clearing',currency:'USD',normalBalance:'debit'});
+  await postBalancedTransaction(client,{idempotencyKey:'alt-wallet-topup:'+intent.id,source:'wallet_topup',description:'PayPal wallet top-up',metadata:{orderId:intent.provider_reference,captureId:capture.captureId},postings:[{accountId:clearingId,debit:intent.amount_minor},{accountId:walletId,credit:intent.amount_minor}]});
+  await client.query("UPDATE marketplace_alt_payment_intents SET status='paid',transaction_reference=$1,paid_at=now(),updated_at=now() WHERE id=$2",[capture.captureId,intent.id]);
+  await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,'paypal',$2,$3,'paypal_api_capture','verified') ON CONFLICT(provider,external_event_id) DO NOTHING",[intent.id,capture.captureId,createHmac('sha256',intent.id).update(capture.captureId).digest('hex')]);
+  await client.query('COMMIT');return {success:true,status:'paid',walletCurrency:'USD',amountMinor:intent.amount_minor};
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+});
+app.post('/api/v1/admin/wallet-payments/:id/confirm',{schema:{body:{type:'object',additionalProperties:false,required:['bankStatementReference'],properties:{bankStatementReference:{type:'string',minLength:3,maxLength:200},note:{type:'string',maxLength:500}}}}},async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin confirmation required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const intent=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  if(!intent||intent.payment_method!=='wise_transfer'||intent.status!=='awaiting_payment'){await client.query('ROLLBACK');return reply.code(409).send({error:'Wise transfer intent is not awaiting confirmation'});}
+  const walletId=await ensureBillingAccount(client,{type:'buyer_wallet',ownerRef:intent.customer_id,currency:'IDR',normalBalance:'credit'});
+  const clearingId=await ensureBillingAccount(client,{type:'psp_clearing',currency:'IDR',normalBalance:'debit'});
+  await postBalancedTransaction(client,{idempotencyKey:'alt-wallet-topup:'+intent.id,source:'wallet_topup',description:'Wise bank transfer wallet top-up',metadata:{bankStatementReference:req.body.bankStatementReference,note:req.body.note||null},createdBy:req.user.id,postings:[{accountId:clearingId,debit:intent.amount_minor},{accountId:walletId,credit:intent.amount_minor}]});
+  await client.query("UPDATE marketplace_alt_payment_intents SET status='paid',transaction_reference=$1,paid_at=now(),updated_at=now() WHERE id=$2",[req.body.bankStatementReference,intent.id]);
+  await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,'wise_transfer',$2,$3,'manual_bank_review','verified') ON CONFLICT(provider,external_event_id) DO NOTHING",[intent.id,req.body.bankStatementReference,createHmac('sha256',intent.id).update(req.body.bankStatementReference).digest('hex')]);
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.wise_transfer_confirmed','wallet_payment_intent',$2,$3::jsonb)",[req.user.id,intent.id,JSON.stringify({bankStatementReference:req.body.bankStatementReference,note:req.body.note||null})]);
+  await client.query('COMMIT');return {id:intent.id,status:'paid'};
+ }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Bank statement reference has already been used'});throw error;}finally{client.release();}
 });
 app.post('/api/v1/integrations/xendit/payment-sessions',async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
