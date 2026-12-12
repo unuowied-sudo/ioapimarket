@@ -601,7 +601,7 @@ app.get('/api/v1/publisher/overview',async(req,reply)=>{
  const profile=(await pool.query("SELECT id,legal_name,display_name,technical_email,support_url,documentation_url,verification_status,created_at FROM developer_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0]||null;
  if(!profile)return {profile:null,listings:[],mcpServers:[],summary:{totalListings:0,pendingListings:0,approvedListings:0,mcpServers:0}};
  const [listings,servers]=await Promise.all([
-  pool.query("SELECT id,slug,name,category,status,created_at,published_at FROM api_listings WHERE developer_id=$1 ORDER BY created_at DESC LIMIT 100",[profile.id]),
+  pool.query("SELECT l.id,l.slug,l.name,l.category,l.status,l.created_at,l.published_at,COALESCE((SELECT json_agg(json_build_object('id',p.id,'tier',p.tier,'charge_model',p.charge_model,'currency',p.currency,'billing_interval',p.billing_interval,'price_minor',p.price_minor,'included_calls',p.included_calls,'max_calls',p.max_calls,'per_call_price_minor',p.per_call_price_minor,'overage_enabled',p.overage_enabled,'overage_price_minor',p.overage_price_minor) ORDER BY CASE p.tier WHEN 'basic' THEN 1 WHEN 'plus' THEN 2 ELSE 3 END,p.billing_interval) FROM api_listing_plans p WHERE p.listing_id=l.id AND p.is_active=true),'[]'::json) AS plans FROM api_listings l WHERE l.developer_id=$1 ORDER BY l.created_at DESC LIMIT 100",[profile.id]),
   pool.query("SELECT id,name,endpoint,status,discovered_tools,last_connected_at,last_error_code,created_at FROM seller_mcp_servers WHERE developer_id=$1 ORDER BY created_at DESC LIMIT 100",[profile.id])
  ]);
  const items=listings.rows;
