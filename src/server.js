@@ -555,8 +555,8 @@ app.post('/mcp/v1',async(req,reply)=>{
   const requestHash=createHash('sha256').update(stableJson({customerId:key.customer_id,listingId:tool.listingId,toolName:name,args})).digest('hex');
   try {
    await reservation.query('BEGIN');
-   await reservation.query('SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))',[key.customer_id,'mcp-idem:'+key.id+':'+idempotencyHash]);
-   const prior=(await reservation.query("SELECT id,request_hash,status,response,updated_at FROM marketplace_mcp_call_idempotency WHERE buyer_api_key_id=$1 AND key_hash=$2 FOR UPDATE",[key.id,idempotencyHash])).rows[0];
+   await reservation.query('SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))',[key.customer_id,'mcp-idem:'+idempotencyHash]);
+   const prior=(await reservation.query("SELECT id,request_hash,status,response,updated_at FROM marketplace_mcp_call_idempotency WHERE customer_id=$1 AND key_hash=$2 FOR UPDATE",[key.customer_id,idempotencyHash])).rows[0];
    if(prior){
     if(prior.request_hash!==requestHash){await reservation.query('ROLLBACK');return {jsonrpc:'2.0',id,error:{code:-32600,message:'Idempotency-Key was already used with a different request'}};}
     if(prior.status==='completed'){await reservation.query('ROLLBACK');return {...prior.response,id};}
@@ -569,7 +569,7 @@ app.post('/mcp/v1',async(req,reply)=>{
     }
     return {jsonrpc:'2.0',id,error:{code:-32006,message:'A request with this Idempotency-Key is already processing or has an unknown upstream outcome. Do not retry with a new key until reconciled.'}};
    }
-   const idem=(await reservation.query("INSERT INTO marketplace_mcp_call_idempotency(buyer_api_key_id,key_hash,request_hash,status) VALUES($1,$2,$3,'processing') RETURNING id",[key.id,idempotencyHash,requestHash])).rows[0];
+   const idem=(await reservation.query("INSERT INTO marketplace_mcp_call_idempotency(customer_id,buyer_api_key_id,key_hash,request_hash,status) VALUES($1,$2,$3,$4,'processing') RETURNING id",[key.customer_id,key.id,idempotencyHash,requestHash])).rows[0];
    idempotencyRecordId=idem.id;
    await reservation.query('SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))',[key.customer_id,tool.listingId]);
    const rate=(await reservation.query("SELECT count(*)::int AS n FROM marketplace_buyer_tool_usage WHERE customer_id=$1 AND listing_id=$2 AND occurred_at>now()-interval '1 minute'",[key.customer_id,tool.listingId])).rows[0].n;
