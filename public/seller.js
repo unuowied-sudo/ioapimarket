@@ -44,4 +44,9 @@ for(const tier of ['basic','plus','pro']){
  const sync=()=>{const payPerCall=model.value==='per_call';perCall.hidden=!payPerCall;overage.hidden=payPerCall;overagePrice.hidden=payPerCall;included.hidden=payPerCall;month.hidden=payPerCall;year.hidden=payPerCall;};
  model.addEventListener('change',sync);sync();
 }
+document.querySelectorAll('[data-tab]').forEach(tab=>tab.addEventListener('click',()=>{
+ const target=tab.dataset.tab;
+ document.querySelectorAll('[data-tab]').forEach(item=>{const active=item===tab;item.classList.toggle('active',active);item.setAttribute('aria-selected',String(active));});
+ document.querySelectorAll('.workspace-tab-panel').forEach(panel=>panel.classList.toggle('hidden',panel.id!=='tab-'+target));
+}));
 const params=new URLSearchParams(location.search);if(params.get('login')==='success'){history.replaceState({},'',location.pathname);notice('Google sign-in successful.');}restoreSeller();
