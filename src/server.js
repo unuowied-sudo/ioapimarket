@@ -59,7 +59,7 @@ const buyerCookieName='iom_buyer_session', sellerCookieName='iom_seller_session'
 
 await app.register(rawBody, { field:'rawBody', global:false, encoding:'utf8', runFirst:true });
 await app.register(helmet, { hsts: runtimeConfig.production ? { maxAge: 31536000, includeSubDomains: false, preload: false } : false, contentSecurityPolicy: { directives: { defaultSrc: ["'self'"], scriptSrc: ["'self'"], styleSrc: ["'self'", "'unsafe-inline'"], imgSrc: ["'self'", 'data:', 'https:'], connectSrc: ["'self'"], objectSrc: ["'none'"], baseUri: ["'self'"], frameAncestors: ["'none'"] } } });
-await app.register(cors, { origin(origin, cb) { if (!origin || origins.includes(origin)) return cb(null, true); cb(new Error('Origin not allowed'), false); }, methods: ['GET','POST','PUT','PATCH','DELETE'], allowedHeaders: ['Authorization','Content-Type','MCP-Protocol-Version','Last-Event-ID','Accept'] });
+await app.register(cors, { origin(origin, cb) { if (!origin || origins.includes(origin)) return cb(null, true); cb(new Error('Origin not allowed'), false); }, methods: ['GET','POST','PUT','PATCH','DELETE'], allowedHeaders: ['Authorization','Content-Type','X-CSRF-Token','MCP-Protocol-Version','Last-Event-ID','Accept'] });
 await app.register(rateLimit, { max: 120, timeWindow: '1 minute' });
 await app.register(fastifyStatic, { root: path.resolve(here, '../public'), prefix: '/' });
 
@@ -81,11 +81,6 @@ app.addHook('preHandler',async(req,reply)=>{
  const cookies=parseCookies(req.headers.cookie),cookieSession=Boolean(cookies[buyerCookieName]||cookies[sellerCookieName]);
  if(req.method!=='GET' && cookieSession){
   const csrf=cookies[csrfCookieName],supplied=req.headers['x-csrf-token'];
-  if(!csrf||!safeEqualText(csrf,String(supplied||''))||(req.headers.origin&&req.headers.origin!==publicUrl))
-   return reply.code(403).send({error:'CSRF validation failed'});
- }
- if(req.method==='POST' && path.startsWith('/api/v1/customers/') && !['/api/v1/customers/register','/api/v1/customers/login'].includes(path)){
-  const cookies=parseCookies(req.headers.cookie),csrf=cookies[csrfCookieName],supplied=req.headers['x-csrf-token'];
   if(!csrf||!safeEqualText(csrf,String(supplied||''))||(req.headers.origin&&req.headers.origin!==publicUrl))
    return reply.code(403).send({error:'CSRF validation failed'});
  }
@@ -153,7 +148,7 @@ app.get('/api/v1/auth/google/seller/callback',async(req,reply)=>finishGoogleOAut
 app.post('/api/v1/auth/login',{config:{rateLimit:{max:5,timeWindow:'15 minutes'}},schema:{body:{type:'object',additionalProperties:false,required:['email','password'],properties:{email:{type:'string',format:'email',maxLength:254},password:{type:'string',minLength:1,maxLength:256}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is not configured'});
  const {rows}=await pool.query('SELECT id,email,role,password_hash FROM admin_users WHERE lower(email)=lower($1) AND is_active=true',[req.body.email]);
- if(!rows[0]||!(await verifyPassword(req.body.password,rows[0].password_hash)))return reply.code(401).send({error:'Invalid credentials'});
+ if(!rows[0]||rows[0].role==='seller'||!(await verifyPassword(req.body.password,rows[0].password_hash)))return reply.code(401).send({error:'Invalid credentials'});
  const token=createSessionToken();
  await pool.query("INSERT INTO admin_sessions(user_id,token_hash,expires_at) VALUES($1,$2,now()+interval '12 hours')",[rows[0].id,hashToken(token)]);
  return {token,tokenType:'Bearer',expiresIn:43200,user:{id:rows[0].id,email:rows[0].email,role:rows[0].role}};
