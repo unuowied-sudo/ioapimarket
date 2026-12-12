@@ -78,6 +78,7 @@ Buyers can create named, revocable MCP API keys from the Buyer workspace after G
 - Authentication: `Authorization: Bearer iom_live_...`
 - Supported MCP methods include `initialize`, `ping`, `tools/list`, and `tools/call`.
 - Tool calls are checked against the buyer's active purchase entitlement, remaining call quota, and per-listing rate limit.
+- Every `tools/call` request must include an `Idempotency-Key` HTTP header (8–128 characters: letters, numbers, `.`, `_`, `:`, `-`). Reuse the same key only when retrying the exact same logical call; a different payload with the same key is rejected. Completed responses are replayed without another upstream call or charge. Calls still processing or with an unknown upstream outcome are not replayed or re-executed automatically; callers must retain the key and contact support for reconciliation rather than retry with a new key.
 - Revoke a key from Buyer workspace to immediately prevent further use.
 - For Claude Desktop, the dashboard generates a client configuration using `mcp-remote`. Keep the generated API key private; anyone holding it can use the buyer's entitled tools until it expires or is revoked.
 - A buyer API key does not grant access to admin, owner, seller, or unpublished listing tools.
