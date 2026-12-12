@@ -87,9 +87,12 @@
     @media(max-width:390px){.grid{grid-template-columns:1fr 1fr}.status{font-size:10px;padding:3px 7px}}
 
 
-.portal-login-links{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 20px;padding:12px;background:#27272a;border:1px solid #3f3f46;border-radius:12px}
-.portal-login-link{display:inline-flex;flex:1 1 120px;align-items:center;justify-content:center;min-height:40px;padding:9px 13px;border:1px solid #52525b;border-radius:9px;background:#3f3f46;color:#f4f4f5;font-size:12px;font-weight:600;text-decoration:none}
-.portal-login-link:hover{background:#52525b;border-color:#71717a;color:#fff}
+.portal-login-links{display:grid;grid-template-columns:1fr 1fr;gap:3px;margin:0 0 20px;padding:5px;background:#e8efff;border:1px solid #c7d7ff;border-radius:12px;overflow:hidden}
+.portal-login-link{display:flex;align-items:center;justify-content:center;min-width:0;min-height:48px;padding:10px 12px;border:0;border-radius:7px;background:#3569dc;color:#fff;font-size:13px;font-weight:700;text-decoration:none;transition:background .16s ease,transform .16s ease}
+.portal-login-link+ .portal-login-link{background:#16a085}
+.portal-login-link:hover{background:#2456c4;color:#fff;transform:translateY(-1px)}
+.portal-login-link+ .portal-login-link:hover{background:#0d896f}
+@media(max-width:380px){.portal-login-link{font-size:12px;padding:9px 6px;min-height:44px}}
 /* PRIMARY PRESET: Pure Daylight. Obsidian remains available as the alternate theme. */
 :root{color-scheme:light;--bg:#fafafa;--panel:#fff;--panel2:#f7f7f8;--line:#e4e4e7;--muted:#71717a;--text:#09090b;--accent:#315fcb;--good:#0b9870;--radius:12px}
 html,body{background:#fafafa;color:#09090b}
