@@ -191,7 +191,7 @@ async function getBuyerApiKey(req) {
 }
 async function getBuyerEntitledListings(customerId) {
  const sql="SELECT l.id,l.slug,l.name,l.developer_id,l.description,l.base_url,l.openapi_document,l.upstream_auth_ref,l.timeout_ms,l.rate_limit_per_minute,l.seller_mcp_server_id,e.id AS entitlement_id,e.call_limit,e.calls_used,e.included_calls,e.max_calls,e.overage_enabled,e.overage_price_minor,e.per_call_price_minor,e.charge_model,e.currency,e.expires_at "+
- "FROM api_listings l JOIN LATERAL (SELECT e.id,e.order_item_id,e.call_limit,e.calls_used,e.included_calls,e.max_calls,e.overage_enabled,e.overage_price_minor,e.per_call_price_minor,e.charge_model,e.currency,e.status,e.granted_at FROM api_purchase_entitlements e "+
+ "FROM api_listings l JOIN LATERAL (SELECT e.id,e.order_item_id,e.call_limit,e.calls_used,CASE WHEN e.charge_model IS NULL THEN e.call_limit ELSE e.included_calls END AS included_calls,CASE WHEN e.charge_model IS NULL THEN e.call_limit ELSE e.max_calls END AS max_calls,e.overage_enabled,e.overage_price_minor,e.per_call_price_minor,COALESCE(e.charge_model,'per_skill') AS charge_model,COALESCE(e.currency,o.currency) AS currency,e.status,e.granted_at FROM api_purchase_entitlements e "+
  "JOIN marketplace_order_items oi ON oi.id=e.order_item_id JOIN marketplace_orders o ON o.id=oi.order_id "+
  "WHERE e.customer_id=$1 AND e.listing_id=l.id AND e.status='active' AND o.status='paid' AND (e.expires_at IS NULL OR e.expires_at>now()) ORDER BY e.granted_at DESC LIMIT 1) e ON true "+
  "JOIN developer_profiles d ON d.id=l.developer_id WHERE l.status='approved' AND d.verification_status='verified' ORDER BY l.name";
