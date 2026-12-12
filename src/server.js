@@ -1486,11 +1486,18 @@ app.get('/api/v1/owner/finance',async(req,reply)=>{
 });
 app.post('/api/v1/owner/payouts',{schema:{body:{type:'object',additionalProperties:false,required:['destinationId','amountIdr'],properties:{destinationId:{type:'string',format:'uuid'},amountIdr:{type:'integer',minimum:10000,maximum:1000000000}}}}},async(req,reply)=>{
  if(req.user.role!=='owner')return reply.code(403).send({error:'Owner role required'});
+ const idempotencyKey=String(req.headers['idempotency-key']||'');
+ if(!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(idempotencyKey))return reply.code(400).send({error:'A valid UUID Idempotency-Key header is required'});
  const client=await pool.connect();
  try{
   await client.query('BEGIN');
   const profile=(await client.query("SELECT payout_kyc_status,merchant_verification_status FROM marketplace_owner_profiles WHERE owner_user_id=$1 FOR UPDATE",[req.user.id])).rows[0];
   if(!profile||profile.payout_kyc_status!=='verified'||profile.merchant_verification_status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'PT Perorangan merchant KYC is not verified'});}
+  const prior=(await client.query("SELECT id,beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,status,requested_at FROM marketplace_payout_requests WHERE idempotency_key=$1 FOR UPDATE",[idempotencyKey])).rows[0];
+  if(prior){
+   if(prior.beneficiary_type!=='owner'||prior.beneficiary_id!==req.user.id||prior.destination_id!==req.body.destinationId||Number(prior.amount_minor)!==req.body.amountIdr||prior.currency!=='IDR'){await client.query('ROLLBACK');return reply.code(409).send({error:'Idempotency-Key was already used for a different payout request'});}
+   await client.query('COMMIT');return reply.code(200).send({...prior,replayed:true});
+  }
   const destination=(await client.query("SELECT id FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='owner' AND beneficiary_id=$2 AND status='verified'",[req.body.destinationId,req.user.id])).rows[0];
   if(!destination){await client.query('ROLLBACK');return reply.code(400).send({error:'Verified owner bank destination required'});}
   const balance=BigInt(await getBillingBalance(client,{type:'owner_payable',ownerRef:req.user.id,currency:'IDR'}));
@@ -1498,9 +1505,9 @@ app.post('/api/v1/owner/payouts',{schema:{body:{type:'object',additionalProperti
   const pendingAmount=BigInt(pending?.amount||'0');
   const available=calculatePayoutRequestAvailability(balance,pendingAmount);
   if(available<BigInt(req.body.amountIdr)){await client.query('ROLLBACK');return reply.code(409).send({error:'Insufficient unreserved owner earnings balance',availableMinor:available.toString(),pendingPayoutMinor:pendingAmount.toString()});}
-  const {rows}=await client.query("INSERT INTO marketplace_payout_requests(beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,idempotency_key) VALUES('owner',$1,$2,$3,'IDR',$4) RETURNING id,amount_minor,currency,status,requested_at",[req.user.id,destination.id,req.body.amountIdr,randomUUID()]);
+  const {rows}=await client.query("INSERT INTO marketplace_payout_requests(beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,idempotency_key) VALUES('owner',$1,$2,$3,'IDR',$4) RETURNING id,beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,status,requested_at",[req.user.id,destination.id,req.body.amountIdr,idempotencyKey]);
   await client.query('COMMIT');return reply.code(201).send(rows[0]);
- }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+ }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Payout request key conflict; retry with the same Idempotency-Key'});throw error;}finally{client.release();}
 });
 app.post('/api/v1/admin/owner-profiles/:id/review',{schema:{body:{type:'object',additionalProperties:false,required:['decision'],properties:{decision:{type:'string',enum:['verified','rejected']},note:{type:'string',maxLength:500}}}}},async(req,reply)=>{
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
