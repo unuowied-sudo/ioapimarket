@@ -22,5 +22,5 @@ test('ledger posting helper refuses unbalanced entries before writing',async()=>
  const client={query:async()=>({rows:[]})};
  await assert.rejects(()=>postBalancedTransaction(client,{idempotencyKey:'x',source:'manual_adjustment',description:'test',postings:[
   {accountId:'a',debit:100},{accountId:'b',credit:99}
- ]}),/equal debit and credit/);
+ ]}),/equal non-zero debit and credit/);
 });
