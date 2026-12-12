@@ -139,18 +139,19 @@ app.post('/api/v1/customers/orders',{schema:{body:{type:'object',additionalPrope
   if(pricing.model==='pay_as_you_go'){await client.query('ROLLBACK');return reply.code(409).send({error:'Pay-as-you-go checkout is not enabled yet; use a freemium or subscription plan'});}
   if(pricing.model==='freemium'&&Math.max(pricing.included_calls||0,pricing.free_calls||0)<=0){await client.query('ROLLBACK');return reply.code(409).send({error:'Freemium plan has no usable call quota'});}
   if(pricing.model==='subscription'&&(!pricing.billing_interval||Number(pricing.included_calls||0)<=0||BigInt(pricing.unit_amount_minor)<=0n||!['IDR','USD'].includes(pricing.currency))){await client.query('ROLLBACK');return reply.code(409).send({error:'Subscription pricing must include a positive price and call quota'});}
-  const existing=(await client.query("SELECT e.id,o.id AS order_id FROM api_purchase_entitlements e JOIN marketplace_orders o ON o.id=(SELECT oi.order_id FROM marketplace_order_items oi WHERE oi.id=e.order_item_id) WHERE e.customer_id=$1 AND e.listing_id=$2 AND e.status='active' AND o.status='paid' AND (e.expires_at IS NULL OR e.expires_at>now()) ORDER BY e.granted_at DESC LIMIT 1 FOR UPDATE OF e",[customer.id,listing.id])).rows[0];
-  if(existing){await client.query('ROLLBACK');return reply.code(409).send({error:'You already have an active entitlement for this API',entitlementId:existing.id,orderId:existing.order_id});}
   const amount=pricing.model==='freemium'?0n:BigInt(pricing.unit_amount_minor);
   const bps=Number.parseInt(process.env.MARKETPLACE_COMMISSION_BPS||'1500',10);
   let split;try{split=calculateRevenueSplit(amount,bps);}catch{await client.query('ROLLBACK');return reply.code(503).send({error:'Marketplace commission configuration is invalid'});}
   const requestHash=createHash('sha256').update([customer.id,listing.id,pricing.model,pricing.currency,String(amount),pricing.billing_interval||''].join('|')).digest('hex');
-  const duplicate=(await client.query("SELECT id,request_hash,status,currency,total_minor FROM marketplace_orders WHERE idempotency_key=$1",[req.body.idempotencyKey])).rows[0];
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('order-idempotency'),hashtext($1))",[req.body.idempotencyKey]);
+  const duplicate=(await client.query("SELECT id,request_hash,status,currency,total_minor FROM marketplace_orders WHERE idempotency_key=$1 FOR UPDATE",[req.body.idempotencyKey])).rows[0];
   if(duplicate){
    if(duplicate.request_hash!==requestHash){await client.query('ROLLBACK');return reply.code(409).send({error:'Idempotency key was already used for a different purchase'});}
    const ent=(await client.query("SELECT e.id,e.call_limit,e.calls_used,e.expires_at FROM api_purchase_entitlements e JOIN marketplace_order_items oi ON oi.id=e.order_item_id WHERE oi.order_id=$1",[duplicate.id])).rows[0]||null;
    await client.query('COMMIT');return {orderId:duplicate.id,status:duplicate.status,currency:duplicate.currency,totalMinor:duplicate.total_minor,entitlement:ent,duplicate:true};
   }
+  const existing=(await client.query("SELECT e.id,o.id AS order_id FROM api_purchase_entitlements e JOIN marketplace_orders o ON o.id=(SELECT oi.order_id FROM marketplace_order_items oi WHERE oi.id=e.order_item_id) WHERE e.customer_id=$1 AND e.listing_id=$2 AND e.status='active' AND o.status='paid' AND (e.expires_at IS NULL OR e.expires_at>now()) ORDER BY e.granted_at DESC LIMIT 1 FOR UPDATE OF e",[customer.id,listing.id])).rows[0];
+  if(existing){await client.query('ROLLBACK');return reply.code(409).send({error:'You already have an active entitlement for this API',entitlementId:existing.id,orderId:existing.order_id});}
   if(amount>0){
    await client.query("SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))",[customer.id,pricing.currency]);
    const balance=BigInt(await getBillingBalance(client,{type:'buyer_wallet',ownerRef:customer.id,currency:pricing.currency}));
