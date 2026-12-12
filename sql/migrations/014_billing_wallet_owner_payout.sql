@@ -117,4 +117,3 @@ CREATE TABLE IF NOT EXISTS marketplace_owner_profiles (
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now()
 );
-)
