@@ -34,7 +34,7 @@ await app.register(cors, { origin(origin, cb) { if (!origin || origins.includes(
 await app.register(rateLimit, { max: 120, timeWindow: '1 minute' });
 await app.register(fastifyStatic, { root: path.resolve(here, '../public'), prefix: '/' });
 
-const publicApiPaths = new Set(['/api/v1/auth/login','/api/v1/integrations/telegram/events','/api/v1/integrations/telegram/campaigns/claim','/api/v1/integrations/telegram/campaigns/result','/api/v1/storefront/categories','/api/v1/storefront/apis','/api/v1/storefront/apis/popular','/api/v1/customers/register','/api/v1/customers/login','/api/v1/customers/logout','/api/v1/customers/api-keys','/api/v1/customers/api-keys/revoke','/api/v1/integrations/gateway/usage','/api/v1/integrations/xendit/payment-sessions','/mcp/v1']);
+const publicApiPaths = new Set(['/api/v1/auth/login','/api/v1/integrations/telegram/events','/api/v1/integrations/telegram/campaigns/claim','/api/v1/integrations/telegram/campaigns/result','/api/v1/storefront/categories','/api/v1/storefront/apis','/api/v1/storefront/apis/popular','/api/v1/customers/register','/api/v1/customers/login','/api/v1/customers/logout','/api/v1/customers/api-keys','/api/v1/customers/api-keys/revoke','/api/v1/customers/wallet','/api/v1/customers/wallet/topups','/api/v1/integrations/gateway/usage','/api/v1/integrations/xendit/payment-sessions','/mcp/v1']);
 app.decorateRequest('user', null);
 app.addHook('onRequest', async (req,reply)=>{
  if(req.url==='/health'||!req.url.startsWith('/api/')||publicApiPaths.has(req.url.split('?')[0])||(req.method==='POST'&&/^\/api\/v1\/storefront\/apis\/[^/]+\/reviews$/.test(req.url.split('?')[0]))||(req.method==='GET'&&req.url.split('?')[0].startsWith('/api/v1/storefront/')))return;
@@ -157,8 +157,8 @@ app.post('/api/v1/customers/wallet/topups',{schema:{body:{type:'object',addition
   req.log.warn({status:response.status,code:provider?.error_code},'Xendit rejected wallet top-up session');
   return reply.code(502).send({error:'Could not create payment session'});
  }
- const {rows}=await pool.query("INSERT INTO marketplace_payment_intents(customer_id,provider,provider_reference,amount_minor,currency,status,checkout_url,expires_at) VALUES($1,'xendit',$2,$3,'IDR','pending',$4,$5) RETURNING id,amount_minor,currency,status,checkout_url,expires_at,created_at",
- [customer.id,provider.payment_session_id,req.body.amountIdr,provider.payment_link_url,provider.expires_at||null]);
+ const {rows}=await pool.query("INSERT INTO marketplace_payment_intents(customer_id,provider,provider_reference,merchant_reference,amount_minor,currency,status,checkout_url,expires_at) VALUES($1,'xendit',$2,$3,$4,'IDR','pending',$5,$6) RETURNING id,amount_minor,currency,status,checkout_url,expires_at,created_at",
+ [customer.id,provider.payment_session_id,referenceId,req.body.amountIdr,provider.payment_link_url,provider.expires_at||null]);
  return reply.code(201).send(rows[0]);
 });
 app.post('/api/v1/integrations/xendit/payment-sessions',async(req,reply)=>{
@@ -175,12 +175,12 @@ app.post('/api/v1/integrations/xendit/payment-sessions',async(req,reply)=>{
   await client.query('BEGIN');
   const intent=(await client.query("SELECT * FROM marketplace_payment_intents WHERE provider='xendit' AND provider_reference=$1 FOR UPDATE",[data.payment_session_id])).rows[0];
   if(!intent){await client.query('ROLLBACK');return reply.code(404).send({error:'Payment session not found'});}
-  if(data.reference_id!=='wallet-'+intent.id && intent.provider_reference!==data.payment_session_id){await client.query('ROLLBACK');return reply.code(400).send({error:'Payment reference mismatch'});}
+  if(data.reference_id!==intent.merchant_reference){await client.query('ROLLBACK');return reply.code(400).send({error:'Payment reference mismatch'});}
   if(data.amount!==Number(intent.amount_minor)||data.currency!==intent.currency||data.session_type!=='PAY'){await client.query('ROLLBACK');return reply.code(400).send({error:'Payment amount or currency mismatch'});}
   const event=await client.query("INSERT INTO marketplace_payment_webhook_events(provider,provider_event_id,payload_hash) VALUES('xendit',$1,$2) ON CONFLICT(provider,provider_event_id) DO NOTHING RETURNING id",[eventId,payloadHash]);
   if(!event.rowCount){
    const existing=(await client.query("SELECT payload_hash FROM marketplace_payment_webhook_events WHERE provider='xendit' AND provider_event_id=$1",[eventId])).rows[0];
-   if(existing?.payload_hash!==payloadHash){await client.query('ROLLBACK');return reply.code(409).send({error:'Conflicting duplicate payment event'});}
+   if(!existing){await client.query('ROLLBACK');return reply.code(409).send({error:'Payment event conflict'});}
    await client.query('COMMIT');return {success:true,duplicate:true};
   }
   if(body.event==='payment_session.expired'){
