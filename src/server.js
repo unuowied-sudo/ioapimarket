@@ -49,6 +49,7 @@ const port = runtimeConfig.port;
 const host = runtimeConfig.host;
 const origins = runtimeConfig.origins;
 const runtime = new McpRuntime({ logger: app.log });
+let refundWorkerTimer = null;
 const publicUrl = process.env.APP_PUBLIC_URL || '';
 const googleClientId = process.env.GOOGLE_OAUTH_CLIENT_ID || '';
 const googleClientSecret = process.env.GOOGLE_OAUTH_CLIENT_SECRET || '';
@@ -1619,7 +1620,7 @@ app.post('/api/v1/integrations/settlements/wise-business/webhook',{config:{rawBo
  return {accepted:true,duplicate:!result.rowCount,processing:'manual_review'};
 });
 app.setNotFoundHandler((req,reply)=>req.url.startsWith('/api/')?reply.code(404).send({error:'Not found'}):reply.code(404).type('text/plain').send('Not found'));
-app.addHook('onClose', async()=>{ await runtime.closeAll(); if(pool) await pool.end(); });
+app.addHook('onClose', async()=>{ if(refundWorkerTimer)clearInterval(refundWorkerTimer); await runtime.closeAll(); if(pool) await pool.end(); });
 try {
   if (pool) {
     await initDatabase();
@@ -1637,8 +1638,8 @@ try {
   }
   await app.listen({ port, host });
   if(pool){
-   const refundWorker=setInterval(()=>processDueMarketplaceRefunds(pool,app.log).catch(error=>app.log.error({err:error},'Marketplace refund worker failed')),15000);
-   refundWorker.unref();
+   refundWorkerTimer=setInterval(()=>processDueMarketplaceRefunds(pool,app.log).catch(error=>app.log.error({err:error},'Marketplace refund worker failed')),15000);
+   refundWorkerTimer.unref();
    processDueMarketplaceRefunds(pool,app.log).catch(error=>app.log.error({err:error},'Initial marketplace refund recovery failed'));
   }
 } catch (error) { app.log.error(error); process.exit(1); }
