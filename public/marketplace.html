@@ -137,6 +137,32 @@ html[data-theme="dark"] .portal-nav a:hover{background:#10231d;color:#6ee7b7}
 .google-signin-button{display:inline-flex;align-items:center;justify-content:center;gap:11px;min-height:44px;padding:10px 18px;background:#f1f3f4!important;color:#3c4043!important;border:1px solid #dadce0!important;border-radius:8px;font-weight:600;box-shadow:0 1px 2px rgba(60,64,67,.12);cursor:pointer}
 .google-signin-button:hover{background:#e8eaed!important;border-color:#c6c9cc!important}
 .google-mark{display:block;flex:0 0 19px}
+
+/* Compact combined marketplace and buyer overview */
+.marketplace-overview{padding:16px;margin:12px 0 18px}
+.snapshot-metrics{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-top:12px}
+.snapshot-metrics>div{min-width:0;padding:10px 12px;background:#fafafa;border:1px solid #ececf0;border-radius:9px}
+.snapshot-value{font-size:clamp(18px,2.4vw,27px);font-weight:750;letter-spacing:-.045em;overflow-wrap:anywhere;margin-top:3px}
+.snapshot-note{margin:12px 0 0}
+.buyer-summary{border-top:1px solid #e4e4e7;margin-top:14px;padding-top:13px}
+.buyer-summary-head{margin-bottom:10px}
+.buyer-summary-head button{padding:7px 10px}
+.buyer-history{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.buyer-history>div>strong{font-size:12px}
+.compact-stack{margin-top:7px;gap:6px}
+.compact-stack .review{padding:8px 10px;font-size:11px}
+.browse-heading{margin-top:18px}
+html[data-theme="dark"] .snapshot-metrics>div{background:#101014;border-color:#303036}
+html[data-theme="dark"] .buyer-summary{border-color:#303036}
+@media(max-width:760px){
+ .snapshot-metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .snapshot-metrics>div{padding:9px 10px}
+ .snapshot-metrics>.buyer-metric:last-child{grid-column:1/-1}
+ .buyer-history{grid-template-columns:1fr;gap:10px}
+ .marketplace-overview{padding:13px;margin:10px 0 15px}
+ .browse-heading{margin-top:15px}
+}
+
 </style>
 </head>
 <body>
@@ -144,23 +170,30 @@ html[data-theme="dark"] .portal-nav a:hover{background:#10231d;color:#6ee7b7}
 <main>
 <section class="hero">
  <div><div class="eyebrow">Developer API marketplace</div><h1>Discover APIs.<br>Build without limits.</h1><p class="muted">Browse reviewed APIs, compare pricing, explore usage popularity and read verified buyer reviews. Connect your purchase to your own API key or AI agent workflow.</p></div>
- <div class="panel"><div class="eyebrow">Marketplace snapshot</div><div class="row"><div><div class="muted small">Available APIs</div><div id="total-count" style="font-size:32px;font-weight:800">—</div></div><div><div class="muted small">Categories</div><div id="category-count" style="font-size:32px;font-weight:800">—</div></div></div><p class="muted small">Only approved and published listings appear here.</p></div>
+ <section class="panel marketplace-overview" id="snapshot-panel">
+  <div class="eyebrow">Marketplace snapshot</div>
+  <div class="snapshot-metrics">
+   <div><div class="muted small">Available APIs</div><div id="total-count" class="snapshot-value">—</div></div>
+   <div><div class="muted small">Categories</div><div id="category-count" class="snapshot-value">—</div></div>
+   <div class="buyer-metric"><div class="muted small">IDR wallet</div><div class="snapshot-value" id="wallet-idr">—</div></div>
+   <div class="buyer-metric"><div class="muted small">USD wallet</div><div class="snapshot-value" id="wallet-usd">—</div></div>
+   <div class="buyer-metric"><div class="muted small">Active API access</div><div class="snapshot-value" id="entitlement-count">—</div></div>
+  </div>
+  <p class="muted small snapshot-note">Only approved and published listings appear here.</p>
+  <div id="buyer-panel" class="buyer-summary hidden">
+   <div class="row buyer-summary-head"><div><strong>Buyer workspace</strong><div class="muted small" id="buyer-email"></div></div><button id="refresh-buyer" class="secondary">Refresh</button></div>
+   <div class="buyer-history">
+    <div><strong>Recent purchases</strong><div id="orders" class="stack compact-stack"></div></div>
+    <div><strong>Your API access</strong><div id="entitlements" class="stack compact-stack"></div></div>
+   </div>
+  </div>
+ </section>
 </section>
-<section class="panel" id="auth-panel">
+<section class="panel hidden" id="auth-panel">
  <div class="row"><strong>Buyer account</strong><span class="tag">Customer access</span></div>
  <div class="panel" style="margin-top:14px"><p class="muted small">Secure sign-in with your Google account. Buyer access is assigned automatically.</p><a href="/api/v1/auth/google/buyer/start"><button type="button" class="google-signin-button"><svg class="google-mark" aria-hidden="true" viewBox="0 0 48 48" width="19" height="19" focusable="false"><path fill="#4285F4" d="M43.6 24.5c0-1.4-.1-2.8-.4-4.1H24v7.8h11a9.4 9.4 0 0 1-4.1 6.2v5.1h6.6c3.9-3.6 6.1-8.8 6.1-15Z"/><path fill="#34A853" d="M24 44c5.5 0 10.1-1.8 13.5-4.9l-6.6-5.1c-1.8 1.2-4 1.9-6.9 1.9-5.3 0-9.8-3.6-11.4-8.4H5.8v5.3A20 20 0 0 0 24 44Z"/><path fill="#FBBC05" d="M12.6 27.5a12 12 0 0 1 0-7v-5.3H5.8a20 20 0 0 0 0 17.6l6.8-5.3Z"/><path fill="#EA4335" d="M24 12.1c3 0 5.7 1 7.8 3.1l5.8-5.8C34.1 6.1 29.5 4 24 4A20 20 0 0 0 5.8 15.2l6.8 5.3c1.6-4.8 6.1-8.4 11.4-8.4Z"/></svg><span>Continue with Google</span></button></a></div>
  </section>
-<section class="panel hidden" id="buyer-panel">
- <div class="row"><div><strong>Buyer workspace</strong><div class="muted small" id="buyer-email"></div></div><button id="refresh-buyer" class="secondary">Refresh wallet & orders</button></div>
- <div class="grid">
-  <div class="api-card"><div class="muted small">IDR wallet</div><div class="price" id="wallet-idr" style="font-size:25px">—</div></div>
-  <div class="api-card"><div class="muted small">USD wallet</div><div class="price" id="wallet-usd" style="font-size:25px">—</div></div>
-  <div class="api-card"><div class="muted small">Active API entitlements</div><div class="price" id="entitlement-count" style="font-size:25px">—</div></div>
- </div>
- <div class="row"><strong>Recent purchases</strong><span class="muted small">Wallet purchases are charged atomically.</span></div><div id="orders" class="stack"></div>
- <div class="row" style="margin-top:14px"><strong>Your API access</strong><span class="muted small">Create a buyer API key in your workspace.</span></div><div id="entitlements" class="stack"></div>
-</section>
-<div class="section-title"><div><div class="eyebrow">Explore</div><h2 style="margin:4px 0">Browse APIs</h2></div><span class="muted small">Search · Category · Popularity · Reviews</span></div>
+<div class="section-title browse-heading"><div><div class="eyebrow">Explore</div><h2 style="margin:4px 0">Browse APIs</h2></div><span class="muted small">Search · Category · Popularity · Reviews</span></div>
 <div class="filters"><input id="search" type="search" placeholder="Search APIs by name or description"><select id="category"><option value="">All categories</option></select><select id="sort"><option value="popular">Most popular</option><option value="rating">Top rated</option><option value="newest">Newest</option><option value="name">Name A–Z</option></select><button id="search-btn">Search</button></div>
 <div class="tabs"><button id="tab-browse" class="active">Browse all</button><button id="tab-popular" class="secondary">Most popular</button></div>
 <div id="api-grid" class="grid"><div class="empty">Loading marketplace…</div></div>
