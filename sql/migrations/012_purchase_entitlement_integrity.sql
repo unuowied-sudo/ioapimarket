@@ -2,6 +2,9 @@
 CREATE OR REPLACE FUNCTION enforce_api_purchase_entitlement() RETURNS trigger AS $$
 DECLARE item_listing uuid; item_order uuid; order_customer uuid; order_status text;
 BEGIN
+ IF TG_OP='UPDATE' AND NEW.customer_id=OLD.customer_id AND NEW.listing_id=OLD.listing_id AND NEW.order_item_id=OLD.order_item_id THEN
+   RETURN NEW;
+ END IF;
  SELECT listing_id,order_id INTO item_listing,item_order
  FROM marketplace_order_items WHERE id=NEW.order_item_id;
  IF item_listing IS NULL OR item_listing <> NEW.listing_id THEN
