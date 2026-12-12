@@ -132,3 +132,13 @@ Migration `015_xendit_wallet_topups.sql` adds a unique merchant reference to eac
 - Webhook event IDs are idempotent; ledger top-ups are posted as balanced debit/credit entries. Expired sessions do not credit wallets.
 
 This integration uses Xendit's hosted Payment Sessions (`POST /sessions`), not the legacy Invoice endpoint. It currently funds buyer wallets only; it does not yet purchase API listings, split seller/platform revenue, or execute owner bank payouts automatically. Test Mode and webhook delivery must be validated before enabling Live Mode.
+
+## PT Perorangan merchant and HMAC-protected payments
+
+The platform merchant profile is a **Perseroan Perorangan**, not an individual personal merchant. Store the legal company name, NIB, company NPWP, AHU registration number and registered business address. The owner account remains the human administrator. The verified payout bank account holder name must match the PT Perorangan legal name.
+
+The platform payment webhook integration uses timestamped HMAC-SHA256 over `timestamp + "." + exact raw HTTP request body`, sent as `X-Platform-Timestamp` and `X-Platform-Signature` (lowercase hexadecimal). The timestamp tolerance is five minutes; secrets must be at least 32 bytes and live in a secret manager. The endpoint is server-to-server only. Do not trust browser success redirects or client-side payment status.
+
+This HMAC contract is the platform's own integration contract. A payment provider's webhook must use its documented signature/token scheme in a dedicated adapter; do not assume every provider signs callbacks identically. For example, current Xendit Payment Status Callback uses `X-Callback-Signature` plus `X-Callback-Timestamp`, while its Payment Webhook Notification uses `x-callback-token`. Verify the exact product and merchant account configuration before enabling it. PT Perorangan onboarding eligibility is also provider-specific; confirm acceptance in writing before selecting a provider.
+
+The payment webhook endpoint is a verification boundary only at this stage. A provider adapter must additionally validate its business/merchant ID, payment reference, amount, currency and terminal payment state, persist event IDs idempotently, and only then post the balanced ledger transaction and activate buyer entitlements.
