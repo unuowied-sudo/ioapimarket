@@ -61,3 +61,14 @@ test('refund worker rolls back and schedules retry when ledger posting fails', a
   assert.equal(retry.params[0], 'usage-1');
   assert.equal(errors.length, 1);
 });
+
+
+test('stale charged calls with an unknown upstream outcome are escalated, never auto-refunded', async () => {
+  const pool = fakePool();
+  const result = await processDueMarketplaceRefunds(pool, { error() {} }, { limit: 1 });
+  const sweep = pool.calls.find(call => call.poolQuery && call.sql.includes("SET status='manual_review'"));
+  assert.ok(sweep, 'worker must sweep stale awaiting_result jobs');
+  assert.match(sweep.sql, /j\.created_at<now\(\)-interval '3 minutes'/);
+  assert.match(sweep.sql, /i\.usage_id=j\.usage_id AND i\.status='unknown'/);
+  assert.equal(result.processed, 0, 'unknown outcomes must not be automatically refunded');
+});
