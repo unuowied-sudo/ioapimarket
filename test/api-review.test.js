@@ -31,9 +31,16 @@ test('listing is conditional until live security evidence is reviewed', () => {
   assert.equal(result.findings.filter(item => item.severity === 'manual').length, 4);
 });
 
-test('listing passes only when all required fields and manual evidence are present', () => {
+test('developer-submitted evidence cannot self-approve a listing', () => {
   const evidence = { ssrfEgressTest: true, tlsVerification: true, upstreamAuthTest: true, healthCheckObserved: true };
   const result = reviewApiListing({ ...valid, evidence });
+  assert.equal(result.decision, 'conditional');
+  assert.equal(result.findings.filter(item => item.severity === 'manual').length, 4);
+});
+
+test('listing passes only when reviewer context supplies verified manual evidence', () => {
+  const evidence = { ssrfEgressTest: true, tlsVerification: true, upstreamAuthTest: true, healthCheckObserved: true };
+  const result = reviewApiListing(valid, evidence);
   assert.equal(result.decision, 'pass');
   assert.equal(result.findings.length, 0);
 });
