@@ -8,10 +8,10 @@ A developer profile contains legal/display name, technical notification email, s
 Supported developer payout destinations:
 - PayPal account
 - Wise recipient/account
-- USDT on BNB Smart Chain (BEP-20)
-- USDC on Solana
+- USDT on BNB Smart Chain (BEP-20), represented as its own payout provider (`usdt_bep20`)
+- USDC on Solana, represented as its own payout provider (`usdc_solana`)
 
-A payout destination is not a buyer checkout method. Buyer collection and developer payouts must use separate provider adapters, authorization scopes, webhook verification and ledgers. This foundation stores payout configuration only; it does not initiate transfers.
+All four payout providers are independent choices and may be registered simultaneously as separate destination records. A developer can keep distinct PayPal, Wise, USDT BEP-20 and USDC Solana destinations, each with its own verification and enabled/disabled status. A payout destination is not a buyer checkout method. Buyer collection and developer payouts must use separate provider adapters, authorization scopes, webhook verification and ledgers. This foundation stores payout configuration only; it does not initiate transfers.
 
 ## API / Skill listing
 A listing requires HTTPS base and health-check URLs, HTTP methods and paths represented by an OpenAPI document, input/output schemas, an optional Skill manifest, server-side upstream secret reference, rate limit, timeout, sample input/output, privacy declaration and pricing configuration.
