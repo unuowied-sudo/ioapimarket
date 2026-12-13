@@ -74,3 +74,18 @@ test('admin payout queues include owner and seller requests without exposing enc
  assert.match(queues,/marketplace_payout_destinations d LEFT JOIN marketplace_owner_profiles/);
  assert.match(queues,/LEFT JOIN developer_profiles dp ON d\.beneficiary_type='developer'/);
 });
+
+test('paid payout settlement revalidates owner and seller identity plus verified destination',()=>{
+ const settleStart=server.indexOf("app.post('/api/v1/admin/payouts/:id/settle'");
+ const settleEnd=server.indexOf("app.post('/api/v1/owner/settlement-accounts'",settleStart);
+ const settle=server.slice(settleStart,settleEnd);
+ assert.match(settle,/req\.body\.status==='paid'/);
+ assert.match(settle,/payout_kyc_status,merchant_verification_status FROM marketplace_owner_profiles WHERE owner_user_id=\$1 FOR UPDATE/);
+ assert.match(settle,/profile\.entity_type!=='perseroan_perorangan'/);
+ assert.match(settle,/profile\.payout_kyc_status!=='verified'/);
+ assert.match(settle,/beneficiary_type='owner' AND beneficiary_id=\$2 AND status='verified' FOR UPDATE/);
+ assert.match(settle,/FROM developer_profiles WHERE id=\$1 FOR UPDATE/);
+ assert.match(settle,/profile\.verification_status!=='verified'/);
+ assert.match(settle,/beneficiary_type='developer' AND beneficiary_id=\$2 AND status='verified' FOR UPDATE/);
+ assert.match(settle,/Unsupported payout beneficiary type/);
+});
