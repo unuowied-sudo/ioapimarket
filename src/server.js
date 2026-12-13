@@ -24,7 +24,7 @@ import { calculatePerformance, validateMetricInput } from './analytics/performan
 import { verifyBridgeSignature, validateTelegramBridgeEvent, payloadHash } from './integrations/telegram-bridge.js';
 import { validateClaimRequest, validatePublishResult, deriveClaimToken } from './integrations/telegram-dispatch.js';
 import { openApiTools, callOpenApiTool, validateBuyerToolArgs } from './marketplace/buyer-mcp.js';
-import { encryptBankAccount, bankAccountFingerprint, ensureBillingAccount, postBalancedTransaction, getBillingBalance, buildUsageLedgerPostings, calculatePayoutRequestAvailability, lockBillingAccounts, verifyXenditCallbackToken, validateXenditPaymentSessionEvent } from './marketplace/billing.js';
+import { encryptBankAccount, bankAccountFingerprint, ensureBillingAccount, postBalancedTransaction, getBillingBalance, buildUsageLedgerPostings, buildOwnerRevenueAllocationPostings, calculatePayoutRequestAvailability, lockBillingAccounts, verifyXenditCallbackToken, validateXenditPaymentSessionEvent } from './marketplace/billing.js';
 import { createPayPalOrder, capturePayPalOrder, verifyBep20Payment, verifySolanaPayment, uniqueStablecoinAmount } from './marketplace/alternative-payments.js';
 import { calculateRevenueSplit, subscriptionExpiry, decideUsageCharge } from './marketplace/purchases.js';
 import { processDueMarketplaceRefunds } from './marketplace/refunds.js';
@@ -593,14 +593,23 @@ app.post('/mcp/v1',async(req,reply)=>{
     const split=calculateRevenueSplit(charge,bps);
     const postings=buildUsageLedgerPostings({walletId,sellerId,platformId,amountMinor:charge.toString(),platformFeeMinor:split.platformFeeMinor,developerEarningMinor:split.developerEarningMinor,direction:'charge'});
     await postBalancedTransaction(reservation,{idempotencyKey:'marketplace-call:'+usageId,source:'marketplace_call_usage',description:'Marketplace paid Skill call '+tool.listingSlug,metadata:{listingId:tool.listingId,customerId:key.customer_id,toolName:name,chargeModel:ent.charge_model},postings});
-    chargeContext={amount:charge.toString(),walletId,sellerId,platformId,developerEarningMinor:split.developerEarningMinor,platformFeeMinor:split.platformFeeMinor,currency,usageId,entitlementId};
+    let ownerAccountId=null;
+    if(BigInt(split.platformFeeMinor)>0n){
+     const verifiedOwners=(await reservation.query("SELECT p.owner_user_id FROM marketplace_owner_profiles p JOIN admin_users u ON u.id=p.owner_user_id WHERE p.entity_type='perseroan_perorangan' AND p.merchant_verification_status='verified' AND u.role='owner' ORDER BY p.created_at ASC LIMIT 2")).rows;
+     if(verifiedOwners.length>1)throw new Error('More than one verified PT Perorangan owner profile; revenue allocation is ambiguous');
+     if(verifiedOwners.length===1){
+      ownerAccountId=await ensureBillingAccount(reservation,{type:'owner_payable',ownerRef:verifiedOwners[0].owner_user_id,currency,normalBalance:'credit'});
+      await postBalancedTransaction(reservation,{idempotencyKey:'owner-call-revenue:'+usageId,source:'manual_adjustment',description:'Allocate metered marketplace commission to verified PT Perorangan owner',metadata:{usageId,ownerId:verifiedOwners[0].owner_user_id,listingId:tool.listingId},postings:buildOwnerRevenueAllocationPostings({platformId,ownerPayableId:ownerAccountId,amountMinor:split.platformFeeMinor})});
+     }
+    }
+    chargeContext={amount:charge.toString(),walletId,sellerId,platformId,ownerAccountId,developerEarningMinor:split.developerEarningMinor,platformFeeMinor:split.platformFeeMinor,currency,usageId,entitlementId};
    }
    await reservation.query("UPDATE api_purchase_entitlements SET calls_used=calls_used+1 WHERE id=$1",[entitlementId]);
    await reservation.query("INSERT INTO marketplace_buyer_tool_usage(id,buyer_api_key_id,customer_id,listing_id,tool_name,outcome,duration_ms) VALUES($1,$2,$3,$4,$5,'pending',0)",[usageId,key.id,key.customer_id,tool.listingId,name]);
    await reservation.query("UPDATE marketplace_mcp_call_idempotency SET usage_id=$1,updated_at=now() WHERE id=$2",[usageId,idempotencyRecordId]);
    if(chargeContext)await reservation.query(
-    "INSERT INTO marketplace_call_refund_jobs(usage_id,entitlement_id,wallet_account_id,seller_account_id,platform_account_id,amount_minor,platform_fee_minor,developer_earning_minor,currency,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'awaiting_result')",
-    [usageId,entitlementId,chargeContext.walletId,chargeContext.sellerId,chargeContext.platformId,chargeContext.amount,chargeContext.platformFeeMinor,chargeContext.developerEarningMinor,chargeContext.currency]
+    "INSERT INTO marketplace_call_refund_jobs(usage_id,entitlement_id,wallet_account_id,seller_account_id,platform_account_id,owner_account_id,amount_minor,platform_fee_minor,developer_earning_minor,currency,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'awaiting_result')",
+    [usageId,entitlementId,chargeContext.walletId,chargeContext.sellerId,chargeContext.platformId,chargeContext.ownerAccountId,chargeContext.amount,chargeContext.platformFeeMinor,chargeContext.developerEarningMinor,chargeContext.currency]
    );
    await reservation.query('COMMIT');
   } catch(error){await reservation.query('ROLLBACK');throw error;} finally {reservation.release();}
