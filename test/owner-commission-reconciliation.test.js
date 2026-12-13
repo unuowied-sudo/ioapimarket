@@ -57,5 +57,5 @@ test('reconciliation writes an audit event in the same transaction and rolls bac
   assert.match(reconcile, /billing\.owner_commission_reconciled/);
   assert.match(reconcile, /await client\.query\('COMMIT'\)/);
   assert.match(reconcile, /await client\.query\('ROLLBACK'\)/);
-  assert.match(reconcile, /finally\\{client\\.release\\(\\);\\}/);
+  assert.match(reconcile, /finally\{client\.release\(\);\}/);
 });
