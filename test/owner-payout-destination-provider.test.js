@@ -7,6 +7,7 @@ const ownerHtml = await readFile(new URL('../public/owner.html', import.meta.url
 const ownerJs = await readFile(new URL('../public/owner.js', import.meta.url), 'utf8');
 const adminJs = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
 const migration = await readFile(new URL('../sql/migrations/014_billing_wallet_owner_payout.sql', import.meta.url), 'utf8');
+const railIntegrityMigration = await readFile(new URL('../sql/migrations/036_owner_payout_rail_integrity.sql', import.meta.url), 'utf8');
 const start = server.indexOf("app.post('/api/v1/owner/payout-destinations'");
 const end = server.indexOf("app.get('/api/v1/owner/finance'", start);
 const route = server.slice(start, end);
@@ -46,4 +47,14 @@ test('Owner UI exposes Wise Business as a manual payout rail and submits the sel
 test('Admin review identifies the payout rail and Wise Business is an allowed stored destination provider', () => {
   assert.match(adminJs, /esc\(item\.payout_provider\|\|'bank_transfer'\)/);
   assert.match(migration, /provider text NOT NULL CHECK\(provider IN \('bank_transfer','wise_business'\)\)/);
+});
+
+test('Owner payout rail schema prevents cross-network asset mismatches and plaintext destination exposure', () => {
+  assert.match(railIntegrityMigration, /provider='paypal_business'[\\s\\S]*destination_kind='paypal'[\\s\\S]*payout_currency='USD'/);
+  assert.match(railIntegrityMigration, /provider IN \\('usdt_trc20','usdt_bep20','usdc_solana'\\)/);
+  assert.match(railIntegrityMigration, /WHEN 'usdt_trc20' THEN 'TRC20'[\\s\\S]*WHEN 'usdt_bep20' THEN 'BEP20'[\\s\\S]*WHEN 'usdc_solana' THEN 'SOLANA'/);
+  assert.match(railIntegrityMigration, /payout_asset='USDT' AND payout_network IN \\('TRC20','BEP20'\\)/);
+  assert.match(railIntegrityMigration, /payout_asset='USDC' AND payout_network='SOLANA'/);
+  assert.match(railIntegrityMigration, /payout_identifier_ciphertext IS NOT NULL/);
+  assert.match(railIntegrityMigration, /account_fingerprint IS NOT NULL/);
 });
