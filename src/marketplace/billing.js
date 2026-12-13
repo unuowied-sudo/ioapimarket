@@ -40,6 +40,12 @@ export async function lockBillingAccounts(client,accountIds) {
  const ids=[...new Set(accountIds.map(String))].sort();
  await client.query("SELECT id FROM marketplace_billing_accounts WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE",[ids]);
 }
+function stableJson(value) {
+ if(Array.isArray(value))return '['+value.map(stableJson).join(',')+']';
+ if(value&&typeof value==='object')return '{'+Object.keys(value).sort().map(key=>JSON.stringify(key)+':'+stableJson(value[key])).join(',')+'}';
+ return JSON.stringify(value);
+}
+
 export async function postBalancedTransaction(client,{idempotencyKey,source,description,metadata={},createdBy=null,postings}) {
   if(!Array.isArray(postings)||postings.length<2)throw new Error('Ledger transaction requires at least two postings');
   for(const item of postings){
@@ -57,7 +63,7 @@ export async function postBalancedTransaction(client,{idempotencyKey,source,desc
    [idempotencyKey,source,description,JSON.stringify(metadata),createdBy]);
   if(!inserted.rows[0]){
    const found=await client.query(
-    "SELECT id,source,description FROM marketplace_ledger_transactions WHERE idempotency_key=$1",
+    "SELECT id,source,description,metadata FROM marketplace_ledger_transactions WHERE idempotency_key=$1",
     [idempotencyKey]
    );
    if(!found.rows[0])throw new Error('Idempotent ledger transaction could not be loaded');
@@ -76,7 +82,7 @@ export async function postBalancedTransaction(client,{idempotencyKey,source,desc
     credit:BigInt(item.credit||0).toString()
    })).sort((a,b)=>a.accountId.localeCompare(b.accountId));
    if(found.rows[0].source!==source||found.rows[0].description!==description||
-      JSON.stringify(actual)!==JSON.stringify(normalize(postings))){
+      JSON.stringify(actual)!==JSON.stringify(normalize(postings))||\n      stableJson(found.rows[0].metadata??{})!==stableJson(metadata??{})){
     throw new Error('Idempotency key was already used for a different ledger transaction');
    }
    return {id:found.rows[0].id,duplicate:true};
