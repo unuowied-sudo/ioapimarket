@@ -24,7 +24,7 @@ test('owner payout retries replay only an identical request owned by the same ow
 
 test('owner payout browser keeps the same key for retries and blocks duplicate clicks', () => {
   assert.match(owner, /localStorage\.getItem\(storageKey\)/);
-  assert.match(owner, /ioam-payout-retry:'\+String\(user\?\.id\|\|'owner'\)\+': '\+scope/);
+  assert.match(owner, /ioam-payout-retry:'\+String\(user\?\.id\|\|'owner'\)\+':'\+scope/);
   assert.match(owner, /payoutKey\(payload,'idr-bank'\)/);
   assert.match(owner, /payoutKey\(payload,'usd-alternative'\)/);
   assert.match(owner, /headers:\{'Idempotency-Key':key\}/);
