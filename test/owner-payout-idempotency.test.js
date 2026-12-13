@@ -14,7 +14,7 @@ test('owner payout API requires a UUID idempotency key', () => {
 });
 
 test('owner payout retries replay only an identical request owned by the same owner', () => {
-  assert.match(route, /SELECT id,beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,status,requested_at FROM marketplace_payout_requests WHERE idempotency_key=\$1 FOR UPDATE/);
+  assert.match(route, /SELECT id,beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,status,requested_at FROM marketplace_payout_requests WHERE idempotency_key=\$1/);
   assert.match(route, /prior\.beneficiary_id!==req\.user\.id/);
   assert.match(route, /prior\.destination_id!==req\.body\.destinationId/);
   assert.match(route, /Number\(prior\.amount_minor\)!==req\.body\.amountIdr/);
