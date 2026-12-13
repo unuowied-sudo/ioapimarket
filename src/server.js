@@ -479,8 +479,24 @@ app.get('/api/v1/admin/wallet-payment-holds',async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  if(req.user.role!=='admin')return reply.code(403).send({error:'Admin access required'});
  const items=(await pool.query("SELECT h.id,h.customer_id,c.email,h.payment_intent_id,h.provider,h.external_event_id,h.currency,h.amount_minor,h.reason,h.status,h.created_at FROM marketplace_wallet_payment_holds h JOIN marketplace_customers c ON c.id=h.customer_id WHERE h.status='active' ORDER BY h.created_at ASC LIMIT 200")).rows;
- const unlinkedEvents=(await pool.query("SELECT e.external_event_id,e.event_type,e.processing_status FROM marketplace_provider_webhook_events e WHERE e.provider='lemon_squeezy' AND e.processing_status='manual_review' AND e.event_type IN ('order_refunded','subscription_payment_refunded','dispute_created','dispute_resolved') AND NOT EXISTS(SELECT 1 FROM marketplace_wallet_payment_holds h WHERE h.provider=e.provider AND h.external_event_id=e.external_event_id) ORDER BY e.external_event_id ASC LIMIT 100")).rows;
+ const unlinkedEvents=(await pool.query("SELECT e.external_event_id,e.event_type,e.processing_status FROM marketplace_provider_webhook_events e WHERE e.provider='lemon_squeezy' AND e.processing_status='manual_review' AND e.event_type IN ('order_refunded','subscription_payment_refunded','dispute_created','dispute_resolved') AND NOT EXISTS(SELECT 1 FROM marketplace_wallet_payment_holds h WHERE h.provider=e.provider AND h.external_event_id=e.external_event_id) AND NOT EXISTS(SELECT 1 FROM marketplace_wallet_payment_exception_reviews r WHERE r.provider=e.provider AND r.external_event_id=e.external_event_id) ORDER BY e.external_event_id ASC LIMIT 100")).rows;
  return {items,unlinkedEvents};
+});
+app.post('/api/v1/admin/wallet-payment-exceptions/:eventId/resolve',{schema:{params:{type:'object',additionalProperties:false,required:['eventId'],properties:{eventId:{type:'string',minLength:1,maxLength:255}}},body:{type:'object',additionalProperties:false,required:['resolutionReference','resolutionNote'],properties:{resolutionReference:{type:'string',minLength:3,maxLength:500,pattern:'.*\\S.*'},resolutionNote:{type:'string',minLength:8,maxLength:1000,pattern:'.*\\S.*'}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Admin access required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const event=(await client.query("SELECT * FROM marketplace_provider_webhook_events WHERE provider='lemon_squeezy' AND external_event_id=$1 AND event_type IN ('order_refunded','subscription_payment_refunded','dispute_created','dispute_resolved') AND processing_status='manual_review' FOR UPDATE",[req.params.eventId])).rows[0];
+  if(!event){await client.query('ROLLBACK');return reply.code(404).send({error:'Unlinked provider exception not found or already resolved'});}
+  const hold=(await client.query("SELECT id FROM marketplace_wallet_payment_holds WHERE provider='lemon_squeezy' AND external_event_id=$1",[req.params.eventId])).rows[0];
+  if(hold){await client.query('ROLLBACK');return reply.code(409).send({error:'This provider event has a linked wallet hold; resolve the hold instead'});}
+  const inserted=await client.query("INSERT INTO marketplace_wallet_payment_exception_reviews(provider,external_event_id,event_type,resolution_reference,resolution_note,resolved_by) VALUES('lemon_squeezy',$1,$2,$3,$4,$5) ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[req.params.eventId,event.event_type,req.body.resolutionReference.trim(),req.body.resolutionNote.trim(),req.user.id]);
+  if(!inserted.rowCount){await client.query('ROLLBACK');return reply.code(409).send({error:'Provider exception has already been resolved'});}
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.wallet_payment_exception_resolved','provider_webhook_event',$2,$3::jsonb)",[req.user.id,req.params.eventId,JSON.stringify({provider:'lemon_squeezy',eventType:event.event_type,resolutionReference:req.body.resolutionReference.trim(),resolutionNote:req.body.resolutionNote.trim()})]);
+  await client.query('COMMIT');return {externalEventId:req.params.eventId,status:'resolved'};
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
 app.post('/api/v1/admin/wallet-payment-holds/:id/release',{schema:{params:{type:'object',additionalProperties:false,required:['id'],properties:{id:{type:'string',format:'uuid'}}},body:{type:'object',additionalProperties:false,required:['resolutionReference','resolutionNote'],properties:{resolutionReference:{type:'string',minLength:3,maxLength:500,pattern:'.*\\S.*'},resolutionNote:{type:'string',minLength:8,maxLength:1000,pattern:'.*\\S.*'}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
