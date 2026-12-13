@@ -96,3 +96,18 @@ test('ledger idempotency accepts an exact replay only',async()=>{
  });
  assert.deepEqual(result,{id:'ledger-existing',duplicate:true});
 });
+
+
+test('ledger postings reject negative, dual-sided, and missing-account entries',async()=>{
+ const client={query:async()=>({rows:[]})};
+ for(const posting of [
+  {accountId:'a',debit:-1,credit:0},
+  {accountId:'a',debit:1,credit:1},
+  {accountId:'',debit:1,credit:0}
+ ]){
+  await assert.rejects(()=>postBalancedTransaction(client,{
+   idempotencyKey:'invalid-posting',source:'manual_adjustment',description:'invalid',
+   postings:[posting,{accountId:'b',debit:0,credit:1}]
+  }),/Each ledger posting/);
+ }
+});
