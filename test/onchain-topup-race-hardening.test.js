@@ -13,7 +13,7 @@ test('on-chain EVM/TRON transaction references are normalized before verificatio
  assert.match(route,/verifyBep20Payment\(submittedTransactionReference/);
  assert.match(route,/transaction_reference=\$1/);
  assert.match(route,/\[locked\.id,locked\.payment_method,submittedTransactionReference/);
- assert.match(route,/update\(submittedTransactionReference\)/);
+ assert.match(route,/SET status='paid',transaction_reference=\$1/);
  assert.match(route,/verifySolanaPayment\(submittedTransactionReference/);
 });
 
