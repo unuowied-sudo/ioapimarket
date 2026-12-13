@@ -2092,7 +2092,12 @@ app.post('/api/v1/integrations/lemon-squeezy/buyer-webhook',{config:{rawBody:tru
     await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,'lemon_squeezy',$2,$3,'lemon_squeezy_webhook','pending') ON CONFLICT(provider,external_event_id) DO NOTHING",[linkedIntent.id,eventName+':'+resourceId,hash]);
     await client.query("INSERT INTO marketplace_wallet_payment_holds(customer_id,payment_intent_id,provider,external_event_id,currency,amount_minor,reason,status) VALUES($1,$2,'lemon_squeezy',$3,$4,$5,$6,'active') ON CONFLICT(provider,external_event_id) DO NOTHING",[linkedIntent.customer_id,linkedIntent.id,eventId,linkedIntent.wallet_currency||'USD',linkedIntent.amount_minor,eventName]);
    }
-   await client.query("INSERT INTO marketplace_provider_webhook_events(provider,external_event_id,event_type,payload_hash,signature_scheme,signature_valid,processing_status) VALUES('lemon_squeezy',$1,$2,$3,'hmac_sha256',true,'manual_review') ON CONFLICT(provider,external_event_id) DO NOTHING",[eventId,eventName,hash]);
+   const webhookInsert=await client.query("INSERT INTO marketplace_provider_webhook_events(provider,external_event_id,event_type,payload_hash,signature_scheme,signature_valid,processing_status) VALUES('lemon_squeezy',$1,$2,$3,'hmac_sha256',true,'manual_review') ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[eventId,eventName,hash]);
+   if(!webhookInsert.rowCount){
+    const priorWebhook=(await client.query("SELECT payload_hash,event_type FROM marketplace_provider_webhook_events WHERE provider='lemon_squeezy' AND external_event_id=$1 FOR UPDATE",[eventId])).rows[0];
+    const incoming=Buffer.from(hash,'hex'),stored=Buffer.from(priorWebhook?.payload_hash||'','hex');
+    if(!priorWebhook||priorWebhook.event_type!==eventName||incoming.length!==stored.length||!timingSafeEqual(incoming,stored)){await client.query('ROLLBACK');return reply.code(409).send({error:'Lemon Squeezy event identity was reused with a different payload'});}
+   }
    await client.query('COMMIT');return {accepted:true,processing:'manual_review'};
   }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
  }
