@@ -16,6 +16,7 @@ import { encryptMcpCredential, decryptMcpCredential } from './mcp/credentials.js
 import { validateRemoteEndpoint, validateSecretEnvName, assertPublicEndpoint } from './mcp/policy.js';
 import { hashPassword, verifyPassword, hashToken, createSessionToken } from './auth.js';
 import { bootstrapOwner } from './owner-bootstrap.js';
+import { parseCookies, trustedRequestOrigin } from './http/cookies.js';
 import { randomSecret, sha256, buildGoogleAuthorizationUrl, exchangeGoogleCode, verifyGoogleIdToken, safeEqualText } from './auth/google-oauth.js';
 import { PERMISSIONS, canReadMcpRegistry, canRequestTool, requiresHumanApproval, validateToolRequest } from './mcp/permissions.js';
 import { canEditCampaign, canReviewCampaign, canSubmitCampaign } from './campaigns/policy.js';
@@ -59,7 +60,6 @@ const ownerEmail = String(process.env.OWNER_EMAIL || '').trim().toLowerCase();
 const cookieSecure = publicUrl.startsWith('https://');
 const cookie = (name,value,{httpOnly=true,maxAge=2592000,sameSite='Lax'}={}) => name+'='+encodeURIComponent(value)+'; Path=/; Max-Age='+maxAge+'; SameSite='+sameSite+(httpOnly?'; HttpOnly':'')+(cookieSecure?'; Secure':'');
 const clearCookie = (name,{httpOnly=true,sameSite='Lax'}={}) => cookie(name,'',{httpOnly,maxAge:0,sameSite});
-const parseCookies = header => Object.fromEntries(String(header||'').split(';').map(x=>x.trim()).filter(Boolean).map(x=>{const i=x.indexOf('=');return i<0?['','']:[x.slice(0,i),decodeURIComponent(x.slice(i+1))]}).filter(x=>x[0]));
 const oauthRedirectUri = type => publicUrl.replace(/\/$/,'')+'/api/v1/auth/google/'+type+'/callback';
 const buyerCookieName='iom_buyer_session', sellerCookieName='iom_seller_session', csrfCookieName='iom_csrf';
 
@@ -87,7 +87,7 @@ app.addHook('preHandler',async(req,reply)=>{
  const cookies=parseCookies(req.headers.cookie),cookieSession=Boolean(cookies[buyerCookieName]||cookies[sellerCookieName]);
  if(req.method!=='GET' && cookieSession){
   const csrf=cookies[csrfCookieName],supplied=req.headers['x-csrf-token'];
-  if(!csrf||!safeEqualText(csrf,String(supplied||''))||(req.headers.origin&&req.headers.origin!==publicUrl))
+  if(!csrf||!safeEqualText(csrf,String(supplied||''))||!trustedRequestOrigin(req.headers.origin,publicUrl))
    return reply.code(403).send({error:'CSRF validation failed'});
  }
  if(!path.startsWith('/api/')||publicApiPaths.has(path)||path==='/api/v1/auth/me'||path==='/api/v1/auth/logout')return;
