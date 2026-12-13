@@ -19,6 +19,7 @@ export function getRuntimeConfig(env = process.env) {
     try { publicUrl = new URL(env.APP_PUBLIC_URL || ''); } catch { throw new Error('APP_PUBLIC_URL must be a valid HTTPS URL in production'); }
     if (publicUrl.protocol !== 'https:' || publicUrl.username || publicUrl.password || publicUrl.hash) throw new Error('APP_PUBLIC_URL must be a credential-free HTTPS URL in production');
     if (env.TRUST_PROXY === 'true') throw new Error('TRUST_PROXY=true is unsafe; configure a bounded TRUST_PROXY_HOPS value');
+    if (typeof env.OWNER_EMAIL !== 'string' || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(env.OWNER_EMAIL.trim())) throw new Error('OWNER_EMAIL must be a valid email address in production');
   }
-  return { production, port, host: env.HOST || (production ? '0.0.0.0' : '127.0.0.1'), origins, trustProxyHops };
+  return { production, ownerEmail: String(env.OWNER_EMAIL || '').trim().toLowerCase(), port, host: env.HOST || (production ? '0.0.0.0' : '127.0.0.1'), origins, trustProxyHops };
 }
