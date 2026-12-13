@@ -29,3 +29,11 @@ test('manual refund decision safely resolves unknown outcomes and retries exhaus
   assert.match(server, /status='pending'/);
   assert.match(server, /UPDATE api_purchase_entitlements SET calls_used=GREATEST\(calls_used-1,0\)/);
 });
+
+test('metered Skill commission is allocated to the verified owner and retained for exact refund reversal',()=>{
+ assert.match(server,/owner-call-revenue:\+usageId/);
+ assert.match(server,/buildOwnerRevenueAllocationPostings\(\{platformId,ownerPayableId:ownerAccountId,amountMinor:split\.platformFeeMinor\}\)/);
+ assert.match(server,/owner_account_id,amount_minor,platform_fee_minor/);
+ assert.match(refunds,/owner-call-revenue-refund:/);
+ assert.match(refunds,/direction: 'reverse'/);
+});
