@@ -11,7 +11,7 @@ test('TRON and EVM transaction hashes are canonicalized before duplicate lookup 
  assert.match(route,/\['usdt_trc20','usdt_bep20'\]\.includes\(intent\.payment_method\)\?String\(req\.body\.transactionReference\)\.toLowerCase\(\)/);
  assert.match(route,/transaction_reference=\$1",\[transactionReference\]/);
  assert.match(route,/transactionReference\},postings/);
- assert.match(route,/update marketplace_alt_payment_intents SET status='paid',transaction_reference=\$1[\s\S]*\[transactionReference,locked\.id\]/);
+ assert.match(route,/UPDATE marketplace_alt_payment_intents SET status='paid',transaction_reference=\\$1[\\s\\S]*\\[transactionReference,locked\\.id\\]/i);
 });
 
 test('on-chain wallet credit rechecks the same intent expiry under the row lock',()=>{
