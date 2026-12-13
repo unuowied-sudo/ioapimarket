@@ -1,5 +1,5 @@
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { assertPublicEndpoint } from './policy.js';
+import { createPinnedFetch } from './policy.js';
 
 export class McpRuntime {
   #connections = new Map();
@@ -57,10 +57,9 @@ export class McpRuntime {
   async #connect(id) {
     const item = this.#connections.get(id);
     if (!item) throw new Error('Connection not found');
-    // Resolve and reject non-public DNS answers before opening the outbound MCP connection.
-    // This is defense in depth only: deployment must also pin/inspect outbound traffic to
-    // prevent DNS rebinding between this lookup and the transport's subsequent resolution.
-    const safeEndpoint = await assertPublicEndpoint(item.endpoint, process.env.MCP_ALLOWED_HOSTS || '');
+    // Resolve once, reject every non-public answer, and pin the validated set
+    // into the actual TCP connector. TLS still validates against the URL hostname.
+    const pinned = await createPinnedFetch(item.endpoint, process.env.MCP_ALLOWED_HOSTS || '');
     await this.disconnect(id);
 
     const headers = new Headers();
@@ -71,9 +70,9 @@ export class McpRuntime {
       if (typeof secret !== 'string' || !secret.length) throw new Error('MCP server secret reference is not configured');
       headers.set('Authorization', `Bearer ${secret}`);
     }
-    const transport = new StreamableHTTPClientTransport(safeEndpoint, {
+    const transport = new StreamableHTTPClientTransport(pinned.url, {
       requestInit: { headers },
-      redirect: 'error'
+      fetch: pinned.fetch
     });
     const client = new Client(
       { name: 'ioapimarket', version: '0.2.0' },
@@ -83,7 +82,7 @@ export class McpRuntime {
       await client.connect(transport);
       const discovered = await client.listTools();
       const tools = Array.isArray(discovered.tools) ? discovered.tools : [];
-      this.#sessions.set(id, { client, transport });
+      this.#sessions.set(id, { client, transport, closePinned: pinned.close });
       item.tools = tools.map(tool => ({
         name: tool.name, description: tool.description || '', inputSchema: tool.inputSchema || {}
       }));
@@ -93,6 +92,7 @@ export class McpRuntime {
       return { connection: this.#public(item), tools: this.getTools(id) };
     } catch (error) {
       await client.close().catch(() => {});
+      await pinned.close().catch(() => {});
       item.status = 'error';
       item.enabled = false;
       item.lastErrorAt = new Date().toISOString();
@@ -127,6 +127,7 @@ export class McpRuntime {
     if (!item) return false;
     if (session) {
       await session.client.close().catch(error => this.#logger.warn({ err: error }, 'MCP close failed'));
+      await session.closePinned?.().catch(error => this.#logger.warn({ err: error }, 'MCP pinned dispatcher close failed'));
       this.#sessions.delete(id);
     }
     item.status = 'disconnected';
