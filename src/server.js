@@ -1550,7 +1550,7 @@ app.post('/api/v1/owner/payouts',{schema:{body:{type:'object',additionalProperti
   const destination=(await client.query("SELECT id FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='owner' AND beneficiary_id=$2 AND status='verified' FOR UPDATE",[req.body.destinationId,req.user.id])).rows[0];
   if(!destination){await client.query('ROLLBACK');return reply.code(400).send({error:'Verified owner bank destination required'});}
   const balance=BigInt(await getBillingBalance(client,{type:'owner_payable',ownerRef:req.user.id,currency:'IDR'}));
-  const pending=(await client.query("SELECT COALESCE(sum(amount_minor),0)::text AS amount FROM marketplace_payout_requests WHERE beneficiary_type='owner' AND beneficiary_id=$1 AND currency='IDR' AND status='requested'",[req.user.id])).rows[0];
+  const pending=(await client.query("SELECT COALESCE(sum(amount_minor),0)::text AS amount FROM marketplace_payout_requests WHERE beneficiary_type='owner' AND beneficiary_id=$1 AND currency='IDR' AND status IN ('requested','approved','processing')",[req.user.id])).rows[0];
   const pendingAmount=BigInt(pending?.amount||'0');
   const available=calculatePayoutRequestAvailability(balance,pendingAmount);
   if(available<BigInt(req.body.amountIdr)){await client.query('ROLLBACK');return reply.code(409).send({error:'Insufficient unreserved owner earnings balance',availableMinor:available.toString(),pendingPayoutMinor:pendingAmount.toString()});}
@@ -1601,7 +1601,7 @@ app.post('/api/v1/publisher/payouts',{schema:{body:{type:'object',additionalProp
   if(!destination){await client.query('ROLLBACK');return reply.code(400).send({error:'Verified seller bank destination required'});}
   await client.query("SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))",['developer',profile.id]);
   const balance=BigInt(await getBillingBalance(client,{type:'seller_payable',ownerRef:profile.id,currency:'IDR'}));
-  const pending=(await client.query("SELECT COALESCE(sum(amount_minor),0)::text AS amount FROM marketplace_payout_requests WHERE beneficiary_type='developer' AND beneficiary_id=$1 AND currency='IDR' AND status='requested'",[profile.id])).rows[0];
+  const pending=(await client.query("SELECT COALESCE(sum(amount_minor),0)::text AS amount FROM marketplace_payout_requests WHERE beneficiary_type='developer' AND beneficiary_id=$1 AND currency='IDR' AND status IN ('requested','approved','processing')",[profile.id])).rows[0];
   const pendingAmount=BigInt(pending?.amount||'0'),available=calculatePayoutRequestAvailability(balance,pendingAmount);
   if(available<BigInt(req.body.amountIdr)){await client.query('ROLLBACK');return reply.code(409).send({error:'Insufficient unreserved seller earnings balance',availableMinor:available.toString(),pendingPayoutMinor:pendingAmount.toString()});}
   const {rows}=await client.query("INSERT INTO marketplace_payout_requests(beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,idempotency_key) VALUES('developer',$1,$2,$3,'IDR',$4) RETURNING id,beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,status,requested_at",[profile.id,destination.id,req.body.amountIdr,idempotencyKey]);
