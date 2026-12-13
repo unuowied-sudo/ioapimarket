@@ -46,7 +46,7 @@ test('BEP20 payout requires BSC mainnet, exact receipt and minimum confirmations
   assert.deepEqual(calls, ['eth_chainId', 'eth_getTransactionReceipt', 'eth_blockNumber']);
 });
 
-test('BEP20 payout rejects wrong chain and insufficient confirmations', async () => {
+test('BEP20 payout rejects a wrong chain before inspecting receipts', async () => {
   const hash = '0x' + 'b'.repeat(64);
   globalThis.fetch = async (_url, options) => {
     const request = JSON.parse(options.body);
