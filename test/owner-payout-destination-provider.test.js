@@ -68,3 +68,23 @@ test('Owner payout rail schema prevents cross-network asset mismatches and plain
   assert.ok(railIntegrityMigration.includes("payout_identifier_ciphertext IS NOT NULL"));
   assert.ok(railIntegrityMigration.includes("account_fingerprint IS NOT NULL"));
 });
+
+test('Admin destination reveal decrypts the correct owner rail only after independent approval',()=>{
+ const revealStart=server.indexOf("app.post('/api/v1/admin/payouts/:id/reveal-destination'");
+ const revealEnd=server.indexOf("app.get('/api/v1/admin/payout-destinations'",revealStart);
+ const reveal=server.slice(revealStart,revealEnd);
+ assert.match(reveal,/payout\.reviewed_by===req\.user\.id/);
+ assert.match(reveal,/destination\.destination_kind==='bank'/);
+ assert.match(reveal,/decryptPayoutIdentifier\(destination\.payout_identifier_ciphertext\)/);
+ assert.match(reveal,/Cache-Control','no-store, private/);
+ assert.match(reveal,/destinationKind:destination\.destination_kind/);
+ assert.doesNotMatch(reveal,/SELECT .*payout_identifier_ciphertext.*FROM marketplace_payout_destinations.*RETURNING/i);
+});
+
+test('Crypto payouts cannot be marked paid without independent on-chain verification',()=>{
+ const settleStart=server.indexOf("app.post('/api/v1/admin/payouts/:id/settle'");
+ const settleEnd=server.indexOf("app.post('/api/v1/owner/settlement-accounts'",settleStart);
+ const settle=server.slice(settleStart,settleEnd);
+ assert.ok(settle.indexOf("if(payout.payout_asset)")>settle.indexOf("const payout="));
+ assert.match(settle,/Crypto payout settlement is blocked until independent on-chain verification is enabled/);
+});
