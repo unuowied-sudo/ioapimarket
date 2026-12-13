@@ -147,6 +147,8 @@ test('alternative USD payout requests reserve only verified PayPal or signed cry
  assert.match(route,/wallet_signature/);
  assert.match(route,/amountMinorToTokenUnits/);
  assert.match(route,/payout_amount_units/);
+ assert.match(route,/cryptoPayoutRailConfigReady/);
+ assert.match(route,/not configured with a mainnet RPC and treasury wallet yet/);
  assert.ok(route.includes("usdt_bep20:{asset:'USDT',network:'BEP20',decimals:18}"));
  assert.ok(route.includes("usdt_trc20:{asset:'USDT',network:'TRC20',decimals:6}"));
  assert.ok(route.includes("usdc_solana:{asset:'USDC',network:'SOLANA',decimals:6}"));
@@ -158,6 +160,7 @@ test('admin approval validates exact alternative payout provider, asset, network
  const route=server.slice(start,end);
  assert.match(route,/paypalOk/);
  assert.match(route,/cryptoOk/);
+ assert.match(route,/cryptoPayoutRailConfigReady\(destination\.provider\)/);
  assert.ok(route.includes('payout.payout_asset===cryptoExpected[0]'));
  assert.ok(route.includes("destination.ownership_proof_method==='wallet_signature'"));
 });
