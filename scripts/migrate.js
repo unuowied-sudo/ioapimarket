@@ -89,7 +89,7 @@ try {
       const existing = byVersion.get(migration.version);
       if (existing) {
         if (existing.name !== migration.name || existing.checksum.trim() !== migration.checksum) {
-          throw new Error('Applied migration was modified: ' + migration.name + '. Restore the original file and add a new forward migration.');
+          throw new Error('Applied migration was modified: ' + migration.name + '. Stored checksum=' + existing.checksum.trim() + '; repository checksum=' + migration.checksum + '. Restore the original file and add a new forward migration.');
         }
         console.log('APPLIED ' + migration.name);
         continue;
