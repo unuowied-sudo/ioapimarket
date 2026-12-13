@@ -24,9 +24,10 @@ test('every metered or unbilled usage record retains the exact entitlement for s
 const usageBackfill = await readFile(new URL('../sql/migrations/041_backfill_marketplace_usage_entitlements.sql', import.meta.url), 'utf8');
 
 test('historical usage entitlement backfill uses authoritative billing links and leaves ambiguous free-call history untouched', () => {
-  assert.match(usageBackfill, /SET entitlement_id=j\\.entitlement_id/);
-  assert.match(usageBackfill, /HAVING COUNT\\(e\\.id\\)=1/);
-  assert.match(usageBackfill, /e\\.granted_at<=u\\.occurred_at/);
-  assert.match(usageBackfill, /e\\.expires_at>u\\.occurred_at/);
-  assert.match(usageBackfill, /NOT EXISTS \\(SELECT 1 FROM marketplace_call_refund_jobs/);
+  assert.ok(usageBackfill.includes('SET entitlement_id=j.entitlement_id'));
+  assert.ok(usageBackfill.includes('HAVING COUNT(e.id)=1'));
+  assert.ok(usageBackfill.includes('e.granted_at<=u.occurred_at'));
+  assert.ok(usageBackfill.includes('e.expires_at>u.occurred_at'));
+  assert.ok(usageBackfill.includes('NOT EXISTS (SELECT 1 FROM marketplace_call_refund_jobs'));
+  assert.ok(usageBackfill.includes('(ARRAY_AGG(e.id))[1] AS entitlement_id'));
 });
