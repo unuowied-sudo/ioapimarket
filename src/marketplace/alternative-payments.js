@@ -88,3 +88,41 @@ export function uniqueStablecoinAmount(amountMinor,decimals) {
  const whole=units/10n**BigInt(decimals),fraction=(units%10n**BigInt(decimals)).toString().padStart(decimals,'0');
  return {units:units.toString(),display:whole.toString()+'.'+fraction};
 }
+
+const TRON_B58='123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+function tronAddressHex(address) {
+ if(typeof address!=='string')return null;
+ if(/^41[0-9a-f]{40}$/i.test(address))return address.slice(2).toLowerCase();
+ if(!/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(address))return null;
+ let n=0n;for(const ch of address){const v=TRON_B58.indexOf(ch);if(v<0)return null;n=n*58n+BigInt(v);}
+ let hex=n.toString(16).padStart(50,'0');
+ const bytes=Buffer.from(hex,'hex');if(bytes.length!==25)return null;
+ const payload=bytes.subarray(0,21),checksum=bytes.subarray(21);
+ const expected=createHash('sha256').update(createHash('sha256').update(payload).digest()).digest().subarray(0,4);
+ if(!checksum.equals(expected)||payload[0]!==0x41)return null;
+ return payload.subarray(1).toString('hex');
+}
+export function verifyTrc20Receipt(info,{contractAddress,recipientAddress,expectedUnits}) {
+ const contract=tronAddressHex(contractAddress),recipient=tronAddressHex(recipientAddress);
+ if(!info||info.receipt?.result!=='SUCCESS'||!contract||!recipient)return false;
+ let total=0n;
+ for(const log of info.log||[]) {
+  const logAddress=String(log.address||'').replace(/^41/i,'').toLowerCase();
+  if(logAddress!==contract||String(log.topics?.[0]||'').toLowerCase()!==TRANSFER_TOPIC)continue;
+  if(String(log.topics?.[2]||'').slice(-40).toLowerCase()!==recipient)continue;
+  const data=String(log.data||'');
+  if(!/^[0-9a-f]{64}$/i.test(data))continue;
+  total+=BigInt('0x'+data);
+ }
+ return total===BigInt(expectedUnits);
+}
+export async function verifyTrc20Payment(txHash,{apiUrl,contractAddress,recipientAddress,expectedUnits}) {
+ if(typeof txHash!=='string'||!/^[0-9a-f]{64}$/i.test(txHash))return {verified:false,reason:'invalid_transaction_hash'};
+ if(!apiUrl||!/^https:\\/\\//i.test(apiUrl))throw new Error('A public HTTPS TRON API URL must be configured');
+ const response=await fetch(apiUrl.replace(/\\/$/,'')+'/walletsolidity/gettransactioninfobyid',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({value:txHash}),signal:AbortSignal.timeout(12000)});
+ if(!response.ok)throw new Error('TRON solidified transaction lookup failed');
+ const info=await response.json();
+ if(!info||!info.id)return {verified:false,reason:'not_solidified_or_not_found'};
+ if(!verifyTrc20Receipt(info,{contractAddress,recipientAddress,expectedUnits}))return {verified:false,reason:'transfer_mismatch'};
+ return {verified:true,blockNumber:info.blockNumber};
+}
