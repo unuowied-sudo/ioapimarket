@@ -2055,6 +2055,8 @@ app.post('/api/v1/admin/settlement-records',{schema:{body:{type:'object',additio
 });
 app.post('/api/v1/admin/settlement-records/:id/reconcile',{schema:{body:{type:'object',additionalProperties:false,required:['bankStatementReference'],properties:{bankStatementReference:{type:'string',minLength:3,maxLength:200},settledAt:{type:'string',format:'date-time'}}}}},async(req,reply)=>{
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin reconciliation required'});
+ const bankReference=req.body.bankStatementReference.trim();
+ if(bankReference.length<3)return reply.code(400).send({error:'A non-empty bank statement line reference is required'});
  const client=await pool.connect();
  try{
   await client.query('BEGIN');
@@ -2066,8 +2068,8 @@ app.post('/api/v1/admin/settlement-records/:id/reconcile',{schema:{body:{type:'o
   const receivable=BigInt(await getBillingBalance(client,{type:'settlement_receivable',ownerRef:record.owner_user_id,currency:record.currency}));
   if(receivable<BigInt(record.net_amount_minor)){await client.query('ROLLBACK');return reply.code(409).send({error:'Insufficient recorded provider receivable; do not reconcile funds that have not been recognized'});}
   await postBalancedTransaction(client,{idempotencyKey:'settlement-reconciled:'+record.id,source:'manual_adjustment',description:'Provider payout reconciled to PT bank account',metadata:{provider:record.provider,externalPayoutReference:record.external_payout_reference,bankStatementReference:req.body.bankStatementReference},createdBy:req.user.id,postings:[{accountId:bankId,debit:record.net_amount_minor},{accountId:receivableId,credit:record.net_amount_minor}]});
-  await client.query("UPDATE marketplace_owner_settlement_records SET status='reconciled',bank_statement_reference=$1,settled_at=$2,updated_at=now() WHERE id=$3",[req.body.bankStatementReference,req.body.settledAt||new Date().toISOString(),record.id]);
-  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.settlement_reconciled','owner_settlement_record',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({bankStatementReference:req.body.bankStatementReference})]);
+  await client.query("UPDATE marketplace_owner_settlement_records SET status='reconciled',bank_statement_reference=$1,settled_at=$2,updated_at=now() WHERE id=$3",[bankReference,req.body.settledAt||new Date().toISOString(),record.id]);
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.settlement_reconciled','owner_settlement_record',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({bankStatementReference:bankReference})]);
   await client.query('COMMIT');return {id:record.id,status:'reconciled'};
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
