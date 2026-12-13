@@ -124,8 +124,8 @@ test('crypto owner destination requires a fresh signed wallet challenge before a
  const proof=server.slice(proofStart,financeStart);
  assert.match(challenge,/ownership_challenge_hash/);
  assert.match(challenge,/ownership_challenge_expires_at/);
- assert.match(challenge,/10\\*60\\*1000/);
- assert.match(proof,/safeEqualText\\(sha256\\(req\\.body\\.message\\)/);
+ assert.ok(challenge.includes('10*60*1000'));
+ assert.ok(proof.includes('safeEqualText(sha256(req.body.message)'));
  assert.match(proof,/verifyOwnerPayoutWalletSignature/);
  assert.match(proof,/ownership_proof_method='wallet_signature'/);
  assert.match(proof,/ownership_challenge_hash=NULL/);
@@ -143,9 +143,9 @@ test('alternative USD payout requests reserve only verified PayPal or signed cry
  assert.match(route,/wallet_signature/);
  assert.match(route,/amountMinorToTokenUnits/);
  assert.match(route,/payout_amount_units/);
- assert.match(route,/usdt_bep20:\\{asset:'USDT',network:'BEP20',decimals:18\\}/);
- assert.match(route,/usdt_trc20:\\{asset:'USDT',network:'TRC20',decimals:6\\}/);
- assert.match(route,/usdc_solana:\\{asset:'USDC',network:'SOLANA',decimals:6\\}/);
+ assert.ok(route.includes("usdt_bep20:{asset:'USDT',network:'BEP20',decimals:18}"));
+ assert.ok(route.includes("usdt_trc20:{asset:'USDT',network:'TRC20',decimals:6}"));
+ assert.ok(route.includes("usdc_solana:{asset:'USDC',network:'SOLANA',decimals:6}"));
 });
 
 test('admin approval validates exact alternative payout provider, asset, network and USD currency',()=>{
