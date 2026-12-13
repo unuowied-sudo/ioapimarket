@@ -13,7 +13,8 @@ $('servers').querySelectorAll('[data-test]').forEach(b=>b.onclick=async()=>{try{
 function payoutRetryStorageKey(){return 'ioam-seller-payout-retry:'+String(user?.id||'seller');}
 function renderSellerFinance(data){
  const p=data.profile;$('seller-balance').textContent=money(data.availableBalanceMinor||0,'IDR');
- $('seller-verification').textContent='Verification: '+(p?.verification_status||'profile required');\n $('seller-balance-currencies').textContent=Object.entries(data.balances||{}).filter(([currency])=>currency!=='IDR').map(([currency,value])=>currency+' '+money(value,currency)).join(' · ')||'No other currency balances';
+ $('seller-verification').textContent='Verification: '+(p?.verification_status||'profile required');
+ $('seller-balance-currencies').textContent=Object.entries(data.balances||{}).filter(([currency])=>currency!=='IDR').map(([currency,value])=>currency+' '+money(value,currency)).join(' · ')||'No other currency balances';
  const destinations=Array.isArray(data.destinations)?data.destinations:[];
  $('seller-destinations').innerHTML=destinations.length?destinations.map(x=>'<article class="item"><div class="row"><strong>'+esc(x.bank_code)+' ···· '+esc(x.account_last4)+'</strong><span class="pill '+(x.status==='verified'?'good':'warn')+'">'+esc(x.status)+'</span></div><p class="muted small">'+esc(x.account_name)+'</p></article>').join(''):'<p class="muted small">No bank destination added yet.</p>';
  const select=$('seller-payout-destination'),previous=select.value;
