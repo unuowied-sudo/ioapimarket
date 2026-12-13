@@ -281,7 +281,7 @@
         try{
           const details=await api('/api/v1/admin/payouts/'+encodeURIComponent(id)+'/reveal-destination',{method:'POST',body:JSON.stringify({})});
           const panel=$('payout-review-items').querySelector('[data-payout-details="'+CSS.escape(id)+'"]');
-          if(panel){panel.textContent='Provider: '+details.provider+'\nDestination type: '+details.destinationKind+'\nBank / routing code: '+(details.bankCode||'—')+'\nAccount holder: '+(details.accountName||'—')+'\nAccount number: '+(details.accountNumber||'—')+'\nPayPal / wallet destination: '+(details.payoutIdentifier||'—')+'\nAsset / network: '+(details.payoutAsset||'—')+' / '+(details.payoutNetwork||'—')+'\nAmount: '+details.amountMinor+' '+details.currency+'\n\nSensitive details. Use only for this approved transfer.';panel.hidden=false;}
+          if(panel){panel.textContent='Provider: '+details.provider+'\nDestination type: '+details.destinationKind+'\nBank / routing code: '+(details.bankCode||'—')+'\nAccount holder: '+(details.accountName||'—')+'\nAccount number: '+(details.accountNumber||'—')+'\nPayPal / wallet destination: '+(details.payoutIdentifier||'—')+'\nAsset / network: '+(details.payoutAsset||'—')+' / '+(details.payoutNetwork||'—')+'\nExact token amount (raw units): '+(details.payoutAmountUnits||'—')+'\nAmount: '+details.amountMinor+' '+details.currency+'\n\nSensitive details. Use only for this approved transfer.';panel.hidden=false;}
           $('message').textContent='Destination details revealed and audit-logged. Complete the transfer in the provider portal, then record its reference and evidence.';
         }catch(error){$('message').textContent=error.message;button.disabled=false;}
         return;
