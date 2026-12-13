@@ -1,4 +1,4 @@
-import { buildUsageLedgerPostings, postBalancedTransaction } from './billing.js';
+import { buildUsageLedgerPostings, buildOwnerRevenueAllocationPostings, postBalancedTransaction } from './billing.js';
 
 let localRun = false;
 
@@ -42,6 +42,20 @@ export async function processDueMarketplaceRefunds(pool, logger, { limit = 20 } 
           metadata: { usageId: job.usage_id, recovery: true },
           postings
         });
+        if (job.owner_account_id) {
+          await postBalancedTransaction(client, {
+            idempotencyKey: 'owner-call-revenue-refund:' + job.usage_id,
+            source: 'marketplace_call_refund',
+            description: 'Reverse owner commission for refunded marketplace Skill call',
+            metadata: { usageId: job.usage_id, recovery: true, ownerAllocationReversed: true },
+            postings: buildOwnerRevenueAllocationPostings({
+              platformId: job.platform_account_id,
+              ownerPayableId: job.owner_account_id,
+              amountMinor: String(job.platform_fee_minor),
+              direction: 'reverse'
+            })
+          });
+        }
         await client.query(
           "UPDATE marketplace_call_refund_jobs SET status='completed',updated_at=now(),last_error=NULL WHERE usage_id=$1 AND status='pending'",
           [job.usage_id]
