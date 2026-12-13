@@ -118,6 +118,15 @@ export function validateOpenApiToolArgs(tool,args={}) {
  return error?{ok:false,error}:{ok:true};
 }
 
+export function validateBuyerToolArgs(tool,args={}) {
+ if(!args||typeof args!=='object'||Array.isArray(args))return {ok:false,error:'Tool arguments must be an object'};
+ // Remote MCP schemas are authored by the upstream server and may use JSON Schema
+ // keywords beyond the intentionally bounded OpenAPI validator. The generic request
+ // guard still enforces JSON serializability, size, depth and credential-key rules.
+ if(tool?.remoteConnectionId)return {ok:true};
+ return validateOpenApiToolArgs(tool,args);
+}
+
 export async function callOpenApiTool(listing, tool, args = {}) {
   const safeBase = await assertPublicEndpoint(listing.base_url, process.env.MARKETPLACE_UPSTREAM_ALLOWED_HOSTS || '');
   const path = tool.path.replace(/\{([^}]+)\}/g, (_, key) => {
