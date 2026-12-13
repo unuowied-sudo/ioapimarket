@@ -76,3 +76,10 @@ test('operator and viewer cannot review campaigns or manage channel authorizatio
   assert.notEqual(roleAccessDenial({role,method:'PUT',path:'/api/v1/marketing/channels/123'}),null);
  }
 });
+
+test('seller finance and payout resources remain seller-only',()=>{
+ for(const path of ['/api/v1/publisher/finance','/api/v1/publisher/payout-destinations','/api/v1/publisher/payouts']){
+  assert.equal(roleAccessDenial({role:'seller',method:'GET',path}),null);
+  for(const role of ['owner','admin','operator','viewer','buyer',undefined])assert.equal(roleAccessDenial({role,method:'GET',path}),'Seller role required');
+ }
+});
