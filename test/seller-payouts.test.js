@@ -141,7 +141,7 @@ test('admin cannot disable a payout destination while a payout is active',()=>{
  const end=server.indexOf("app.post('/api/v1/admin/payouts/:id/review'",start);
  const route=server.slice(start,end);
  assert.match(route,/req\.body\.decision==='disabled'/);
- assert.match(route,/marketplace_payout_requests WHERE destination_id=\$1 AND status IN \('requested','approved','processing'\)/);
+ assert.match(route,/marketplace_payout_requests WHERE destination_id=\\$1 AND status IN \\('requested','approved','processing','reconciliation_hold'\\)/);
  assert.match(route,/Payout destination cannot be disabled while an associated payout is active/);
  assert.ok(route.indexOf("activePayout")<route.indexOf("UPDATE marketplace_payout_destinations"));
 });
