@@ -61,5 +61,5 @@ test('MCP replay response remains in scope after the database transaction',()=>{
  assert.match(transactionBlock,/let replayResponse;\s*try\{/);
  assert.match(transactionBlock,/replayResponse=outcome==='unknown'/);
  assert.doesNotMatch(transactionBlock,/const replayResponse=/);
- assert.match(transactionBlock,/return replayResponse/);
+ assert.match(server,/return replayResponse;/);
 });
