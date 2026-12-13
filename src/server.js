@@ -1765,8 +1765,35 @@ app.get('/api/v1/admin/payouts',{schema:{querystring:{type:'object',additionalPr
  if(req.query.beneficiaryType){values.push(req.query.beneficiaryType);where.push('p.beneficiary_type=$'+values.length);}
  values.push(req.query.limit||50);
  const filter=where.length?'WHERE '+where.join(' AND '):'';
- const {rows}=await pool.query("SELECT p.id,p.beneficiary_type,p.beneficiary_id,p.destination_id,p.amount_minor,p.currency,p.payout_asset,p.payout_network,p.payout_amount_units,p.payout_transaction_hash,p.status,p.provider_reference,p.failure_code,p.requested_at,p.processed_at,p.reviewed_by,p.settled_by,p.review_note,p.settlement_evidence_reference,d.provider AS payout_provider,d.destination_kind,d.payout_identifier_masked,d.bank_code,d.account_name,d.account_last4,d.status AS destination_status,CASE WHEN p.beneficiary_type='owner' THEN COALESCE(op.company_name,op.legal_name) ELSE dp.display_name END AS beneficiary_name,CASE WHEN p.beneficiary_type='owner' THEN op.legal_name ELSE dp.legal_name END AS beneficiary_legal_name FROM marketplace_payout_requests p JOIN marketplace_payout_destinations d ON d.id=p.destination_id LEFT JOIN marketplace_owner_profiles op ON p.beneficiary_type='owner' AND op.owner_user_id=p.beneficiary_id LEFT JOIN developer_profiles dp ON p.beneficiary_type='developer' AND dp.id=p.beneficiary_id "+filter+" ORDER BY p.requested_at DESC LIMIT $"+values.length,values);
+ const {rows}=await pool.query("SELECT p.id,p.beneficiary_type,p.beneficiary_id,p.destination_id,p.amount_minor,p.currency,p.payout_asset,p.payout_network,p.payout_amount_units,p.payout_transaction_hash,p.status,p.provider_reference,p.failure_code,p.requested_at,p.processed_at,p.reviewed_by,p.settled_by,p.execution_claimed_by,p.execution_claimed_at,p.review_note,p.settlement_evidence_reference,d.provider AS payout_provider,d.destination_kind,d.payout_identifier_masked,d.bank_code,d.account_name,d.account_last4,d.status AS destination_status,CASE WHEN p.beneficiary_type='owner' THEN COALESCE(op.company_name,op.legal_name) ELSE dp.display_name END AS beneficiary_name,CASE WHEN p.beneficiary_type='owner' THEN op.legal_name ELSE dp.legal_name END AS beneficiary_legal_name FROM marketplace_payout_requests p JOIN marketplace_payout_destinations d ON d.id=p.destination_id LEFT JOIN marketplace_owner_profiles op ON p.beneficiary_type='owner' AND op.owner_user_id=p.beneficiary_id LEFT JOIN developer_profiles dp ON p.beneficiary_type='developer' AND dp.id=p.beneficiary_id "+filter+" ORDER BY p.requested_at DESC LIMIT $"+values.length,values);
  return {items:rows};
+});
+app.post('/api/v1/admin/payouts/:id/claim',async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const payout=(await client.query("SELECT id,status,reviewed_by,execution_claimed_by FROM marketplace_payout_requests WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  if(!payout||payout.status!=='approved'){await client.query('ROLLBACK');return reply.code(409).send({error:'Only approved, unclaimed payouts can be claimed'});}
+  if(payout.reviewed_by===req.user.id){await client.query('ROLLBACK');return reply.code(403).send({error:'The payout reviewer cannot execute the same payout'});}
+  const result=await client.query("UPDATE marketplace_payout_requests SET status='processing',execution_claimed_by=$1,execution_claimed_at=now() WHERE id=$2 AND status='approved' RETURNING id,status,execution_claimed_by,execution_claimed_at",[req.user.id,payout.id]);
+  if(!result.rowCount){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout execution claim was taken by another administrator'});}
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_execution_claimed','payout_request',$2,$3::jsonb)",[req.user.id,payout.id,JSON.stringify({reviewedBy:payout.reviewed_by})]);
+  await client.query('COMMIT');return result.rows[0];
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+});
+app.post('/api/v1/admin/payouts/:id/release-claim',{schema:{body:{type:'object',additionalProperties:false,required:['reason'],properties:{reason:{type:'string',minLength:8,maxLength:500}}}}},async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const payout=(await client.query("SELECT id,status,execution_claimed_by,reviewed_by FROM marketplace_payout_requests WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  if(!payout||payout.status!=='processing'||!payout.execution_claimed_by){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout has no active execution claim'});}
+  if(payout.execution_claimed_by===req.user.id){await client.query('ROLLBACK');return reply.code(403).send({error:'A different administrator must release an execution claim'});}
+  await client.query("UPDATE marketplace_payout_requests SET status='approved',execution_claimed_by=NULL,execution_claimed_at=NULL WHERE id=$1",[payout.id]);
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_execution_claim_released','payout_request',$2,$3::jsonb)",[req.user.id,payout.id,JSON.stringify({previousExecutor:payout.execution_claimed_by,reason:req.body.reason.trim()})]);
+  await client.query('COMMIT');return {id:payout.id,status:'approved',executionClaimReleased:true};
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
 app.post('/api/v1/admin/payouts/:id/reveal-destination',{config:{rateLimit:{max:10,timeWindow:'15 minutes'}}},async(req,reply)=>{
  if(req.user.role!=='admin')return reply.code(403).send({error:'Admin role required'});
@@ -1774,7 +1801,8 @@ app.post('/api/v1/admin/payouts/:id/reveal-destination',{config:{rateLimit:{max:
  try{
   await client.query('BEGIN');
   const payout=(await client.query("SELECT id,beneficiary_type,beneficiary_id,destination_id,currency,amount_minor,status,reviewed_by FROM marketplace_payout_requests WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
-  if(!payout||payout.status!=='approved'){await client.query('ROLLBACK');return reply.code(409).send({error:'Only approved payouts can reveal destination details'});}
+  if(!payout||payout.status!=='processing'){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout must be claimed for execution before revealing destination details'});}
+  if(payout.execution_claimed_by!==req.user.id){await client.query('ROLLBACK');return reply.code(403).send({error:'Only the administrator holding the execution claim can reveal this destination'});}
   if(!payout.reviewed_by||payout.reviewed_by===req.user.id){await client.query('ROLLBACK');return reply.code(403).send({error:'A different administrator from the payout reviewer must access destination details'});}
   if(payout.beneficiary_type==='owner'){
    const profile=(await client.query("SELECT entity_type,payout_kyc_status,merchant_verification_status FROM marketplace_owner_profiles WHERE owner_user_id=$1 FOR UPDATE",[payout.beneficiary_id])).rows[0];
@@ -1880,7 +1908,7 @@ async function verifyOwnerCryptoPayoutOnChain(payoutId,transactionHash,adminId){
  const payout=(await pool.query("SELECT p.id,p.beneficiary_type,p.beneficiary_id,p.destination_id,p.amount_minor,p.currency,p.payout_asset,p.payout_network,p.payout_amount_units,p.status,p.reviewed_by,d.provider,d.destination_kind,d.payout_currency,d.payout_asset AS destination_asset,d.payout_network AS destination_network,d.payout_identifier_ciphertext,d.payout_identifier_fingerprint,d.status AS destination_status,d.ownership_proof_method,d.ownership_proof_verified_at,op.entity_type,op.payout_kyc_status,op.merchant_verification_status FROM marketplace_payout_requests p JOIN marketplace_payout_destinations d ON d.id=p.destination_id LEFT JOIN marketplace_owner_profiles op ON p.beneficiary_type='owner' AND op.owner_user_id=p.beneficiary_id WHERE p.id=$1",[payoutId])).rows[0];
  if(!payout)return {ok:false,status:404,error:'Payout request not found'};
  if(!payout.payout_asset)return {ok:false,status:400,error:'Blockchain transaction hashes are accepted only for crypto payouts'};
- if(payout.status!=='approved'||payout.beneficiary_type!=='owner'||payout.currency!=='USD'||payout.destination_kind!=='crypto'||payout.destination_status!=='verified')return {ok:false,status:409,error:'Approved owner crypto payout and verified destination are required'};
+ if(payout.status!=='processing'||payout.execution_claimed_by!==adminId||payout.beneficiary_type!=='owner'||payout.currency!=='USD'||payout.destination_kind!=='crypto'||payout.destination_status!=='verified')return {ok:false,status:409,error:'Approved owner crypto payout and verified destination are required'};
  if(payout.reviewed_by===adminId)return {ok:false,status:403,error:'A different administrator must settle a payout approved by another administrator'};
  if(payout.entity_type!=='perseroan_perorangan'||payout.payout_kyc_status!=='verified'||payout.merchant_verification_status!=='verified')return {ok:false,status:409,error:'Owner merchant KYC must remain verified at payout settlement'};
  const rails={usdt_trc20:{asset:'USDT',network:'TRC20',decimals:6},usdt_bep20:{asset:'USDT',network:'BEP20',decimals:18},usdc_solana:{asset:'USDC',network:'SOLANA',decimals:6}};
@@ -1911,7 +1939,8 @@ app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additio
  try{
   await client.query('BEGIN');
   const payout=(await client.query("SELECT * FROM marketplace_payout_requests WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
-  if(!payout||payout.status!=='approved'){await client.query('ROLLBACK');return reply.code(409).send({error:'Only approved payouts can be settled'});}
+  if(!payout||payout.status!=='processing'){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout must be claimed for execution before settlement'});}
+  if(payout.execution_claimed_by!==req.user.id){await client.query('ROLLBACK');return reply.code(403).send({error:'Only the administrator holding the execution claim can settle this payout'});}
   if(preverifiedCrypto&&(payout.destination_id!==preverifiedCrypto.destinationId||String(payout.amount_minor)!==preverifiedCrypto.amountMinor||payout.currency!==preverifiedCrypto.currency||payout.payout_asset!==preverifiedCrypto.payoutAsset||payout.payout_network!==preverifiedCrypto.payoutNetwork||String(payout.payout_amount_units)!==preverifiedCrypto.payoutAmountUnits)){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout details changed after blockchain verification; verify a new transaction'});}
   if(!['owner','developer'].includes(payout.beneficiary_type)){await client.query('ROLLBACK');return reply.code(409).send({error:'Unsupported payout beneficiary type'});}
   if(payout.reviewed_by===req.user.id){await client.query('ROLLBACK');return reply.code(403).send({error:'A different administrator must settle a payout approved by another administrator'});}
