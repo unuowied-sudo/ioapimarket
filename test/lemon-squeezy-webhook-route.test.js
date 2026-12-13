@@ -68,3 +68,7 @@ test('refund and dispute holds require matching configured Lemon Squeezy store a
  assert.match(route,/eventModeMatches=typeof eventAttributes\.test_mode==='boolean'/);
  assert.match(route,/&&eventStoreMatches&&eventModeMatches/);
 });
+
+test('refund/dispute holds require the signed event order ID to match the credited wallet intent',()=>{
+ assert.match(route,/String\(linkedIntent\.transaction_reference\|\|''\)===linkedOrderId/);
+});
