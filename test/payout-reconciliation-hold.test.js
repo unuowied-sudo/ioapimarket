@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 const server=await readFile(new URL('../src/server.js',import.meta.url),'utf8');
-const migration=await readFile(new URL('../sql/migrations/049_payout_reconciliation_hold.sql',import.meta.url),'utf8');
+const migration=await readFile(new URL('../sql/migrations/051_payout_reconciliation_hold.sql',import.meta.url),'utf8');
 
 const releaseStart=server.indexOf("app.post('/api/v1/admin/payouts/:id/release-claim'");
 const releaseEnd=server.indexOf("app.post('/api/v1/admin/payouts/:id/reveal-destination'",releaseStart);
