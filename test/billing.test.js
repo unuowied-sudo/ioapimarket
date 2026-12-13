@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calculatePayoutRequestAvailability, encryptBankAccount, decryptBankAccount, bankAccountFingerprint, postBalancedTransaction, buildUsageLedgerPostings, verifyXenditCallbackToken, validateXenditPaymentSessionEvent } from '../src/marketplace/billing.js';
+import { calculatePayoutRequestAvailability, encryptBankAccount, decryptBankAccount, bankAccountFingerprint, postBalancedTransaction, buildUsageLedgerPostings, buildOwnerRevenueAllocationPostings, verifyXenditCallbackToken, validateXenditPaymentSessionEvent } from '../src/marketplace/billing.js';
 
 test('encrypts and decrypts a bank account using AES-256-GCM',()=>{
  process.env.MARKETPLACE_PAYOUT_ENCRYPTION_KEY=Buffer.alloc(32,7).toString('base64');
@@ -199,4 +199,13 @@ test('ledger transactions lock all affected billing accounts in stable order',as
  assert.ok(lock);
  assert.deepEqual(lock.values[0],['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb']);
  assert.match(lock.sql,/ORDER BY id FOR UPDATE/);
+});
+
+test('owner commission allocation is balanced and reverses exactly on metered-call refund',()=>{
+ const allocation=buildOwnerRevenueAllocationPostings({platformId:'platform',ownerPayableId:'owner',amountMinor:'1500'});
+ const reversal=buildOwnerRevenueAllocationPostings({platformId:'platform',ownerPayableId:'owner',amountMinor:'1500',direction:'reverse'});
+ assert.deepEqual(allocation.map(p=>[p.accountId,p.debit,p.credit]),[['platform','1500','0'],['owner','0','1500']]);
+ assert.deepEqual(reversal.map(p=>[p.accountId,p.debit,p.credit]),[['platform','0','1500'],['owner','1500','0']]);
+ assert.throws(()=>buildOwnerRevenueAllocationPostings({platformId:'same',ownerPayableId:'same',amountMinor:'1'}),/Invalid owner revenue allocation/);
+ assert.throws(()=>buildOwnerRevenueAllocationPostings({platformId:'platform',ownerPayableId:'owner',amountMinor:'0'}),/Invalid owner revenue allocation/);
 });
