@@ -4,23 +4,25 @@ import { readFile } from 'node:fs/promises';
 
 const server=await readFile(new URL('../src/server.js',import.meta.url),'utf8');
 const start=server.indexOf("app.post('/api/v1/admin/marketplace-refunds/:usageId/resolve'");
-const end=server.indexOf("\napp.setNotFoundHandler",start);
+const end=server.indexOf("\\napp.setNotFoundHandler",start);
 const route=server.slice(start,end);
 
-test('manual review can retry a confirmed failed refund after the worker exhausts attempts',()=>{
- assert.match(route,/SELECT id,outcome FROM marketplace_buyer_tool_usage WHERE id=\$1 FOR UPDATE/);
- assert.match(route,/else if\(usage\.outcome==='failure'\)/);
- assert.match(route,/if\(req\.body\.decision!=='refund'\)/);
+test('manual review can retry a confirmed failed billable refund after worker exhaustion',()=>{
+ assert.match(route,/retryFailedRefund=Boolean\\(job&&job\\.status==='manual_review'&&usage\\.outcome==='failure'\\)/);
+ assert.match(route,/A confirmed failed billable call must be refunded/);
  assert.match(route,/status='pending'/);
 });
 
-test('allowance is decremented only when an unknown outcome is first confirmed failed',()=>{
- assert.match(route,/if\(usage\.outcome==='pending'\)/);
- assert.match(route,/UPDATE api_purchase_entitlements SET calls_used=GREATEST\(calls_used-1,0\)/);
- assert.doesNotMatch(route,/else if\(usage\.outcome==='failure'[\s\S]*?calls_used=GREATEST/);
+test('unbilled failure restores only the exact linked entitlement once',()=>{
+ assert.match(server,/entitlement_id\\) VALUES\\(\\$1,\\$2,\\$3,\\$4,\\$5,'pending',0,\\$6\\)/);
+ assert.match(route,/const entitlementId=job\\?\\.entitlement_id\\|\\|usage\\.entitlement_id/);
+ assert.match(route,/calls_used=GREATEST\\(calls_used-1,0\\) WHERE id=\\$1 AND calls_used>0 RETURNING id/);
+ assert.match(route,/The consumed entitlement is missing/);
+ assert.match(route,/Entitlement quota was already restored or is inconsistent/);
 });
 
-test('manual review can resolve an unknown outcome as success without refund',()=>{
- assert.match(route,/usage\.outcome==='pending'[\s\S]*?decision==='refund'\?'failure':'success'/);
- assert.match(route,/decision==='refund'\?'pending':'not_required'/);
+test('only matching admin decision types are accepted for billed and unbilled calls',()=>{
+ assert.match(route,/billable&& !\\['refund','no_refund'\\]\\.includes\\(req\\.body\\.decision\\)/);
+ assert.match(route,/!billable&& !\\['failure','success'\\]\\.includes\\(req\\.body\\.decision\\)/);
+ assert.match(route,/FOR UPDATE OF u,i/);
 });
