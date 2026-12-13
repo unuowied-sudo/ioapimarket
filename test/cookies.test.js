@@ -26,4 +26,5 @@ test('requires an exact HTTPS origin match against the configured public URL ori
   assert.equal(trustedRequestOrigin('null', 'https://market.example'), false);
   assert.equal(trustedRequestOrigin('', 'https://market.example'), false);
   assert.equal(trustedRequestOrigin('http://market.example', 'http://market.example'), false);
+  assert.equal(trustedRequestOrigin('http://localhost:3000', 'http://localhost:3000'), true);
 });
