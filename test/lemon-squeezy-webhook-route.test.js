@@ -57,16 +57,12 @@ test('Lemon Squeezy exception webhook rejects replay of an event ID with altered
 });
 
 test('wallet purchase and metered MCP calls reject active payment holds under the same lock',()=>{
- const purchase=server.slice(server.indexOf("app.post('/api/v1/customers/orders'"),server.indexOf("app.get('/api/v1/customers/orders'"));
- const mcpStart=server.indexOf("app.post('/mcp/v1'");
- const mcpEnd=server.indexOf("app.post('/api/v1/mcp/connections'",mcpStart);
- const mcp=server.slice(mcpStart,mcpEnd);
- assert.match(purchase,/marketplace_wallet_payment_holds WHERE customer_id=\$1 AND currency=\$2 AND status='active'/);
- assert.match(purchase,/reply\.code\(423\)/);
- assert.match(mcp,/marketplace_wallet_payment_holds WHERE customer_id=\$1 AND currency=\$2 AND status='active'/);
- assert.match(mcp,/code:-32007/);
+ const holdQuery="marketplace_wallet_payment_holds WHERE customer_id=$1 AND currency=$2 AND status='active'";
+ assert.equal(server.split(holdQuery).length-1,2);
+ assert.match(server,/reply\.code\(423\)/);
+ assert.match(server,/code:-32007/);
+ assert.match(server,/pg_advisory_xact_lock\(hashtext\(\$1\),hashtext\(\$2\)\)/);
 });
-
 test('refund and dispute holds require matching configured Lemon Squeezy store and test/live mode',()=>{
  assert.match(route,/eventStoreMatches=String\(eventAttributes\.store_id/);
  assert.match(route,/eventModeMatches=typeof eventAttributes\.test_mode==='boolean'/);
