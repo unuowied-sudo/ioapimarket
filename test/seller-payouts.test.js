@@ -68,17 +68,16 @@ test('admin payout queues include owner and seller requests without exposing enc
  const destinationsStart=server.indexOf("app.get('/api/v1/admin/payout-destinations'");
  const destinationsEnd=server.indexOf("app.post('/api/v1/admin/payout-destinations/:id/review'",destinationsStart);
  const destinationsQueue=server.slice(destinationsStart,destinationsEnd);
- assert.match(payoutQueue,/req\.user\.role!=='admin'/);
- assert.match(payoutQueue,/beneficiaryType/);
- assert.match(payoutQueue,/marketplace_payout_requests p JOIN marketplace_payout_destinations d/);
- assert.match(payoutQueue,/LEFT JOIN developer_profiles dp ON p\\.beneficiary_type='developer' AND dp\\.id=p\\.beneficiary_id/);
- assert.match(payoutQueue,/d\\.account_last4/);
+ assert.ok(payoutQueue.includes("if(req.user.role!=='admin')"));
+ assert.ok(payoutQueue.includes("beneficiaryType"));
+ assert.ok(payoutQueue.includes("marketplace_payout_requests p JOIN marketplace_payout_destinations d"));
+ assert.ok(payoutQueue.includes("LEFT JOIN developer_profiles dp ON p.beneficiary_type='developer' AND dp.id=p.beneficiary_id"));
+ assert.ok(payoutQueue.includes("d.account_last4"));
  assert.doesNotMatch(payoutQueue,/account_number_ciphertext/);
  assert.doesNotMatch(destinationsQueue,/account_number_ciphertext/);
- assert.match(destinationsQueue,/marketplace_payout_destinations d LEFT JOIN marketplace_owner_profiles/);
- assert.match(destinationsQueue,/LEFT JOIN developer_profiles dp ON d\\.beneficiary_type='developer'/);
+ assert.ok(destinationsQueue.includes("marketplace_payout_destinations d LEFT JOIN marketplace_owner_profiles"));
+ assert.ok(destinationsQueue.includes("LEFT JOIN developer_profiles dp ON d.beneficiary_type='developer'"));
 });
-
 test('failed payout settlement rejects unsupported beneficiary types before selecting a payable ledger account',()=>{
  const settleStart=server.indexOf("app.post('/api/v1/admin/payouts/:id/settle'");
  const settleEnd=server.indexOf("app.post('/api/v1/owner/settlement-accounts'",settleStart);
