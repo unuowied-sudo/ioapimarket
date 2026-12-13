@@ -113,7 +113,11 @@
  if(currentUser?.role!=='admin')return;
  const result=await api('/api/v1/admin/wallet-payments');
  const items=result.items||[];
- $('wallet-payment-review-items').innerHTML=items.length?items.map(item=>'<article class="item"><div class="row"><strong>'+esc(formatLedgerBalance(item.amount_minor,'IDR'))+'</strong>'+statusPill(item.status)+'</div><p class="muted small">'+esc(item.email)+' · '+esc(item.provider_reference||'')+' · '+esc(item.created_at)+'</p><label>Bank statement reference</label><input maxlength="200" data-wallet-bank-reference="'+esc(item.id)+'" placeholder="Exact bank transaction reference"><label>Independent review note</label><input maxlength="500" data-wallet-bank-note="'+esc(item.id)+'" placeholder="Statement date, amount and account match"><div class="actions"><button data-wallet-payment-confirm="'+esc(item.id)+'">Confirm & credit Buyer</button></div></article>').join(''):'<p class="muted small">No pending Wise Buyer deposits.</p>';
+ $('wallet-payment-review-items').innerHTML=items.length?items.map(item=>{
+  const isWise=item.payment_method==='wise_transfer'&&item.status==='awaiting_payment';
+  const controls=isWise?'<label>Bank statement reference</label><input maxlength="200" data-wallet-bank-reference="'+esc(item.id)+'" placeholder="Exact bank transaction reference"><label>Independent review note</label><input maxlength="500" data-wallet-bank-note="'+esc(item.id)+'" placeholder="Statement date, amount and account match"><div class="actions"><button data-wallet-payment-confirm="'+esc(item.id)+'">Confirm & credit Buyer</button></div>':'<p class="muted small">Provider refund/dispute or payment exception. Investigate the signed provider event and ledger before taking a separate audited resolution action. No automatic wallet reversal is performed.</p>';
+  return '<article class="item"><div class="row"><strong>'+esc(item.payment_method==='wise_transfer'?formatLedgerBalance(item.amount_minor,'IDR'):formatLedgerBalance(item.amount_minor,'USD'))+'</strong>'+statusPill(item.status)+'</div><p class="muted small">'+esc(item.payment_method)+' · '+esc(item.email)+' · '+esc(item.provider_reference||item.transaction_reference||'')+' · '+esc(item.created_at)+'</p>'+controls+'</article>';
+ }).join(''):'<p class="muted small">No pending Wise deposits or payment exceptions.</p>';
 }
 async function loadPayoutQueue() {
       if (currentUser?.role !== 'admin') return;
