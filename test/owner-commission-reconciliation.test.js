@@ -78,3 +78,19 @@ test('admin UI blocks reconciliation when owner cardinality is ambiguous or bala
   assert.match(adminJs, /same idempotency key will be reused/);
   assert.match(adminJs, /preview refresh failed\. Reload the admin page to verify the new balances/);
 });
+
+test('commission accrual and historical reconciliation serialize per currency',()=>{
+ const purchaseStart=server.indexOf("app.post('/api/v1/customers/orders'");
+ const purchaseEnd=server.indexOf("app.get('/api/v1/customers/entitlements'",purchaseStart);
+ const purchase=server.slice(purchaseStart,purchaseEnd);
+ const purchaseLock=purchase.indexOf("hashtext('owner-commission-allocation')");
+ const purchasePosting=purchase.indexOf("idempotencyKey:'api-purchase:'");
+ assert.ok(purchaseLock>=0&&purchasePosting>purchaseLock);
+ const metered=server.slice(server.indexOf("const currency=ent.currency||'IDR'"),server.indexOf("app.get('/api/v1/publisher/overview'"));
+ assert.match(metered,/hashtext\('owner-commission-allocation'\)/);
+ const lock=reconcile.indexOf("hashtext('owner-commission-allocation')");
+ const ownerLookup=reconcile.indexOf("SELECT id FROM admin_users WHERE role='owner'");
+ const platformList=reconcile.indexOf("SELECT id,currency,normal_balance FROM marketplace_billing_accounts WHERE account_type='platform_revenue'");
+ assert.ok(lock>=0&&ownerLookup>lock&&platformList>lock);
+ assert.match(reconcile,/UNION SELECT 'IDR'::text UNION SELECT 'USD'::text ORDER BY currency/);
+});
