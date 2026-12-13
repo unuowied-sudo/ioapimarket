@@ -115,15 +115,21 @@ export function tronAddressHex(address) {
  if(!checksum.equals(expected)||payload[0]!==0x41)return null;
  return payload.subarray(1).toString('hex');
 }
+function tronIndexedAddress(topic) {
+ const value=String(topic||'').replace(/^0x/i,'');
+ if(!/^0{24}[0-9a-f]{40}$/i.test(value))return null;
+ return value.slice(24).toLowerCase();
+}
 export function verifyTrc20Receipt(info,{contractAddress,recipientAddress,expectedUnits,senderAddress=null}) {
  const contract=tronAddressHex(contractAddress),recipient=tronAddressHex(recipientAddress),sender=senderAddress?tronAddressHex(senderAddress):null;
  if(!info||info.receipt?.result!=='SUCCESS'||!contract||!recipient||(senderAddress&&!sender))return false;
  let total=0n;
  for(const log of info.log||[]) {
   const logAddress=String(log.address||'').replace(/^41/i,'').toLowerCase();
-  if(logAddress!==contract||('0x'+String(log.topics?.[0]||'').replace(/^0x/i,'')).toLowerCase()!==TRANSFER_TOPIC)continue;
-  if(String(log.topics?.[2]||'').slice(-40).toLowerCase()!==recipient)continue;
-  if(sender&&String(log.topics?.[1]||'').slice(-40).toLowerCase()!==sender)continue;
+  if(!/^[0-9a-f]{40}$/i.test(logAddress)||logAddress!==contract)continue;
+  if(('0x'+String(log.topics?.[0]||'').replace(/^0x/i,'')).toLowerCase()!==TRANSFER_TOPIC)continue;
+  if(tronIndexedAddress(log.topics?.[2])!==recipient)continue;
+  if(sender&&tronIndexedAddress(log.topics?.[1])!==sender)continue;
   const data=String(log.data||'').replace(/^0x/i,'');
   if(!/^[0-9a-f]{64}$/i.test(data))continue;
   total+=BigInt('0x'+data);
