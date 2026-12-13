@@ -103,10 +103,8 @@ async function loadBuyer(){
 async function loadWalletPaymentMethods(){
  const data=await api('/api/v1/customers/wallet/payment-methods');
  const enabled=(data.items||[]).filter(x=>x.enabled);
- $('wallet-payment-method').innerHTML=enabled.map(x=>'<option value="'+escapeHtml(x.id)+'" data-currency="'+escapeHtml(x.currency)+'">'+escapeHtml(x.label)+' · '+escapeHtml(x.currency)+'</option>').join('');
+ $('wallet-payment-method').innerHTML=enabled.length?enabled.map(x=>'<option value="'+escapeHtml(x.id)+'" data-currency="'+escapeHtml(x.currency)+'">'+escapeHtml(x.label)+' · '+escapeHtml(x.currency)+'</option>').join(''):'<option value="">No payment methods enabled</option>';
  $('wallet-topup-submit').disabled=!enabled.length;$('wallet-payment-method').disabled=!enabled.length;
- if(!enabled.length){$('wallet-topup-instructions').classList.remove('hidden');$('wallet-topup-instructions').textContent='No payment methods are currently enabled. Please try again later.';}
- else{$('wallet-topup-instructions').classList.add('hidden');}
  updateWalletTopupAmount();
 }
 function updateWalletTopupAmount(){
