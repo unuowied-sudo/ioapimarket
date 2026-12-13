@@ -288,14 +288,12 @@ app.post('/api/v1/customers/orders',{schema:{body:{type:'object',additionalPrope
    if(BigInt(split.platformFeeMinor)>0n)postings.push({accountId:platformId,credit:split.platformFeeMinor});
    await postBalancedTransaction(client,{idempotencyKey:'api-purchase:'+orderId,source:'marketplace_purchase',description:'API listing purchase '+listing.slug,metadata:{listingId:listing.id,developerId:listing.developer_id,commissionBps:bps},createdBy:null,postings});
    if(BigInt(split.platformFeeMinor)>0n){
-    const verifiedOwners=(await client.query("SELECT id AS owner_user_id FROM admin_users WHERE role='owner' ORDER BY id LIMIT 2")).rows;
-    if(verifiedOwners.length>1)throw new Error('More than one verified PT Perorangan owner profile; revenue allocation is ambiguous');
-    if(verifiedOwners.length===1){
-     const ownerId=verifiedOwners[0].owner_user_id;
-     const ownerPayableId=await ensureBillingAccount(client,{type:'owner_payable',ownerRef:ownerId,currency:pricing.currency,normalBalance:'credit'});
-     const revenueId=await ensureBillingAccount(client,{type:'platform_revenue',currency:pricing.currency,normalBalance:'credit'});
-     await postBalancedTransaction(client,{idempotencyKey:'owner-revenue:'+orderId,source:'manual_adjustment',description:'Accrue marketplace commission to company owner payable',metadata:{orderId,ownerId,listingId:listing.id},createdBy:null,postings:[{accountId:revenueId,debit:split.platformFeeMinor},{accountId:ownerPayableId,credit:split.platformFeeMinor}]});
-    }
+    const ownerAccounts=(await client.query("SELECT id AS owner_user_id FROM admin_users WHERE role='owner' ORDER BY id LIMIT 2")).rows;
+    if(ownerAccounts.length!==1)throw new Error('Exactly one owner account is required before marketplace commission can be recognized');
+    const ownerId=ownerAccounts[0].owner_user_id;
+    const ownerPayableId=await ensureBillingAccount(client,{type:'owner_payable',ownerRef:ownerId,currency:pricing.currency,normalBalance:'credit'});
+    const revenueId=await ensureBillingAccount(client,{type:'platform_revenue',currency:pricing.currency,normalBalance:'credit'});
+    await postBalancedTransaction(client,{idempotencyKey:'owner-revenue:'+orderId,source:'manual_adjustment',description:'Accrue marketplace commission to company owner payable',metadata:{orderId,ownerId,listingId:listing.id},createdBy:null,postings:[{accountId:revenueId,debit:split.platformFeeMinor},{accountId:ownerPayableId,credit:split.platformFeeMinor}]});
    }
    await client.query("INSERT INTO marketplace_ledger_entries(listing_id,developer_id,entry_type,currency,amount_minor,external_reference,idempotency_key,metadata) VALUES($1,$2,'buyer_charge',$3,$4,$5,$6,$7::jsonb),($1,$2,'developer_earning',$3,$8,$5,$9,$7::jsonb)",[listing.id,listing.developer_id,pricing.currency,amount.toString(),orderId,'purchase-buyer:'+orderId,JSON.stringify({orderId}),split.developerEarningMinor,'purchase-developer:'+orderId]);
    if(BigInt(split.platformFeeMinor)>0n)await client.query("INSERT INTO marketplace_ledger_entries(listing_id,developer_id,entry_type,currency,amount_minor,external_reference,idempotency_key,metadata) VALUES($1,$2,'platform_fee',$3,$4,$5,$6,$7::jsonb)",[listing.id,listing.developer_id,pricing.currency,split.platformFeeMinor,orderId,'purchase-platform:'+orderId,JSON.stringify({orderId})]);
@@ -595,12 +593,10 @@ app.post('/mcp/v1',async(req,reply)=>{
     await postBalancedTransaction(reservation,{idempotencyKey:'marketplace-call:'+usageId,source:'marketplace_call_usage',description:'Marketplace paid Skill call '+tool.listingSlug,metadata:{listingId:tool.listingId,customerId:key.customer_id,toolName:name,chargeModel:ent.charge_model},postings});
     let ownerAccountId=null;
     if(BigInt(split.platformFeeMinor)>0n){
-     const verifiedOwners=(await reservation.query("SELECT id AS owner_user_id FROM admin_users WHERE role='owner' ORDER BY id LIMIT 2")).rows;
-     if(verifiedOwners.length>1)throw new Error('More than one verified PT Perorangan owner profile; revenue allocation is ambiguous');
-     if(verifiedOwners.length===1){
-      ownerAccountId=await ensureBillingAccount(reservation,{type:'owner_payable',ownerRef:verifiedOwners[0].owner_user_id,currency,normalBalance:'credit'});
-      await postBalancedTransaction(reservation,{idempotencyKey:'owner-call-revenue:'+usageId,source:'manual_adjustment',description:'Accrue metered marketplace commission to company owner payable',metadata:{usageId,ownerId:verifiedOwners[0].owner_user_id,listingId:tool.listingId},postings:buildOwnerRevenueAllocationPostings({platformId,ownerPayableId:ownerAccountId,amountMinor:split.platformFeeMinor})});
-     }
+     const ownerAccounts=(await reservation.query("SELECT id AS owner_user_id FROM admin_users WHERE role='owner' ORDER BY id LIMIT 2")).rows;
+     if(ownerAccounts.length!==1)throw new Error('Exactly one owner account is required before marketplace commission can be recognized');
+     ownerAccountId=await ensureBillingAccount(reservation,{type:'owner_payable',ownerRef:ownerAccounts[0].owner_user_id,currency,normalBalance:'credit'});
+     await postBalancedTransaction(reservation,{idempotencyKey:'owner-call-revenue:'+usageId,source:'manual_adjustment',description:'Accrue metered marketplace commission to company owner payable',metadata:{usageId,ownerId:ownerAccounts[0].owner_user_id,listingId:tool.listingId},postings:buildOwnerRevenueAllocationPostings({platformId,ownerPayableId:ownerAccountId,amountMinor:split.platformFeeMinor})});
     }
     chargeContext={amount:charge.toString(),walletId,sellerId,platformId,ownerAccountId,developerEarningMinor:split.developerEarningMinor,platformFeeMinor:split.platformFeeMinor,currency,usageId,entitlementId};
    }
