@@ -195,7 +195,7 @@
       if (!['owner','admin'].includes(user.role)) $('mcp-create-card').classList.add('hidden');
       if (!['owner','admin'].includes(user.role)) $('mcp-approvals-card').classList.add('hidden');
       $('refund-review-card').classList.toggle('hidden', user.role !== 'admin');
-      $('payout-review-card').classList.toggle('hidden', user.role !== 'admin');
+      $('payout-review-card').classList.toggle('hidden', user.role !== 'admin');$('payout-destination-review-card').classList.toggle('hidden', user.role !== 'admin');
       if (user.role === 'viewer') $('campaign-form-card').classList.add('hidden');
     }
     $('login').addEventListener('click', async () => {
