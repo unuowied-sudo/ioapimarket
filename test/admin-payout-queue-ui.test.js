@@ -19,6 +19,8 @@ test('payout queue UI filters beneficiary and status, escapes API data, and mask
  assert.match(html,/id="payout-status"/);
  assert.match(html,/id="payout-beneficiary"/);
  assert.match(app,/esc\(item\.account_last4/);
+ assert.match(app,/esc\(item\.account_name/);
+ assert.match(app,/esc\(item\.bank_code/);
  assert.match(app,/account_last4/);
  assert.doesNotMatch(app,/account_number_ciphertext/);
  assert.match(app,/esc\(item\.beneficiary_name/);
