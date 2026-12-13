@@ -63,7 +63,7 @@ test('failed payout settlement requires a specific failure code and reconciliati
  const route=server.slice(start,end);
  assert.match(route,/req\.body\.status==='failed'&&\(!req\.body\.failureCode\|\|req\.body\.failureCode\.trim\(\)\.length<3\)/);
  assert.match(route,/independently reconciled provider\/bank evidence/);
- assert.match(route,/failureCode must not contain surrounding whitespace/);
+ assert.match(route,/Failure code must not contain surrounding whitespace/);
  assert.match(route,/settlement_evidence_reference=\$2/);
  assert.match(adminJs,/failureCode.length<3/);
  assert.match(adminJs,/specific failure code/);
