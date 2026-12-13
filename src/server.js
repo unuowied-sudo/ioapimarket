@@ -419,12 +419,14 @@ app.post('/api/v1/customers/wallet/alternative-topups/tx',{schema:{body:{type:'o
  const intent=(await pool.query("SELECT * FROM marketplace_alt_payment_intents WHERE id=$1 AND customer_id=$2",[req.body.intentId,customer.id])).rows[0];
  if(!intent)return reply.code(404).send({error:'Payment intent not found'});
  if(!['usdt_trc20','usdt_bep20','usdc_solana'].includes(intent.payment_method)||intent.status!=='awaiting_payment')return reply.code(409).send({error:'Payment intent is not awaiting an on-chain transaction'});
- if(new Date(intent.expires_at).getTime()<Date.now())return reply.code(409).send({error:'Payment intent has expired'});
+ const submittedAt=Date.now();
+ if(new Date(intent.expires_at).getTime()<=submittedAt)return reply.code(409).send({error:'Payment intent has expired'});
+ const transactionReference=['usdt_trc20','usdt_bep20'].includes(intent.payment_method)?String(req.body.transactionReference).toLowerCase():String(req.body.transactionReference);
  let verified;
  try{
-  if(intent.payment_method==='usdt_trc20')verified=await verifyTrc20Payment(req.body.transactionReference,{apiUrl:process.env.TRON_SOLIDITY_API_URL,contractAddress:intent.token_contract_or_mint,recipientAddress:intent.deposit_address,expectedUnits:intent.expected_asset_units});
-  else if(intent.payment_method==='usdt_bep20')verified=await verifyBep20Payment(req.body.transactionReference,{rpcUrl:process.env.USDT_BEP20_RPC_URL,contractAddress:intent.token_contract_or_mint,recipientAddress:intent.deposit_address,expectedUnits:intent.expected_asset_units,minConfirmations:Number.parseInt(process.env.USDT_BEP20_MIN_CONFIRMATIONS||'15',10)});
-  else verified=await verifySolanaPayment(req.body.transactionReference,{rpcUrl:process.env.USDC_SOLANA_RPC_URL,mintAddress:intent.token_contract_or_mint,recipientOwner:intent.deposit_address,expectedUnits:intent.expected_asset_units});
+  if(intent.payment_method==='usdt_trc20')verified=await verifyTrc20Payment(transactionReference,{apiUrl:process.env.TRON_SOLIDITY_API_URL,contractAddress:intent.token_contract_or_mint,recipientAddress:intent.deposit_address,expectedUnits:intent.expected_asset_units});
+  else if(intent.payment_method==='usdt_bep20')verified=await verifyBep20Payment(transactionReference,{rpcUrl:process.env.USDT_BEP20_RPC_URL,contractAddress:intent.token_contract_or_mint,recipientAddress:intent.deposit_address,expectedUnits:intent.expected_asset_units,minConfirmations:Number.parseInt(process.env.USDT_BEP20_MIN_CONFIRMATIONS||'15',10)});
+  else verified=await verifySolanaPayment(transactionReference,{rpcUrl:process.env.USDC_SOLANA_RPC_URL,mintAddress:intent.token_contract_or_mint,recipientOwner:intent.deposit_address,expectedUnits:intent.expected_asset_units});
  }catch(error){req.log.warn({err:error},'On-chain payment verification unavailable');return reply.code(502).send({error:'Blockchain verification is temporarily unavailable'});}
  if(!verified.verified){
   if(verified.reason==='confirmations_pending')return reply.code(202).send({status:'confirmations_pending',confirmations:verified.confirmations});
@@ -436,13 +438,14 @@ app.post('/api/v1/customers/wallet/alternative-topups/tx',{schema:{body:{type:'o
   await client.query('BEGIN');
   const locked=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE id=$1 AND customer_id=$2 FOR UPDATE",[intent.id,customer.id])).rows[0];
   if(!locked||locked.status!=='awaiting_payment'){await client.query('ROLLBACK');return reply.code(409).send({error:'Payment intent has already been processed'});}
-  const duplicate=(await client.query("SELECT id FROM marketplace_alt_payment_intents WHERE transaction_reference=$1",[req.body.transactionReference])).rows[0];
+  if(new Date(locked.expires_at).getTime()<=submittedAt){await client.query('ROLLBACK');return reply.code(409).send({error:'Payment intent expired before transaction submission'});}
+  const duplicate=(await client.query("SELECT id FROM marketplace_alt_payment_intents WHERE transaction_reference=$1",[transactionReference])).rows[0];
   if(duplicate){await client.query('ROLLBACK');return reply.code(409).send({error:'Transaction has already been claimed'});}
   const walletId=await ensureBillingAccount(client,{type:'buyer_wallet',ownerRef:customer.id,currency:'USD',normalBalance:'credit'});
   const clearingId=await ensureBillingAccount(client,{type:'psp_clearing',ownerRef:providerClearingOwnerRef(locked.payment_method),currency:'USD',normalBalance:'debit'});
-  await postBalancedTransaction(client,{idempotencyKey:'alt-wallet-topup:'+locked.id,source:'wallet_topup',description:'Verified stablecoin wallet top-up',metadata:{method:locked.payment_method,transactionReference:req.body.transactionReference},postings:[{accountId:clearingId,debit:locked.amount_minor},{accountId:walletId,credit:locked.amount_minor}]});
-  await client.query("UPDATE marketplace_alt_payment_intents SET status='paid',transaction_reference=$1,paid_at=now(),updated_at=now() WHERE id=$2",[req.body.transactionReference,locked.id]);
-  await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,$2,$3,$4,$5,'verified') ON CONFLICT(provider,external_event_id) DO NOTHING",[locked.id,locked.payment_method,req.body.transactionReference,createHash('sha256').update(req.body.transactionReference).digest('hex'),locked.payment_method==='usdt_trc20'?'tron_rpc':locked.payment_method==='usdt_bep20'?'bsc_rpc':'solana_rpc']);
+  await postBalancedTransaction(client,{idempotencyKey:'alt-wallet-topup:'+locked.id,source:'wallet_topup',description:'Verified stablecoin wallet top-up',metadata:{method:locked.payment_method,transactionReference},postings:[{accountId:clearingId,debit:locked.amount_minor},{accountId:walletId,credit:locked.amount_minor}]});
+  await client.query("UPDATE marketplace_alt_payment_intents SET status='paid',transaction_reference=$1,paid_at=now(),updated_at=now() WHERE id=$2",[transactionReference,locked.id]);
+  await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,$2,$3,$4,$5,'verified') ON CONFLICT(provider,external_event_id) DO NOTHING",[locked.id,locked.payment_method,transactionReference,createHash('sha256').update(transactionReference).digest('hex'),locked.payment_method==='usdt_trc20'?'tron_rpc':locked.payment_method==='usdt_bep20'?'bsc_rpc':'solana_rpc']);
   await client.query('COMMIT');return {success:true,status:'paid',walletCurrency:'USD',amountMinor:locked.amount_minor};
  }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Transaction has already been claimed'});throw error;}finally{client.release();}
 });
