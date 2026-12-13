@@ -392,7 +392,7 @@ app.post('/api/v1/customers/wallet/alternative-topups',{schema:{body:{type:'obje
   try{
    const redirectUrl=process.env.LEMON_SQUEEZY_CHECKOUT_REDIRECT_URL||publicUrl.replace(/\/$/,'')+'/marketplace?payment=complete';
    const testMode=process.env.LEMON_SQUEEZY_TEST_MODE==='true';
-   const checkout=await createLemonSqueezyCheckout({apiKey:process.env.LEMON_SQUEEZY_API_KEY,storeId:process.env.LEMON_SQUEEZY_STORE_ID,variantId:process.env.LEMON_SQUEEZY_VARIANT_ID,amountMinor:amount,intentId:intent.id,email:customer.email,redirectUrl,testMode});
+   const checkout=await createLemonSqueezyCheckout({apiKey:process.env.LEMON_SQUEEZY_API_KEY,storeId:process.env.LEMON_SQUEEZY_STORE_ID,variantId:process.env.LEMON_SQUEEZY_VARIANT_ID,amountMinor:amount,intentId:intent.id,email:customer.email,redirectUrl,testMode,expiresAt:intent.expires_at});
    await pool.query("UPDATE marketplace_alt_payment_intents SET provider_reference=$1,checkout_url=$2,updated_at=now() WHERE id=$3",[checkout.checkoutId,checkout.checkoutUrl,intent.id]);
    return reply.code(201).send({...intent,providerReference:checkout.checkoutId,checkoutUrl:checkout.checkoutUrl});
   }catch(error){await pool.query("UPDATE marketplace_alt_payment_intents SET status='failed',updated_at=now() WHERE id=$1",[intent.id]);req.log.warn({err:error},'Lemon Squeezy checkout creation failed');return reply.code(502).send({error:'Could not create Lemon Squeezy checkout'});}
