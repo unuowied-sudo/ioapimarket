@@ -351,6 +351,17 @@ html[data-theme="dark"] .app-menu #logout:hover{background:#27272a!important}
   <p class="muted small snapshot-note">Only approved and published listings appear here.</p>
   <div id="buyer-panel" class="buyer-summary hidden">
    <div class="row buyer-summary-head"><div><strong>Buyer workspace</strong><div class="muted small" id="buyer-email"></div></div><button id="refresh-buyer" class="secondary">Refresh</button></div>
+   <section class="wallet-funding panel">
+    <div class="eyebrow">Wallet funding</div><h3>Top up your wallet</h3>
+    <p class="muted small">Choose a payment rail. USD and IDR balances are kept separate. Crypto deposits are credited only after on-chain verification.</p>
+    <form id="wallet-topup-form" class="wallet-topup-form">
+     <label for="wallet-payment-method">Payment method</label><select id="wallet-payment-method" required></select>
+     <label for="wallet-topup-amount">Amount (USD cents / IDR rupiah)</label><input id="wallet-topup-amount" type="number" min="1000" max="1000000000" step="1" value="1000" required>
+     <button type="submit" id="wallet-topup-submit">Create payment</button>
+    </form>
+    <div id="wallet-topup-instructions" class="review hidden" aria-live="polite"></div>
+    <div><strong>Recent wallet funding</strong><div id="wallet-topup-history" class="stack compact-stack"></div></div>
+   </section>
    <div class="buyer-history">
     <div><strong>Recent purchases</strong><div id="orders" class="stack compact-stack"></div></div>
     <div><strong>Your API access</strong><div id="entitlements" class="stack compact-stack"></div></div>
