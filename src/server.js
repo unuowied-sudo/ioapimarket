@@ -1502,7 +1502,7 @@ app.post('/api/v1/owner/payout-destinations',{schema:{body:{type:'object',additi
   currency='USD';
   if(provider==='paypal_business'){
    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value))return reply.code(400).send({error:'PayPal Business payout identifier must be a valid email address'});
-   identifierMasked=value.replace(/^(.).+(@.*)$/,'$1***$2');
+   identifierMasked=value.replace(/^([^@]{1,2})[^@]*(@.*)$/,'$1***$2');
   }else if(provider==='usdt_trc20'){
    if(!/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(value))return reply.code(400).send({error:'USDT TRC-20 requires a valid TRON mainnet address'});
    asset='USDT';network='TRC20';identifierMasked=value.slice(0,6)+'…'+value.slice(-4);
@@ -1807,6 +1807,7 @@ app.post('/api/v1/admin/payout-destinations/:id/review',{schema:{body:{type:'obj
   await client.query('BEGIN');
   const destination=(await client.query("SELECT id,beneficiary_type,beneficiary_id,provider,destination_kind,status,ownership_proof_method,ownership_proof_verified_at FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type IN ('owner','developer') FOR UPDATE",[req.params.id])).rows[0];
   if(!destination){await client.query('ROLLBACK');return reply.code(404).send({error:'Payout destination not found'});}
+  if(req.body.decision==='verified'&&destination.status!=='pending'){await client.query('ROLLBACK');return reply.code(409).send({error:'Only pending payout destinations can be verified'});}
   let proofMethod=destination.ownership_proof_method,proofVerifiedAt=destination.ownership_proof_verified_at,proofReference=null;
   if(req.body.decision==='verified'&&destination.destination_kind==='paypal'){
    if(destination.beneficiary_type!=='owner'||destination.provider!=='paypal_business'||!req.body.proofReference){await client.query('ROLLBACK');return reply.code(400).send({error:'PayPal requires an independently checked PayPal account ownership proof reference'});}
