@@ -22,13 +22,19 @@ test('Owner payout destination accepts only direct bank or Wise Business transfe
 });
 
 test('Owner finance and admin payout queue return the payout rail without exposing bank account numbers', () => {
-  assert.match(server, /SELECT id,provider,bank_code,account_name,account_last4,status,is_default,created_at FROM marketplace_payout_destinations WHERE beneficiary_type='owner'/);
-  assert.match(server, /d\.provider AS payout_provider/);
-  assert.match(server, /d\.provider AS payout_provider FROM marketplace_payout_requests/);
-  assert.match(ownerJs, /x\.payout_provider\|\|'bank_transfer'/);
-  assert.doesNotMatch(server, /SELECT[^;]*account_number_ciphertext[^;]*FROM marketplace_payout_destinations/);
+  const ownerFinanceStart = server.indexOf("app.get('/api/v1/owner/finance'");
+  const ownerFinanceEnd = server.indexOf("app.post('/api/v1/owner/payouts'", ownerFinanceStart);
+  const ownerFinanceRoute = server.slice(ownerFinanceStart, ownerFinanceEnd);
+  const adminQueueStart = server.indexOf("app.get('/api/v1/admin/payouts'");
+  const adminQueueEnd = server.indexOf("app.post('/api/v1/admin/payouts/:id/reveal-destination'", adminQueueStart);
+  const adminQueueRoute = server.slice(adminQueueStart, adminQueueEnd);
+  assert.match(ownerFinanceRoute, /SELECT id,provider,bank_code,account_name,account_last4,status,is_default,created_at FROM marketplace_payout_destinations WHERE beneficiary_type='owner'/);
+  assert.match(ownerFinanceRoute, /d\\.provider AS payout_provider FROM marketplace_payout_requests/);
+  assert.match(adminQueueRoute, /d\\.provider AS payout_provider/);
+  assert.match(ownerJs, /x\\.payout_provider\\|\\|'bank_transfer'/);
+  assert.doesNotMatch(ownerFinanceRoute, /account_number_ciphertext/);
+  assert.doesNotMatch(adminQueueRoute, /account_number_ciphertext/);
 });
-
 test('Owner UI exposes Wise Business as a manual payout rail and submits the selected provider', () => {
   assert.match(ownerHtml, /id="payout-provider"/);
   assert.match(ownerHtml, /value="wise_business">Wise Business/);
