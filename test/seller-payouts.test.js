@@ -123,3 +123,15 @@ test('admin destination queue exposes pending seller bank destinations for verif
  assert.match(adminUi,/x\.beneficiary_type==='developer'&&x\.destination_kind==='bank'/);
  assert.match(adminUi,/isSellerBank/);
 });
+
+test('seller bank destination verification requires independent evidence and records reviewer proof',()=>{
+ const start=server.indexOf("app.post('/api/v1/admin/payout-destinations/:id/review'");
+ const end=server.indexOf("app.post('/api/v1/admin/payouts/:id/review'",start);
+ const route=server.slice(start,end);
+ assert.match(route,/destination_kind==='bank'&&destination\.beneficiary_type==='developer'/);
+ assert.match(route,/note\.length<8\|\|evidence\.length<8/);
+ assert.match(route,/proofMethod='manual_bank_review'/);
+ assert.match(route,/ownership_proof_reference=COALESCE\(\$3,ownership_proof_reference\)/);
+ assert.match(adminUi,/Independent bank\/provider evidence reference \(required\)/);
+ assert.match(adminUi,/note\.length<8/);
+});
