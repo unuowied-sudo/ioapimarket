@@ -19,7 +19,7 @@ test('owner payout retries replay only an identical request owned by the same ow
   assert.match(route, /prior\.destination_id!==req\.body\.destinationId/);
   assert.match(route, /Number\(prior\.amount_minor\)!==req\.body\.amountIdr/);
   assert.match(route, /reply\.code\(200\)\.send\(\{\.\.\.prior,replayed:true\}\)/);
-  assert.match(route, /idempotency_key\) VALUES\('owner',\$1,\$2,\$3,'IDR',\$4\)/);
+  assert.match(route, /payout_provider,idempotency_key\) VALUES\('owner',\$1,\$2,\$3,'IDR',\$5,\$4\)/);
 });
 
 test('owner payout browser keeps the same key for retries and blocks duplicate clicks', () => {
