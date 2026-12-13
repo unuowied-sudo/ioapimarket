@@ -420,6 +420,12 @@ html[data-theme="dark"] .portal-login-links{
         <p class="muted small">Admin-only review. Unknown upstream outcomes must be checked against the provider before refunding. Never paste credentials or raw request arguments into review notes.</p>
         <div id="refund-review-items" class="stack"><p class="muted small">Queue not loaded.</p></div>
       </section>
+      <section class="card hidden" id="payout-review-card">
+        <div class="row"><strong>Owner & Seller payout review</strong><button id="payout-refresh" class="secondary" type="button">Refresh queue</button></div>
+        <p class="muted small">Admin-only. Verify beneficiary, destination and supporting evidence before approval or settlement. Approval and settlement must be performed by different administrators.</p>
+        <div class="row"><select id="payout-status"><option value="">All statuses</option><option value="requested">Requested</option><option value="approved">Approved</option><option value="paid">Paid</option><option value="failed">Failed</option><option value="cancelled">Cancelled</option></select><select id="payout-beneficiary"><option value="">All beneficiaries</option><option value="owner">Owner</option><option value="developer">Seller</option></select></div>
+        <div id="payout-review-items" class="stack"><p class="muted small">Queue not loaded.</p></div>
+      </section>
       <section class="card" id="mcp-approvals-card">
         <div class="row"><strong>MCP Tool Approvals</strong><span class="status">Human review</span></div>
         <div class="row"><select id="mcp-approval-status"><option value="pending">Pending</option><option value="approved">Approved / ready</option><option value="executed">Executed</option><option value="rejected">Rejected</option><option value="failed">Failed</option></select><button id="mcp-approval-refresh" class="secondary">Refresh queue</button></div>
