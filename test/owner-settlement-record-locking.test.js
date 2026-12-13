@@ -37,3 +37,18 @@ test('settlement amount inputs are bounded to JavaScript safe integer precision'
  assert.match(route,/feeAmountMinor:\{type:'integer',minimum:0,maximum:9007199254740991\}/);
  assert.match(route,/netAmountMinor:\{type:'integer',minimum:1,maximum:9007199254740991\}/);
 });
+
+const reconcileStart=server.indexOf("app.post('/api/v1/admin/settlement-records/:id/reconcile'");
+const reconcileEnd=server.indexOf("\napp.post('/api/v1/integrations/settlements/lemon-squeezy/webhook'",reconcileStart);
+const reconcileRoute=server.slice(reconcileStart,reconcileEnd);
+
+test('provider settlement cannot create owner funds without a pre-existing receivable',()=>{
+ assert.match(reconcileRoute,/const receivable=BigInt\(await getBillingBalance\(client,\{type:'settlement_receivable'/);
+ assert.match(reconcileRoute,/if\(receivable<BigInt\(record\.net_amount_minor\)\)\{await client\.query\('ROLLBACK'\);return reply\.code\(409\)/);
+ assert.ok(reconcileRoute.indexOf("if(receivable<BigInt")<reconcileRoute.indexOf("postBalancedTransaction(client"));
+});
+
+test('recording a provider payout report alone does not credit owner payable',()=>{
+ assert.doesNotMatch(route,/type:'owner_payable'/);
+ assert.doesNotMatch(route,/postBalancedTransaction\(client/);
+});
