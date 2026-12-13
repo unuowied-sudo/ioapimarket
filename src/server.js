@@ -503,6 +503,7 @@ app.get('/api/v1/admin/wallet-payments',async(req,reply)=>{
  return {items};
 });
 app.post('/api/v1/admin/wallet-payments/:id/confirm',{schema:{params:{type:'object',additionalProperties:false,required:['id'],properties:{id:{type:'string',format:'uuid'}}},body:{type:'object',additionalProperties:false,required:['bankStatementReference','note'],properties:{bankStatementReference:{type:'string',minLength:3,maxLength:200,pattern:'.*\\S.*'},note:{type:'string',minLength:8,maxLength:500,pattern:'.*\\S.*'}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin confirmation required'});
  const client=await pool.connect();
  try{
