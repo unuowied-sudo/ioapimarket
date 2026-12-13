@@ -65,4 +65,7 @@ test('failed payout settlement requires a specific failure code and reconciliati
  assert.match(route,/independently reconciled provider\/bank evidence/);
  assert.match(route,/failureCode must not contain surrounding whitespace/);
  assert.match(route,/settlement_evidence_reference=\$2/);
+ assert.match(adminJs,/failureCode.length<3/);
+ assert.match(adminJs,/specific failure code/);
+ assert.doesNotMatch(adminJs,/\|\|'PAYOUT_FAILED'/);
 });
