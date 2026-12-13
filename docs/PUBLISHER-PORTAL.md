@@ -116,22 +116,13 @@ Migration `014_billing_wallet_owner_payout.sql` adds a balanced double-entry led
 - Ledger transactions use immutable debit/credit postings, integer IDR amounts and idempotency keys. Database deferred constraints reject unbalanced transactions.
 - A payout approval reserves the owner liability before any transfer is marked paid. A failed payout reverses that reservation.
 - Owner funds, seller payable balances and buyer wallets are separate account types. The owner payout flow never reads or transfers seller balances.
-- This PR implements the accounting and approval workflow, not an automatic bank transfer or a live buyer checkout. Xendit payment-session and money-out adapters, signed payment/payout webhooks, reconciliation and production KYC checks remain a separate integration stage.
-- Do not enable personal-bank payouts for a company-registered merchant unless the PSP confirms the individual account is an eligible withdrawal destination. Xendit's Indonesian guidance distinguishes individual businesses from non-sole-proprietorship entities.
+- This PR implements the accounting and approval workflow, not an automatic bank transfer or a live buyer checkout. Signed payment/payout webhooks, reconciliation and production KYC checks remain separate integration stages.
+- Do not enable personal-bank payouts for a company-registered merchant unless the PSP confirms the legal entity is an eligible withdrawal destination.
 
 
-## Xendit hosted checkout for buyer wallet top-ups
+## Retired payment provider: Xendit
 
-Migration `015_xendit_wallet_topups.sql` adds a unique merchant reference to each payment intent.
-
-- Configure `XENDIT_SECRET_KEY`, `XENDIT_CALLBACK_TOKEN` and a public HTTPS `APP_PUBLIC_URL` in the secret manager/runtime.
-- Buyer wallet balance and top-up history: `GET /api/v1/customers/wallet`.
-- Create an IDR top-up (Rp10,000–Rp50,000,000): `POST /api/v1/customers/wallet/topups` with `{"amountIdr":50000}`. The API returns a hosted checkout URL; redirect the buyer to it.
-- Configure Xendit's Payment Session Completed and Expired webhook to `POST /api/v1/integrations/xendit/payment-sessions`. Verify the `x-callback-token` header using the dashboard webhook token.
-- Only a completed `PAY` session with the matching merchant reference, payment session ID, amount and IDR currency credits the buyer wallet. Browser redirects never mark a payment paid.
-- Webhook event IDs are idempotent; ledger top-ups are posted as balanced debit/credit entries. Expired sessions do not credit wallets.
-
-This integration uses Xendit's hosted Payment Sessions (`POST /sessions`), not the legacy Invoice endpoint. It currently funds buyer wallets only; it does not yet purchase API listings, split seller/platform revenue, or execute owner bank payouts automatically. Test Mode and webhook delivery must be validated before enabling Live Mode.
+Xendit is not part of the approved IO API Market payment ecosystem and has been removed from active API routes and runtime configuration. Migration `044_retire_xendit_payment_provider.sql` expires any still-pending Xendit intents while preserving historical paid, failed, expired and refunded records for audit and accounting. Do not restore Xendit checkout or webhook routes.
 
 ## Lemon Squeezy and Wise settlement providers
 
@@ -155,18 +146,20 @@ Owner settlement accounts are registered independently from buyer checkout provi
 
 ## Separate buyer payment rails
 
-Migration `018_alternative_wallet_payment_rails.sql` adds wallet payment intents independent from Xendit and from owner/developer payout settings.
+Migration `018_alternative_wallet_payment_rails.sql` adds wallet payment intents independent from owner/developer payout settings. Migrations `046_add_lemon_squeezy_buyer_topups.sql` and `047_provider_specific_wallet_clearing.sql` add the Lemon Squeezy Buyer checkout rail and separate clearing accounts per provider; historical wallet top-up clearing debits are reclassified by provider.
 
 - **PayPal:** server creates an Orders v2 order and captures it server-to-server after payer approval. Wallet credit requires PayPal's capture response to be `COMPLETED`, with exact order reference, amount and USD currency. Never trust the browser redirect.
+- **Lemon Squeezy:** server creates a USD hosted checkout with a unique internal intent ID in `checkout_data.custom`. Wallet credit is issued only from a signed `order_created` webhook after checking store, variant, USD amount, paid status, refund state, test/live mode, expiry and intent identity. `order_refunded` and other non-payment events are retained for manual review; they never auto-credit or silently reverse a wallet balance.
+- **USDT TRC-20:** buyer sends the exact unique amount to the configured TRON treasury address. Server checks the solidified TRON receipt, official Tether TRC-20 contract, canonical indexed recipient and exact token units.
 - **USDT BEP-20:** buyer sends the exact unique amount to the configured BSC treasury address. Server checks BSC chain ID 56, verified token contract, recipient Transfer log, exact token units, successful receipt and configured confirmation depth.
 - **USDC Solana:** buyer sends the exact unique amount to the configured Solana treasury wallet. Server checks a finalized transaction, configured USDC mint, destination token-account owner and exact token balance delta.
 - **Wise transfer:** buyer transfers the exact IDR amount to the PT's receiving bank account and includes the generated reference. An independent admin confirms the matching bank statement before the wallet is credited. This is not a Wise API integration and does not require a Wise Business account for the PT to be onboarded as a sender.
 
-Each crypto intent includes a small unique fractional token amount beyond the displayed USD cents to reduce payment-claim races. Transaction hashes are unique across intents and cannot be claimed twice. Expired intents cannot be credited. Wallet balances remain currency-separated (USD and IDR).
+Each crypto intent includes a small unique fractional token amount beyond the displayed USD cents to reduce payment-claim races. The fractional identifier is not credited; only the displayed USD amount is added to the wallet. Transaction hashes are unique across intents and cannot be claimed twice. Expired intents cannot be credited automatically and require manual review if a late payment is detected. Wallet balances remain currency-separated (USD and IDR).
 
 Configure all treasury addresses, RPC endpoints, token contracts/mints and PayPal credentials only in a secret manager. Use a dedicated treasury wallet, verify token contracts against the canonical network, and test on sandbox/testnet before production. The implementation does not hardcode token addresses or accept arbitrary RPC/contract values from buyers. No on-chain private key is stored or needed by this application.
 
-Provider security is intentionally not forced into one HMAC scheme: PayPal uses authenticated server-side Orders API capture; BSC and Solana payments are verified against chain state; Wise bank transfers require independent bank-statement review. HMAC is used only for providers whose documented webhook contract requires it.
+Provider security is intentionally not forced into one HMAC scheme: PayPal uses authenticated server-side Orders API capture; Lemon Squeezy uses HMAC-SHA256 over the exact raw webhook body; BSC and Solana payments are verified against chain state; TRON payments require a solidified receipt; Wise bank transfers require independent bank-statement review. Owner settlement webhooks remain manual-review signals and are not treated as Buyer wallet payment evidence.
 
 ## Buyer API purchase and entitlement flow
 
