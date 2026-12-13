@@ -457,10 +457,11 @@ app.post('/api/v1/customers/wallet/paypal/capture',{schema:{body:{type:'object',
   await client.query('BEGIN');
   const intent=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE id=$1 AND customer_id=$2 FOR UPDATE",[req.body.intentId,customer.id])).rows[0];
   if(!intent||intent.payment_method!=='paypal'){await client.query('ROLLBACK');return reply.code(404).send({error:'PayPal payment intent not found'});}
-  if(intent.status==='paid'){await client.query('COMMIT');return {success:true,duplicate:true,status:'paid'};}
+  if(intent.status==='paid'){if(intent.provider_reference!==req.body.orderId){await client.query('ROLLBACK');return reply.code(409).send({error:'PayPal order does not match the paid intent'});}await client.query('COMMIT');return {success:true,duplicate:true,status:'paid'};}
   if(intent.status!=='pending'||intent.provider_reference!==req.body.orderId||new Date(intent.expires_at).getTime()<Date.now()){await client.query('ROLLBACK');return reply.code(409).send({error:'PayPal order does not match an active intent'});}
   let capture;try{capture=await capturePayPalOrder(intent.provider_reference);}catch(error){await client.query('ROLLBACK');req.log.warn({err:error},'PayPal capture failed');return reply.code(502).send({error:'PayPal capture could not be verified'});}
   if(capture.status!=='COMPLETED'||capture.amountMinor!==Number(intent.amount_minor)||capture.currency!=='USD'||capture.referenceId!==intent.id){await client.query('ROLLBACK');return reply.code(409).send({error:'PayPal capture amount, currency or reference mismatch'});}
+  const duplicateCapture=(await client.query("SELECT id FROM marketplace_alt_payment_intents WHERE transaction_reference=$1",[capture.captureId])).rows[0];if(duplicateCapture){await client.query('ROLLBACK');return reply.code(409).send({error:'PayPal capture has already been claimed'});}
   const walletId=await ensureBillingAccount(client,{type:'buyer_wallet',ownerRef:customer.id,currency:'USD',normalBalance:'credit'});
   const clearingId=await ensureBillingAccount(client,{type:'psp_clearing',ownerRef:providerClearingOwnerRef('paypal'),currency:'USD',normalBalance:'debit'});
   await postBalancedTransaction(client,{idempotencyKey:'alt-wallet-topup:'+intent.id,source:'wallet_topup',description:'PayPal wallet top-up',metadata:{orderId:intent.provider_reference,captureId:capture.captureId},postings:[{accountId:clearingId,debit:intent.amount_minor},{accountId:walletId,credit:intent.amount_minor}]});
@@ -476,6 +477,7 @@ app.post('/api/v1/admin/wallet-payments/:id/confirm',{schema:{body:{type:'object
   await client.query('BEGIN');
   const intent=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
   if(!intent||intent.payment_method!=='wise_transfer'||intent.status!=='awaiting_payment'){await client.query('ROLLBACK');return reply.code(409).send({error:'Wise transfer intent is not awaiting confirmation'});}
+  const duplicateWiseReference=(await client.query("SELECT payment_intent_id FROM marketplace_alt_payment_events WHERE provider='wise_transfer' AND external_event_id=$1",[req.body.bankStatementReference])).rows[0];if(duplicateWiseReference){await client.query('ROLLBACK');return reply.code(409).send({error:'Wise bank statement reference has already been used'});}
   const walletId=await ensureBillingAccount(client,{type:'buyer_wallet',ownerRef:intent.customer_id,currency:'IDR',normalBalance:'credit'});
   const clearingId=await ensureBillingAccount(client,{type:'psp_clearing',ownerRef:providerClearingOwnerRef('wise_transfer'),currency:'IDR',normalBalance:'debit'});
   await postBalancedTransaction(client,{idempotencyKey:'alt-wallet-topup:'+intent.id,source:'wallet_topup',description:'Wise bank transfer wallet top-up',metadata:{bankStatementReference:req.body.bankStatementReference,note:req.body.note||null},createdBy:req.user.id,postings:[{accountId:clearingId,debit:intent.amount_minor},{accountId:walletId,credit:intent.amount_minor}]});
