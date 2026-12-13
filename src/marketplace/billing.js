@@ -140,6 +140,17 @@ export function validateXenditPaymentSessionEvent(body,intent) {
 }
 
 /** Build balanced marketplace call charge/refund postings from a verified split. */
+/** Allocate platform commission to the verified company owner, or reverse that allocation on a refunded call. */
+export function buildOwnerRevenueAllocationPostings({platformId,ownerPayableId,amountMinor,direction='allocate'}) {
+ const amount=BigInt(amountMinor);
+ if(!platformId||!ownerPayableId||platformId===ownerPayableId||amount<=0n||!['allocate','reverse'].includes(direction))throw new Error('Invalid owner revenue allocation');
+ const allocate=direction==='allocate';
+ return [
+  {accountId:platformId,debit:allocate?amount.toString():'0',credit:allocate?'0':amount.toString()},
+  {accountId:ownerPayableId,debit:allocate?'0':amount.toString(),credit:allocate?amount.toString():'0'}
+ ];
+}
+
 export function buildUsageLedgerPostings({walletId,sellerId,platformId,amountMinor,platformFeeMinor,developerEarningMinor,direction='charge'}) {
  const amount=BigInt(amountMinor),fee=BigInt(platformFeeMinor),earning=BigInt(developerEarningMinor);
  if(!walletId||!sellerId||!platformId||amount<=0n||fee<0n||earning<0n||fee+earning!==amount)throw new Error('Invalid marketplace usage ledger split');
