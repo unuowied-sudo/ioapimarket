@@ -68,7 +68,7 @@ test('admin payout queues include owner and seller requests without exposing enc
  const destinationsStart=server.indexOf("app.get('/api/v1/admin/payout-destinations'");
  const destinationsEnd=server.indexOf("app.post('/api/v1/admin/payout-destinations/:id/review'",destinationsStart);
  const destinationsQueue=server.slice(destinationsStart,destinationsEnd);
- assert.match(payoutQueue,/req\\.user\\.role!=='admin'/);
+ assert.match(payoutQueue,/req\.user\.role!=='admin'/);
  assert.match(payoutQueue,/beneficiaryType/);
  assert.match(payoutQueue,/marketplace_payout_requests p JOIN marketplace_payout_destinations d/);
  assert.match(payoutQueue,/LEFT JOIN developer_profiles dp ON p\\.beneficiary_type='developer' AND dp\\.id=p\\.beneficiary_id/);
