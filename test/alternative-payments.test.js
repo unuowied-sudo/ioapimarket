@@ -47,7 +47,7 @@ test('outgoing Solana verifier requires exact treasury debit and destination cre
 });
 
 test('pins the official Tether USDT TRC20 contract address',()=>{
- assert.equal(tronAddressHex('TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t'),'a614f803b6fd780986a42c78ec9c7f77e6ded13');
+ assert.equal(tronAddressHex('TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t'),'a614f803b6fd780986a42c78ec9c7f77e6ded13c');
 });
 test('outgoing TRC20 verifier binds the transfer to the configured treasury sender',()=>{
  const tronContract='41'+'22'.repeat(20),tronRecipient='41'+'11'.repeat(20),sender='41'+'33'.repeat(20),senderTopic='0x'+sender.slice(2).padStart(64,'0');
