@@ -1,4 +1,4 @@
-import { assertPublicEndpoint } from '../mcp/policy.js';
+import { createPinnedFetch } from '../mcp/policy.js';
 
 const HTTP_METHODS = new Set(['get','post','put','patch','delete']);
 const safeName = value => String(value).replace(/[^a-zA-Z0-9_.-]/g,'_').slice(0,96);
@@ -128,7 +128,8 @@ export function validateBuyerToolArgs(tool,args={}) {
 }
 
 export async function callOpenApiTool(listing, tool, args = {}) {
-  const safeBase = await assertPublicEndpoint(listing.base_url, process.env.MARKETPLACE_UPSTREAM_ALLOWED_HOSTS || '');
+  const pinned = await createPinnedFetch(listing.base_url, process.env.MARKETPLACE_UPSTREAM_ALLOWED_HOSTS || '');
+  const safeBase = pinned.url;
   const path = tool.path.replace(/\{([^}]+)\}/g, (_, key) => {
     const value = args[key];
     if (value === undefined || value === null) throw new Error('Missing path parameter: ' + key);
@@ -154,23 +155,27 @@ export async function callOpenApiTool(listing, tool, args = {}) {
     if (!secret) throw new Error('Seller upstream credential is not configured');
     headers.set('Authorization','Bearer ' + secret);
   }
-  const response = await fetch(url, {
-    method:tool.method, headers, body:['GET','HEAD'].includes(tool.method)?undefined:body,
-    redirect:'error', signal:AbortSignal.timeout(Math.min(Math.max(Number(listing.timeout_ms)||15000,1000),120000))
-  });
-  const reader=response.body?.getReader();
-  let text='';
-  if(reader){
-    const decoder=new TextDecoder();let total=0;
-    while(true){
-      const chunk=await reader.read();if(chunk.done)break;
-      total+=chunk.value.byteLength;
-      if(total>1024*1024){await reader.cancel();throw new Error('Upstream response exceeded 1 MB');}
-      text+=decoder.decode(chunk.value,{stream:true});
+  try {
+    const response = await pinned.fetch(url, {
+      method:tool.method, headers, body:['GET','HEAD'].includes(tool.method)?undefined:body,
+      signal:AbortSignal.timeout(Math.min(Math.max(Number(listing.timeout_ms)||15000,1000),120000))
+    });
+    const reader=response.body?.getReader();
+    let text='';
+    if(reader){
+      const decoder=new TextDecoder();let total=0;
+      while(true){
+        const chunk=await reader.read();if(chunk.done)break;
+        total+=chunk.value.byteLength;
+        if(total>1024*1024){await reader.cancel();throw new Error('Upstream response exceeded 1 MB');}
+        text+=decoder.decode(chunk.value,{stream:true});
+      }
+      text+=decoder.decode();
     }
-    text+=decoder.decode();
+    let data;
+    try { data = text ? JSON.parse(text) : null; } catch { data = { text:text.slice(0,16000) }; }
+    return { isError:!response.ok, structuredContent:data, content:[{type:'text',text:JSON.stringify({status:response.status,data}).slice(0,16000)}] };
+  } finally {
+    await pinned.close();
   }
-  let data;
-  try { data = text ? JSON.parse(text) : null; } catch { data = { text:text.slice(0,16000) }; }
-  return { isError:!response.ok, structuredContent:data, content:[{type:'text',text:JSON.stringify({status:response.status,data}).slice(0,16000)}] };
 }
