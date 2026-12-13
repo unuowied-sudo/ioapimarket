@@ -801,7 +801,7 @@ app.post('/api/v1/publisher/mcp-servers/:id/test',async(req,reply)=>{
  const server=(await pool.query("SELECT s.* FROM seller_mcp_servers s JOIN developer_profiles d ON d.id=s.developer_id WHERE s.id=$1 AND d.owner_user_id=$2",[req.params.id,req.user.id])).rows[0];
  if(!server)return reply.code(404).send({error:'Seller MCP server not found'});
  // Keep seller diagnostics isolated from the live Buyer execution session.
- const connectionId='seller-mcp-test:'+server.id;
+ const connectionId='seller-mcp-test:'+server.id+':'+randomUUID();
  try {
   let authToken=null;
   if(server.credential_ciphertext){
