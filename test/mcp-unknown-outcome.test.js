@@ -38,9 +38,11 @@ test('metered Skill commission is allocated to the verified owner and retained f
  assert.match(refunds,/direction: 'reverse'/);
 });
 
-test('company commission accrues for the owner role independently of payout verification state',()=>{
+test('commission recognition requires exactly one owner account and cannot silently strand platform revenue',()=>{
  const ownerLookup=/SELECT id AS owner_user_id FROM admin_users WHERE role='owner' ORDER BY id LIMIT 2/g;
  assert.equal([...server.matchAll(ownerLookup)].length,2);
+ assert.equal([...server.matchAll(/ownerAccounts\.length!==1/g)].length,2);
+ assert.equal([...server.matchAll(/Exactly one owner account is required before marketplace commission can be recognized/g)].length,2);
+ assert.doesNotMatch(server,/if\(ownerAccounts\.length===1\)/);
  assert.doesNotMatch(server,/SELECT p\.owner_user_id FROM marketplace_owner_profiles p JOIN admin_users u ON u\.id=p\.owner_user_id WHERE p\.entity_type='perseroan_perorangan' AND p\.merchant_verification_status='verified'/);
- assert.match(server,/payout_kyc_status!=='verified'\|\|profile\.merchant_verification_status!=='verified'/);
 });
