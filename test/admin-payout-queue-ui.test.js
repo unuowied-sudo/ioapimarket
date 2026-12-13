@@ -17,6 +17,7 @@ test('payout review controls are admin-only and backed by admin payout endpoints
 
 test('payout queue UI filters beneficiary and status, escapes API data, and masks bank details',()=>{
  assert.match(html,/id="payout-status"/);
+ assert.match(html,/value="processing">Processing \/ claimed/);
  assert.match(html,/id="payout-beneficiary"/);
  assert.match(app,/esc\(item\.account_last4/);
  assert.match(app,/esc\(item\.account_name/);
