@@ -2117,6 +2117,7 @@ app.post('/api/v1/admin/marketplace-refunds/:usageId/resolve',{schema:{body:{typ
   if(!usage){await client.query('ROLLBACK');return reply.code(409).send({error:'Usage or idempotency record is missing; reconcile before resolving'});}
   const job=(await client.query("SELECT usage_id,status,entitlement_id FROM marketplace_call_refund_jobs WHERE usage_id=$1 FOR UPDATE",[usage.id])).rows[0]||null;
   const isUnknown=usage.idempotency_status==='unknown'&&usage.outcome==='pending';
+  if(isUnknown&&job&&job.status!=='manual_review'){await client.query('ROLLBACK');return reply.code(409).send({error:'Billable call has not entered manual review; refresh the queue before resolving'});}
   const retryFailedRefund=Boolean(job&&job.status==='manual_review'&&usage.outcome==='failure');
   if(!isUnknown&&!retryFailedRefund){await client.query('ROLLBACK');return reply.code(409).send({error:'Only unresolved calls or exhausted confirmed refunds can be resolved'});}
   const billable=Boolean(job);
