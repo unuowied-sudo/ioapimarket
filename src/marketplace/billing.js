@@ -52,6 +52,8 @@ function stableJson(value) {
 
 export async function postBalancedTransaction(client,{idempotencyKey,source,description,metadata={},createdBy=null,postings}) {
   if(!Array.isArray(postings)||postings.length<2)throw new Error('Ledger transaction requires at least two postings');
+  const postingAccounts=postings.map(item=>String(item.accountId||''));
+  if(new Set(postingAccounts).size!==postingAccounts.length)throw new Error('Ledger transaction cannot contain duplicate account postings');
   for(const item of postings){
    const debit=BigInt(item.debit||0),credit=BigInt(item.credit||0);
    if(!item.accountId||debit<0n||credit<0n||!((debit>0n&&credit===0n)||(credit>0n&&debit===0n))){
