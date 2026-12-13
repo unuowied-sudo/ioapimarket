@@ -1,5 +1,4 @@
--- Freeze Buyer wallet spending after verified Lemon Squeezy refunds/disputes.
--- Holds are operational controls; they do not fabricate a ledger reversal.
+-- Provider refund/dispute wallet hold controls are enforced by purchase and metering routes.
 CREATE TABLE IF NOT EXISTS marketplace_wallet_payment_holds (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  customer_id uuid NOT NULL REFERENCES marketplace_customers(id) ON DELETE RESTRICT,
@@ -25,6 +24,5 @@ CREATE TABLE IF NOT EXISTS marketplace_wallet_payment_holds (
 CREATE INDEX IF NOT EXISTS marketplace_wallet_payment_holds_active_customer_idx
  ON marketplace_wallet_payment_holds(customer_id,currency,created_at)
  WHERE status='active';
-
 COMMENT ON TABLE marketplace_wallet_payment_holds IS
  'Blocks Buyer wallet spending after provider refund/dispute exceptions until an independently documented admin resolution; does not itself reverse funds.';
