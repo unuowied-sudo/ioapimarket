@@ -44,3 +44,8 @@ test('an identical payout retry replays before rechecking mutable KYC status', (
   const kyc = route.indexOf("if(profile.payout_kyc_status!=='verified'");
   assert.ok(profile >= 0 && prior > profile && kyc > prior);
 });
+
+
+test('owner payout request locks its verified destination against concurrent disable or re-verification',()=>{
+  assert.match(route,/beneficiary_type='owner' AND beneficiary_id=\$2 AND status='verified' FOR UPDATE/);
+});
