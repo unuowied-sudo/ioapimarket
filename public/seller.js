@@ -13,7 +13,7 @@ $('servers').querySelectorAll('[data-test]').forEach(b=>b.onclick=async()=>{try{
 function payoutRetryStorageKey(){return 'ioam-seller-payout-retry:'+String(user?.id||'seller');}
 function renderSellerFinance(data){
  const p=data.profile;$('seller-balance').textContent=money(data.availableBalanceMinor||0,'IDR');
- $('seller-verification').textContent='Verification: '+(p?.verification_status||'profile required');
+ $('seller-verification').textContent='Verification: '+(p?.verification_status||'profile required');\n $('seller-balance-currencies').textContent=Object.entries(data.balances||{}).filter(([currency])=>currency!=='IDR').map(([currency,value])=>currency+' '+money(value,currency)).join(' · ')||'No other currency balances';
  const destinations=Array.isArray(data.destinations)?data.destinations:[];
  $('seller-destinations').innerHTML=destinations.length?destinations.map(x=>'<article class="item"><div class="row"><strong>'+esc(x.bank_code)+' ···· '+esc(x.account_last4)+'</strong><span class="pill '+(x.status==='verified'?'good':'warn')+'">'+esc(x.status)+'</span></div><p class="muted small">'+esc(x.account_name)+'</p></article>').join(''):'<p class="muted small">No bank destination added yet.</p>';
  const select=$('seller-payout-destination'),previous=select.value;
@@ -29,8 +29,8 @@ $('seller-destination-form').onsubmit=async e=>{e.preventDefault();const button=
 $('seller-payout-form').onsubmit=async e=>{e.preventDefault();const button=e.target.querySelector('button[type="submit"]'),destinationId=$('seller-payout-destination').value,amountIdr=Number($('seller-payout-amount').value);if(!destinationId||!Number.isSafeInteger(amountIdr)||amountIdr<10000){notice('Choose a verified destination and enter a valid payout amount.');return;}
  const keyStore=payoutRetryStorageKey(),payload={destinationId,amountIdr};let saved=null;try{saved=JSON.parse(localStorage.getItem(keyStore)||'null')}catch{}
  const key=saved&&saved.destinationId===destinationId&&saved.amountIdr===amountIdr?saved.key:crypto.randomUUID();
- localStorage.setItem(keyStore,JSON.stringify({...payload,key}));button.disabled=true;
- try{const result=await api('/api/v1/publisher/payouts',{method:'POST',headers:{'Idempotency-Key':key},body:JSON.stringify(payload)});localStorage.removeItem(keyStore);notice(result.replayed?'Existing payout request recovered.':'Payout request submitted for independent review.');try{await load()}catch{notice('Payout request was created, but balance refresh failed. Reload the page to update its status; do not submit a new request.');}}
+ try{localStorage.setItem(keyStore,JSON.stringify({...payload,key}));}catch{notice('Payout retry protection needs browser storage. Enable local storage before submitting.');return;}button.disabled=true;
+ try{const result=await api('/api/v1/publisher/payouts',{method:'POST',headers:{'Idempotency-Key':key},body:JSON.stringify(payload)});try{localStorage.removeItem(keyStore)}catch{}notice(result.replayed?'Existing payout request recovered.':'Payout request submitted for independent review.');try{await load()}catch{notice('Payout request was created, but balance refresh failed. Reload the page to update its status; do not submit a new request.');}}
  catch(error){notice(error.message+' Retry with the same amount and destination to safely reuse the request key.');}
  finally{button.disabled=false;}
 };
