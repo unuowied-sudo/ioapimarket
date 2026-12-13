@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 
 const server=await readFile(new URL('../src/server.js',import.meta.url),'utf8');
 const migration=await readFile(new URL('../sql/migrations/043_owner_settlement_bank_reference_integrity.sql',import.meta.url),'utf8');
+const feeMigration=await readFile(new URL('../sql/migrations/048_provider_fee_expense_account.sql',import.meta.url),'utf8');
 const start=server.indexOf("app.post('/api/v1/admin/settlement-records',{");
 const end=server.indexOf("\napp.post('/api/v1/admin/settlement-records/:id/reconcile'",start);
 const route=server.slice(start,end);
@@ -43,10 +44,17 @@ const reconcileStart=server.indexOf("app.post('/api/v1/admin/settlement-records/
 const reconcileEnd=server.indexOf("\napp.post('/api/v1/integrations/settlements/lemon-squeezy/webhook'",reconcileStart);
 const reconcileRoute=server.slice(reconcileStart,reconcileEnd);
 
-test('provider settlement cannot create owner funds without a pre-existing receivable',()=>{
- assert.match(reconcileRoute,/const receivable=BigInt\(await getBillingBalance\(client,\{type:'settlement_receivable'/);
- assert.match(reconcileRoute,/if\(receivable<BigInt\(record\.net_amount_minor\)\)\{await client\.query\('ROLLBACK'\);return reply\.code\(409\)/);
- assert.ok(reconcileRoute.indexOf("if(receivable<BigInt")<reconcileRoute.indexOf("postBalancedTransaction(client"));
+test('provider settlement can reconcile only against verified provider clearing and books fees separately',()=>{
+ assert.match(reconcileRoute,/providerClearingOwnerRef\(record\.provider\)/);
+ assert.match(reconcileRoute,/type:'psp_clearing',ownerRef:providerRef/);
+ assert.match(reconcileRoute,/type:'provider_fee_expense',ownerRef:providerRef/);
+ assert.match(reconcileRoute,/clearingBalance<gross/);
+ assert.match(reconcileRoute,/source:'provider_settlement'/);
+ assert.match(reconcileRoute,/debit:net/);
+ assert.match(reconcileRoute,/credit:gross/);
+ assert.match(reconcileRoute,/debit:fee/);
+ assert.doesNotMatch(reconcileRoute,/type:'settlement_receivable'/);
+ assert.ok(reconcileRoute.indexOf('clearingBalance<gross')<reconcileRoute.indexOf('postBalancedTransaction(client'));
 });
 
 test('recording a provider payout report alone does not credit owner payable',()=>{
@@ -66,4 +74,18 @@ test('settlement reconciliation enforces unique bank statement evidence at the d
  assert.match(migration,/CREATE UNIQUE INDEX IF NOT EXISTS marketplace_owner_settlement_bank_reference_uq/);
  assert.match(migration,/ON marketplace_owner_settlement_records\(owner_user_id,currency,bank_statement_reference\)/);
  assert.match(reconcileRoute,/error\.code==='23505'/);
+});
+
+test('settlement account eligibility, provider and currency are revalidated under lock at reconciliation',()=>{
+ assert.match(reconcileRoute,/FROM marketplace_owner_settlement_accounts WHERE id=\$1 FOR UPDATE/);
+ assert.match(reconcileRoute,/account\.eligibility_status!=='eligible'/);
+ assert.match(reconcileRoute,/account\.verification_status!=='verified'/);
+ assert.match(reconcileRoute,/account\.provider!==record\.provider/);
+ assert.match(reconcileRoute,/account\.settlement_currency!==record\.currency/);
+ assert.ok(reconcileRoute.indexOf('FOR UPDATE')<reconcileRoute.indexOf('postBalancedTransaction(client'));
+});
+
+test('provider fee expense is a supported ledger account type',()=>{
+ assert.match(feeMigration,/provider_fee_expense/);
+ assert.match(reconcileRoute,/type:'provider_fee_expense'/);
 });
