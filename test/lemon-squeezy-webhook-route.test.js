@@ -49,3 +49,9 @@ test('Lemon Squeezy checkout intent starts pending so its paid webhook can claim
  assert.match(create,/\['paypal','lemon_squeezy'\]\.includes\(method\)\?'pending':'awaiting_payment'/);
  assert.ok(create.indexOf("method==='lemon_squeezy'")>create.indexOf("INSERT INTO marketplace_alt_payment_intents"));
 });
+
+test('Lemon Squeezy checkout is disabled without an absolute HTTPS return URL',()=>{
+ assert.match(server,/lemonSqueezyRedirectUrl = process\.env\.LEMON_SQUEEZY_CHECKOUT_REDIRECT_URL/);
+ assert.match(server,/lemonSqueezyRedirectUrl\)\),settlement:'webhook_verified'/);
+ assert.match(server,/const redirectUrl=lemonSqueezyRedirectUrl/);
+});
