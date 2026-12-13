@@ -32,6 +32,7 @@ test('reconciliation refuses zero or multiple owners and replays a completed bat
   assert.match(reconcile, /Exactly one owner account is required for commission reconciliation/);
   assert.match(reconcile, /idempotency_key LIKE \$1/);
   assert.match(reconcile, /replayed:true/);
+  assert.match(reconcile, /platformAccounts\.length===0/);
 });
 
 test('reconciliation locks every ledger account in canonical order before reading balances', () => {
