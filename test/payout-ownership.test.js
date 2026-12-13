@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { generateKeyPairSync, sign } from 'node:crypto';
+import { generateKeyPairSync, sign, createHash } from 'node:crypto';
 import { Wallet } from 'ethers';
 import { verifyOwnerPayoutWalletSignature } from '../src/marketplace/payout-ownership.js';
 
@@ -27,4 +27,14 @@ test('Solana payout wallet ownership verifies Ed25519 signature and exact public
  const signature=base58Encode(sign(null,Buffer.from(message),privateKey));
  assert.equal(verifyOwnerPayoutWalletSignature({provider:'usdc_solana',address,message,signature}),true);
  assert.equal(verifyOwnerPayoutWalletSignature({provider:'usdc_solana',address:base58Encode(Buffer.alloc(32,7)),message,signature}),false);
+});
+
+test('TRC20 payout wallet ownership validates the Tron Base58Check address',async()=>{
+ const wallet=Wallet.createRandom(),payload=Buffer.concat([Buffer.from([0x41]),Buffer.from(wallet.address.slice(2),'hex')]);
+ const checksum=createHash('sha256').update(createHash('sha256').update(payload).digest()).digest().subarray(0,4);
+ const tronAddress=base58Encode(Buffer.concat([payload,checksum]));
+ const message='IO API Market payout address ownership verification\nChallenge: tron-test-123456789';
+ const signature=await wallet.signMessage(message);
+ assert.equal(verifyOwnerPayoutWalletSignature({provider:'usdt_trc20',address:tronAddress,message,signature}),true);
+ assert.equal(verifyOwnerPayoutWalletSignature({provider:'usdt_trc20',address:base58Encode(Buffer.alloc(25)),message,signature}),false);
 });
