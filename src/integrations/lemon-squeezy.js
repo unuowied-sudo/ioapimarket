@@ -2,14 +2,14 @@ const API_URL='https://api.lemonsqueezy.com/v1/checkouts';
 
 function positiveId(value) {
  const text=String(value??'');
- return /^[1-9][0-9]{0,17}$/.test(text)?text:null;
+ return /^[1-9][0-9]{0,15}$/.test(text)&&Number.isSafeInteger(Number(text))?text:null;
 }
 
 export function buildLemonSqueezyCheckoutPayload({storeId,variantId,amountMinor,intentId,email,redirectUrl,testMode=false}) {
  const store=positiveId(storeId),variant=positiveId(variantId);
  if(!store||!variant)throw new Error('Lemon Squeezy store and variant IDs must be positive numeric IDs');
  if(!Number.isSafeInteger(amountMinor)||amountMinor<1000||amountMinor>1000000000)throw new Error('Lemon Squeezy checkout amount is outside the permitted range');
- if(typeof intentId!=='string'||!/^[0-9a-f-]{36}$/i.test(intentId))throw new Error('A valid internal payment intent ID is required');
+ if(typeof intentId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(intentId))throw new Error('A valid internal payment intent ID is required');
  const redirect=new URL(redirectUrl);
  if(redirect.protocol!=='https:'||redirect.username||redirect.password||redirect.hash)throw new Error('Lemon Squeezy redirect URL must be a credential-free HTTPS URL');
  return {data:{
@@ -33,7 +33,7 @@ export async function createLemonSqueezyCheckout({apiKey,storeId,variantId,amoun
  if(!response.ok)throw new Error('Lemon Squeezy checkout creation failed with HTTP '+response.status);
  const body=await response.json();
  const id=body?.data?.id,url=body?.data?.attributes?.url;
- if(body?.data?.type!=='checkouts'||typeof id!=='string'||!/^[-0-9a-f]{36}$/i.test(id)||typeof url!=='string')throw new Error('Lemon Squeezy returned an invalid checkout response');
+ if(body?.data?.type!=='checkouts'||typeof id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)||typeof url!=='string')throw new Error('Lemon Squeezy returned an invalid checkout response');
  let parsed;try{parsed=new URL(url);}catch{throw new Error('Lemon Squeezy returned an invalid checkout URL');}
  if(parsed.protocol!=='https:'||!parsed.hostname.endsWith('.lemonsqueezy.com')||!parsed.pathname.startsWith('/checkout/'))throw new Error('Lemon Squeezy returned an untrusted checkout URL');
  return {checkoutId:id,checkoutUrl:url};
@@ -45,8 +45,8 @@ export function validateLemonSqueezyWalletOrder(body,{storeId,variantId,amountMi
  if(String(custom?.wallet_topup_intent_id||'')!==String(intentId))return {ok:false,reason:'payment_intent_mismatch'};
  if(Number(attrs?.store_id)!==Number(storeId)||attrs?.currency!=='USD'||attrs?.status!=='paid'||attrs?.refunded===true||attrs?.refunded_at!=null)return {ok:false,reason:'order_status_or_store_mismatch'};
  const observedTestMode=typeof attrs?.test_mode==='boolean'?attrs.test_mode:item?.test_mode;
- if(typeof observedTestMode==='boolean'&&observedTestMode!==Boolean(testMode))return {ok:false,reason:'test_mode_mismatch'};
- if(!item||Number(item.variant_id)!==Number(variantId)||!Number.isSafeInteger(Number(item.price))||Number(item.price)!==amountMinor)return {ok:false,reason:'order_amount_or_variant_mismatch'};
+ if(typeof observedTestMode!=='boolean'||observedTestMode!==Boolean(testMode))return {ok:false,reason:'test_mode_mismatch'};
+ if(!item||!Number.isSafeInteger(item.variant_id)||item.variant_id!==Number(variantId)||!Number.isSafeInteger(item.price)||item.price!==amountMinor)return {ok:false,reason:'order_amount_or_variant_mismatch'};
  if(Number(attrs?.discount_total||0)!==0)return {ok:false,reason:'discounted_order_not_supported'};
  if(typeof item.test_mode==='boolean'&&item.test_mode!==Boolean(testMode))return {ok:false,reason:'order_item_test_mode_mismatch'};
  return {ok:true,orderId:String(resource.id)};
