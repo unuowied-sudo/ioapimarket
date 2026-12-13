@@ -41,3 +41,11 @@ test('signed non-order events are retained for manual review and never credited 
  assert.match(other,/manual_review/);
  assert.doesNotMatch(other,/postBalancedTransaction/);
 });
+
+test('Lemon Squeezy checkout intent starts pending so its paid webhook can claim it',()=>{
+ const createStart=server.indexOf("app.post('/api/v1/customers/wallet/alternative-topups'");
+ const createEnd=server.indexOf("app.post('/api/v1/customers/wallet/alternative-topups/tx'",createStart);
+ const create=server.slice(createStart,createEnd);
+ assert.match(create,/\['paypal','lemon_squeezy'\]\.includes\(method\)\?'pending':'awaiting_payment'/);
+ assert.ok(create.indexOf("method==='lemon_squeezy'")>create.indexOf("INSERT INTO marketplace_alt_payment_intents"));
+});
