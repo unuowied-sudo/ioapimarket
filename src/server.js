@@ -223,7 +223,7 @@ async function buyerTools(customerId,req) {
    if(!runtime.listConnections().find(item=>item.id===connectionId)?.enabled) {
     try { await runtime.connect(connectionId); } catch(error) { req.log.warn({err:error,serverId:server.id},'Seller MCP unavailable'); continue; }
    }
-   for(const tool of runtime.getTools(connectionId)||[])tools.push({name:listing.slug+'__'+tool.name,description:tool.description,inputSchema:tool.inputSchema,listingId:listing.id,listingSlug:listing.slug,remoteConnectionId:connectionId,remoteToolName:tool.name});
+   for(const tool of runtime.getTools(connectionId)||[])tools.push({name:listing.slug+'__'+tool.name,description:tool.description,inputSchema:tool.inputSchema,listingId:listing.id,listingSlug:listing.slug,listing,remoteConnectionId:connectionId,remoteToolName:tool.name});
   } else for(const tool of openApiTools(listing))tools.push({...tool,listingId:listing.id,listingSlug:listing.slug,listing});
  }
  return tools;
