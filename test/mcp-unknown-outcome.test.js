@@ -19,7 +19,7 @@ test('upstream errors and transport failures remain unresolved until reconciliat
  assert.ok(server.includes("status='unknown',updated_at=now() WHERE id=$1 AND status='processing'"));
  assert.match(server,/unknownReason\|\|'Upstream outcome could not be confirmed\.'/);
  assert.match(server,/outcome==='unknown'\?\{jsonrpc:'2\.0',id,error:\{code:-32006/);
- assert.ok(refunds.includes("FROM marketplace_buyer_tool_usage u"));
+ assert.ok(refunds.includes("FROM marketplace_buyer_tool_usage u"));\n assert.ok(refunds.includes("i.updated_at<now()-interval '3 minutes'"));
 });
 
 test('admin reconciliation supports billed and unbilled calls without replaying upstream',()=>{
