@@ -36,10 +36,15 @@ test('execution claims can only be released by a different admin with an audit r
  const start=server.indexOf("app.post('/api/v1/admin/payouts/:id/release-claim'");
  const end=server.indexOf("app.post('/api/v1/admin/payouts/:id/reveal-destination'",start);
  const route=server.slice(start,end);
- assert.match(route,/required:\['reason'\]/);
+ assert.match(route,/required:\['reason','reconciliationReference'\]/);
  assert.match(route,/payout\.execution_claimed_by===req\.user\.id/);
+ assert.match(route,/execution_claimed_at/);
+ assert.match(route,/Date\.now\(\)-claimedAt<30\*60\*1000/);
+ assert.match(route,/reconciliationReference/);
  assert.match(route,/status='approved',execution_claimed_by=NULL,execution_claimed_at=NULL/);
  assert.match(route,/billing\.payout_execution_claim_released/);
+ assert.match(adminJs,/data-payout-release-evidence/);
+ assert.match(adminJs,/reconciliationReference/);
  assert.match(migration,/execution_claimed_by uuid REFERENCES admin_users\(id\)/);
  assert.match(migration,/execution_claimed_at timestamptz/);
 });
