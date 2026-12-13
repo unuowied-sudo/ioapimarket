@@ -1660,6 +1660,7 @@ app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additio
   const payout=(await client.query("SELECT * FROM marketplace_payout_requests WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
   if(!payout||payout.status!=='approved'){await client.query('ROLLBACK');return reply.code(409).send({error:'Only approved payouts can be settled'});}
   if(req.body.status==='paid'&&!req.body.providerReference){await client.query('ROLLBACK');return reply.code(400).send({error:'Provider reference is required for paid payouts'});}
+  if(!['owner','developer'].includes(payout.beneficiary_type)){await client.query('ROLLBACK');return reply.code(409).send({error:'Unsupported payout beneficiary type'});}
   if(payout.reviewed_by===req.user.id){await client.query('ROLLBACK');return reply.code(403).send({error:'A different administrator must settle a payout approved by another administrator'});}
   if(req.body.status==='paid'){
    if(payout.beneficiary_type==='owner'){
