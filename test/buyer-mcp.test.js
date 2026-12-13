@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { openApiTools, validateOpenApiToolArgs } from '../src/marketplace/buyer-mcp.js';
+import { openApiTools, validateOpenApiToolArgs, validateBuyerToolArgs } from '../src/marketplace/buyer-mcp.js';
 
 test('converts OpenAPI operations into namespaced buyer MCP tools',()=>{
  const listing={slug:'weather-api',openapi_document:{openapi:'3.1.0',paths:{
@@ -57,4 +57,15 @@ test('buyer MCP uniqueItems compares JSON objects independent of key order',()=>
  const tool={inputSchema:{type:'object',additionalProperties:false,properties:{items:{type:'array',uniqueItems:true,items:{type:'object',additionalProperties:true}}}}};
  assert.equal(validateOpenApiToolArgs(tool,{items:[{a:1,b:2},{b:2,a:1}]}).ok,false);
  assert.equal(validateOpenApiToolArgs(tool,{items:[{a:1,b:2},{a:1,b:3}]}).ok,true);
+});
+
+
+test('remote MCP tools accept standard JSON Schema keywords outside the OpenAPI validator subset',()=>{
+ const remoteTool={remoteConnectionId:'seller-mcp:123',inputSchema:{type:'object',properties:{
+  query:{type:'string',format:'email',pattern:'^[^@]+@[^@]+$'},
+  choice:{anyOf:[{type:'string'},{type:'integer'}]}
+ }}};
+ assert.deepEqual(validateBuyerToolArgs(remoteTool,{query:'buyer@example.com',choice:3}),{ok:true});
+ assert.deepEqual(validateBuyerToolArgs(remoteTool,{query:'buyer@example.com',choice:{nested:true}}),{ok:true});
+ assert.equal(validateBuyerToolArgs(remoteTool,[]).ok,false);
 });
