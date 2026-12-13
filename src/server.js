@@ -390,7 +390,7 @@ app.post('/api/v1/customers/wallet/alternative-topups',{schema:{body:{type:'obje
  const intent=rows[0];
  if(method==='lemon_squeezy'){
   try{
-   const redirectUrl=process.env.LEMON_SQUEEZY_CHECKOUT_REDIRECT_URL||publicUrl.replace(/\\/$/,'')+'/marketplace?payment=complete';
+   const redirectUrl=process.env.LEMON_SQUEEZY_CHECKOUT_REDIRECT_URL||publicUrl.replace(/\/$/,'')+'/marketplace?payment=complete';
    const testMode=process.env.LEMON_SQUEEZY_TEST_MODE==='true';
    const checkout=await createLemonSqueezyCheckout({apiKey:process.env.LEMON_SQUEEZY_API_KEY,storeId:process.env.LEMON_SQUEEZY_STORE_ID,variantId:process.env.LEMON_SQUEEZY_VARIANT_ID,amountMinor:amount,intentId:intent.id,email:customer.email,redirectUrl,testMode});
    await pool.query("UPDATE marketplace_alt_payment_intents SET provider_reference=$1,checkout_url=$2,updated_at=now() WHERE id=$3",[checkout.checkoutId,checkout.checkoutUrl,intent.id]);
