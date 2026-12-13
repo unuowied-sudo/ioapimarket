@@ -1557,7 +1557,7 @@ app.post('/api/v1/publisher/payouts',{schema:{body:{type:'object',additionalProp
   await client.query('BEGIN');
   const profile=(await client.query("SELECT id,verification_status FROM developer_profiles WHERE owner_user_id=$1 FOR UPDATE",[req.user.id])).rows[0];
   if(!profile){await client.query('ROLLBACK');return reply.code(409).send({error:'Create a seller profile first'});}
-  const prior=(await client.query("SELECT id,beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,status,requested_at FROM marketplace_payout_requests WHERE idempotency_key=$1 FOR UPDATE",[idempotencyKey])).rows[0];
+  const prior=(await client.query("SELECT id,beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,status,requested_at FROM marketplace_payout_requests WHERE idempotency_key=$1",[idempotencyKey])).rows[0];
   if(prior){
    if(prior.beneficiary_type!=='developer'||prior.beneficiary_id!==profile.id||prior.destination_id!==req.body.destinationId||Number(prior.amount_minor)!==req.body.amountIdr||prior.currency!=='IDR'){await client.query('ROLLBACK');return reply.code(409).send({error:'Idempotency-Key was already used for a different payout request'});}
    await client.query('COMMIT');return reply.code(200).send({...prior,replayed:true});
