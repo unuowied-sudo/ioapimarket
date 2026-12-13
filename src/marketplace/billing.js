@@ -190,7 +190,7 @@ export function decryptPayoutIdentifier(value) {
  if(plaintext.length<3||plaintext.length>254||/[\\u0000-\\u001f\\u007f]/.test(plaintext)||plaintext.trim()!==plaintext)throw new Error('Invalid payout identifier');
  return plaintext;
 }
-export function payoutIdentifierFingerprint(value) {
- if(typeof value!=='string'||value.length<3||value.length>254)throw new Error('Invalid payout identifier');
- return createHash('sha256').update(value.trim().toLowerCase()).digest('hex');
+export function payoutIdentifierFingerprint(value,{caseSensitive=false}={}) {
+ if(typeof value!=='string'||value.length<3||value.length>254||value.trim()!==value)throw new Error('Invalid payout identifier');
+ return createHash('sha256').update(caseSensitive?value:value.toLowerCase()).digest('hex');
 }
