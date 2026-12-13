@@ -26,7 +26,16 @@ test('seller MCP connection diagnostics use a runtime session isolated from Buye
 
 test('seller MCP diagnostic session is closed on success and failure',()=>{
  const route=server.slice(server.indexOf("app.post('/api/v1/publisher/mcp-servers/:id/test'"),server.indexOf("app.get('/api/v1/storefront/categories'"));
- assert.ok(route.includes('await runtime.disconnect(connectionId);'));
- assert.ok(route.indexOf('await runtime.disconnect(connectionId);') < route.indexOf("return {status:'connected'"));
- assert.ok(route.lastIndexOf('await runtime.disconnect(connectionId);') > route.indexOf('} catch(error)'));
+ assert.ok(route.includes('await runtime.dispose(connectionId);'));
+ assert.ok(route.indexOf('await runtime.dispose(connectionId);') < route.indexOf("return {status:'connected'"));
+ assert.ok(route.lastIndexOf('await runtime.dispose(connectionId);') > route.indexOf('} catch(error)'));
+});
+
+
+test('seller MCP diagnostic connections are disposed instead of retained in runtime registry',()=>{
+ const route=server.slice(server.indexOf("app.post('/api/v1/publisher/mcp-servers/:id/test'"),server.indexOf("app.get('/api/v1/storefront/categories'"));
+ assert.ok(route.includes('await runtime.dispose(connectionId);'));
+ assert.equal(route.includes('await runtime.disconnect(connectionId);'),false);
+ const runtimeSource=readFile(new URL('../src/mcp/runtime.js',import.meta.url),'utf8');
+ return runtimeSource.then(source=>assert.match(source,/async dispose\(id\)[\s\S]*?#connections\.delete\(id\)/));
 });
