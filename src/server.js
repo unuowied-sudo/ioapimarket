@@ -1920,7 +1920,7 @@ app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additio
      if(!req.body.providerReference){await client.query('ROLLBACK');return reply.code(400).send({error:'Bank / Wise transfer reference is required'});}
     }else if(payout.currency==='USD'&&destination.destination_kind==='paypal'){
      if(destination.provider!=='paypal_business'||destination.payout_currency!=='USD'||destination.ownership_proof_method!=='manual_paypal_review'||!destination.ownership_proof_verified_at||payout.payout_asset){await client.query('ROLLBACK');return reply.code(409).send({error:'PayPal destination proof or payout currency is invalid'});}
-     if(!req.body.providerReference){await client.query('ROLLBACK');return reply.code(400).send({error:'PayPal Payouts transaction reference is required'});}
+     if(!req.body.providerReference){await client.query('ROLLBACK');return reply.code(400).send({error:'PayPal transfer reference is required'});}
     }else if(payout.currency==='USD'&&destination.destination_kind==='crypto'&&payout.payout_asset){
      const rails={usdt_trc20:{asset:'USDT',network:'TRC20',decimals:6},usdt_bep20:{asset:'USDT',network:'BEP20',decimals:18},usdc_solana:{asset:'USDC',network:'SOLANA',decimals:6}};
      const rail=rails[destination.provider];
