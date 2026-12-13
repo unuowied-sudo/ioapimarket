@@ -27,7 +27,9 @@ export function trustedRequestOrigin(origin, publicUrl) {
   if (typeof origin !== 'string' || !origin || typeof publicUrl !== 'string' || !publicUrl) return false;
   try {
     const expected = new URL(publicUrl);
-    return expected.protocol === 'https:' && origin === expected.origin;
+    const secureOrigin = expected.protocol === 'https:';
+    const localDevelopmentOrigin = expected.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(expected.hostname);
+    return (secureOrigin || localDevelopmentOrigin) && origin === expected.origin;
   } catch {
     return false;
   }
