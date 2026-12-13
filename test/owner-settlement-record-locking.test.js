@@ -59,6 +59,7 @@ test('settlement reconciliation trims and rejects empty bank statement reference
  assert.match(reconcileRoute,/if\(bankReference\.length<3\)/);
  assert.match(reconcileRoute,/bank_statement_reference=\$1/);
  assert.match(reconcileRoute,/\[bankReference,/);
+ assert.match(reconcileRoute,/bankStatementReference:bankReference/);
 });
 
 test('settlement reconciliation enforces unique bank statement evidence at the database layer',()=>{
