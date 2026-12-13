@@ -6,6 +6,8 @@ test('remote endpoint allowlist rejects unregistered hosts and private literal a
   assert.equal(validateRemoteEndpoint('https://example.com/mcp','').ok,false);
   assert.equal(validateRemoteEndpoint('https://127.0.0.1/mcp','127.0.0.1').ok,false);
   assert.equal(validateRemoteEndpoint('https://10.0.0.8/mcp','10.0.0.8').ok,false);
+  assert.equal(validateRemoteEndpoint('https://192.0.2.1/mcp','192.0.2.1').ok,false);
+  assert.equal(validateRemoteEndpoint('https://192.2.1.1/mcp','192.2.1.1').ok,true);
   assert.equal(validateRemoteEndpoint('https://example.com/mcp','example.com').ok,true);
 });
 
@@ -29,4 +31,15 @@ test('pinned fetch uses an explicit DNS lookup callback and rejects redirects',a
   assert.match(policySource,/callback\(null, selected\.address, selected\.family\)/);
   assert.match(policySource,/redirect: 'error'/);
   assert.match(policySource,/Outbound hostname does not match the pinned endpoint/);
+});
+
+test('MCP and OpenAPI outbound clients both use the pinned fetch implementation',async()=>{
+  const fs=await import('node:fs/promises');
+  const runtime=await fs.readFile(new URL('../src/mcp/runtime.js',import.meta.url),'utf8');
+  const buyer=await fs.readFile(new URL('../src/marketplace/buyer-mcp.js',import.meta.url),'utf8');
+  assert.match(runtime,/createPinnedFetch\(item\.endpoint/);
+  assert.match(runtime,/fetch:\s*pinned\.fetch/);
+  assert.match(buyer,/createPinnedFetch\(listing\.base_url/);
+  assert.match(buyer,/pinned\.fetch\(url/);
+  assert.match(buyer,/await pinned\.close\(\)/);
 });
