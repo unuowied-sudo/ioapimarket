@@ -54,3 +54,12 @@ test('admin reconciliation stores an honest deterministic replay response',()=>{
  assert.ok(server.includes('Administrator confirmed failure; refund processing has been initiated.'));
  assert.ok(server.includes('The original upstream response is unavailable.'));
 });
+
+
+test('MCP replay response remains in scope after the database transaction',()=>{
+ const transactionBlock=server.slice(server.indexOf('const resultClient=await pool.connect()'),server.indexOf("if(outcome==='failure'&&chargeContext)",server.indexOf('const resultClient=await pool.connect()')));
+ assert.match(transactionBlock,/let replayResponse;\\s*try\\{/);
+ assert.match(transactionBlock,/replayResponse=outcome==='unknown'/);
+ assert.doesNotMatch(transactionBlock,/const replayResponse=/);
+ assert.match(transactionBlock,/return replayResponse/);
+});
