@@ -10,6 +10,17 @@ function encryptionKey(value = process.env.MCP_CREDENTIALS_ENCRYPTION_KEY) {
   return key;
 }
 
+function decodeCanonicalBase64(value, field, { minBytes = 1, maxBytes = 32768 } = {}) {
+  if (typeof value !== 'string' || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)) {
+    throw new Error(`Invalid MCP credential ${field} encoding`);
+  }
+  const decoded = Buffer.from(value, 'base64');
+  if (decoded.length < minBytes || decoded.length > maxBytes || decoded.toString('base64') !== value) {
+    throw new Error(`Invalid MCP credential ${field} length or encoding`);
+  }
+  return decoded;
+}
+
 export function encryptMcpCredential(plaintext, keyValue) {
   if (typeof plaintext !== 'string' || plaintext.length < 1 || plaintext.length > 8192) {
     throw new Error('MCP credential must contain 1–8192 characters');
@@ -26,7 +37,10 @@ export function decryptMcpCredential(record, keyValue) {
     throw new Error('Unsupported or invalid MCP credential record');
   }
   const key = encryptionKey(keyValue);
-  const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(record.nonce, 'base64'));
-  decipher.setAuthTag(Buffer.from(record.tag, 'base64'));
-  return Buffer.concat([decipher.update(Buffer.from(record.ciphertext, 'base64')), decipher.final()]).toString('utf8');
+  const nonce = decodeCanonicalBase64(record.nonce, 'nonce', { minBytes: 12, maxBytes: 12 });
+  const tag = decodeCanonicalBase64(record.tag, 'authentication tag', { minBytes: 16, maxBytes: 16 });
+  const ciphertext = decodeCanonicalBase64(record.ciphertext, 'ciphertext', { minBytes: 1, maxBytes: 32768 });
+  const decipher = createDecipheriv('aes-256-gcm', key, nonce);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
 }
