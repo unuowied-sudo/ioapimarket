@@ -97,7 +97,7 @@ export async function assertPublicEndpoint(value, allowlist = '') {
 export async function createPinnedFetch(value, allowlist = '') {
   const endpoint = validateRemoteEndpoint(value, allowlist);
   if (!endpoint.ok) throw new Error(endpoint.error);
-  const host = endpoint.url.hostname.replace(/^\\[|\\]$/g, '');
+  const host = endpoint.url.hostname.replace(/^\[|\]$/g, '');
   let records;
   if (isIP(host)) {
     records = [{ address: host, family: isIP(host) }];
