@@ -99,3 +99,6 @@ test('Admin cannot verify PayPal or crypto destinations without ownership proof'
  const queueEnd=server.indexOf("app.post('/api/v1/admin/payout-destinations/:id/review'",queueStart);
  assert.match(server.slice(queueStart,queueEnd),/payout_identifier_masked/);
 });
+
+
+test('Owner payout UI offers only verified IDR bank rails and safely labels other destination types',()=>{\n assert.match(ownerJs,/function isOwnerPayoutEligible\\(x\\)/);\n assert.match(ownerJs,/x\\.destination_kind==='bank'/);\n assert.match(ownerJs,/x\\.payout_currency==='IDR'/);\n assert.match(ownerJs,/\\['bank_transfer','wise_business'\\]\\.includes\\(x\\.provider\\)/);\n assert.match(ownerJs,/function payoutDestinationLabel\\(x\\)/);\n assert.match(ownerJs,/x\\.payout_identifier_masked/);\n assert.match(ownerHtml,/Only verified bank transfer and Wise Business destinations in IDR are currently eligible/);\n});\n
