@@ -48,3 +48,10 @@ test('commission recognition requires exactly one owner account and cannot silen
  assert.doesNotMatch(server,/if\(ownerAccounts\.length===1\)/);
  assert.doesNotMatch(server,/SELECT p\.owner_user_id FROM marketplace_owner_profiles p JOIN admin_users u ON u\.id=p\.owner_user_id WHERE p\.entity_type='perseroan_perorangan' AND p\.merchant_verification_status='verified'/);
 });
+
+test('admin reconciliation completes the buyer idempotency record with an honest replay response',()=>{
+ assert.match(server,/UPDATE marketplace_mcp_call_idempotency SET status='completed',response=\$1::jsonb,updated_at=now\(\) WHERE usage_id=\$2 AND status='unknown' RETURNING id/);
+ assert.match(server,/Administrator confirmed the upstream call failed; refund processing has been initiated/);
+ assert.match(server,/Administrator reconciled this call as successful\. The original upstream response is unavailable/);
+ assert.match(server,/if\(!resolvedIdempotency\.rowCount\)/);
+});
