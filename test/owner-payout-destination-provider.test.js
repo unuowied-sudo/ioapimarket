@@ -24,8 +24,8 @@ test('Owner payout destination accepts only direct bank or Wise Business transfe
 test('Owner finance and admin payout queue return the payout rail without exposing bank account numbers', () => {
   assert.match(server, /SELECT id,provider,bank_code,account_name,account_last4,status,is_default,created_at FROM marketplace_payout_destinations WHERE beneficiary_type='owner'/);
   assert.match(server, /d\.provider AS payout_provider/);
-  assert.match(server, /d\\.provider AS payout_provider FROM marketplace_payout_requests/);
-  assert.match(ownerJs, /x\\.payout_provider\\|\\|'bank_transfer'/);
+  assert.match(server, /d\.provider AS payout_provider FROM marketplace_payout_requests/);
+  assert.match(ownerJs, /x\.payout_provider\|\|'bank_transfer'/);
   assert.doesNotMatch(server, /SELECT[^;]*account_number_ciphertext[^;]*FROM marketplace_payout_destinations/);
 });
 
