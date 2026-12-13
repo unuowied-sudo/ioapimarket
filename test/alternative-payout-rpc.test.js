@@ -72,8 +72,8 @@ test('BEP20 payout remains pending until the configured confirmation threshold i
         ? {
             transactionHash: hash, status: '0x1', blockNumber: '0x10',
             logs: [{
-              address: contractAddress,
-              topics: [topic, topicAddress(senderAddress), topicAddress(recipientAddress)],
+              address: contract,
+              topics: [topic, topicAddress(sender), topicAddress(recipient)],
               data: '0x2710'
             }]
           }
@@ -81,8 +81,8 @@ test('BEP20 payout remains pending until the configured confirmation threshold i
     return json({ jsonrpc: '2.0', id: request.id, result });
   };
   const result = await verifyBep20Payment(hash, {
-    rpcUrl: 'https://bsc.example/rpc', contractAddress,
-    recipientAddress, senderAddress, expectedUnits: '10000', minConfirmations: 15
+    rpcUrl: 'https://bsc.example/rpc', contractAddress: contract,
+    recipientAddress: recipient, senderAddress: sender, expectedUnits: '10000', minConfirmations: 15
   });
   assert.equal(result.verified, false);
   assert.equal(result.reason, 'confirmations_pending');
