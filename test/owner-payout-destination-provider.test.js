@@ -159,7 +159,7 @@ test('admin approval validates exact alternative payout provider, asset, network
  assert.match(route,/paypalOk/);
  assert.match(route,/cryptoOk/);
  assert.ok(route.includes('payout.payout_asset===cryptoExpected[0]'));
- assert.match(route,/destination\\.ownership_proof_method==='wallet_signature'/);
+ assert.ok(route.includes("destination.ownership_proof_method==='wallet_signature'"));
 });
 
 test('crypto settlement verifies exact outgoing recipient, treasury source and chain transaction',()=>{
@@ -174,7 +174,7 @@ test('crypto settlement verifies exact outgoing recipient, treasury source and c
  assert.match(route,/SOLANA_PAYOUT_TREASURY_OWNER/);
  assert.match(route,/payout_transaction_verified_at/);
  assert.match(route,/A different administrator must settle/);
- assert.match(route,/payout\\.payout_amount_units/);
+ assert.ok(route.includes('payout.payout_amount_units'));
 });
 
 test('PayPal manual payout requires independently reviewed destination and external payout reference',()=>{
