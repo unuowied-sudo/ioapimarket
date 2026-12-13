@@ -81,12 +81,16 @@ test('Admin destination reveal decrypts the correct owner rail only after indepe
  assert.doesNotMatch(reveal,/SELECT .*payout_identifier_ciphertext.*FROM marketplace_payout_destinations.*RETURNING/i);
 });
 
-test('Crypto payouts cannot be marked paid without independent on-chain verification',()=>{
+test('Crypto payouts can be marked paid only after exact outgoing on-chain verification',()=>{
  const settleStart=server.indexOf("app.post('/api/v1/admin/payouts/:id/settle'");
  const settleEnd=server.indexOf("app.post('/api/v1/owner/settlement-accounts'",settleStart);
  const settle=server.slice(settleStart,settleEnd);
- assert.ok(settle.indexOf("if(payout.payout_asset)")>settle.indexOf("const payout="));
- assert.match(settle,/Crypto payout settlement is blocked until independent on-chain verification is enabled/);
+ assert.match(settle,/if\(!req\.body\.transactionHash\)/);
+ assert.match(settle,/verification\?\.verified/);
+ assert.match(settle,/verifyBep20Payment/);
+ assert.match(settle,/verifyTrc20Payment/);
+ assert.match(settle,/verifySolanaPayment/);
+ assert.match(settle,/payout_transaction_verified_at/);
 });
 
 test('Admin cannot verify PayPal or crypto destinations without ownership proof',()=>{
