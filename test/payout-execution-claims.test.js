@@ -1,0 +1,53 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+const server=await readFile(new URL('../src/server.js',import.meta.url),'utf8');
+const adminJs=await readFile(new URL('../public/app.js',import.meta.url),'utf8');
+const migration=await readFile(new URL('../sql/migrations/039_payout_execution_claims.sql',import.meta.url),'utf8');
+
+test('payout execution must be claimed by a different admin from the reviewer',()=>{
+ const start=server.indexOf("app.post('/api/v1/admin/payouts/:id/claim'");
+ const end=server.indexOf("app.post('/api/v1/admin/payouts/:id/release-claim'",start);
+ const route=server.slice(start,end);
+ assert.match(route,/payout\.status!=='approved'/);
+ assert.match(route,/payout\.reviewed_by===req\.user\.id/);
+ assert.match(route,/status='processing'/);
+ assert.match(route,/execution_claimed_by=\$1/);
+ assert.match(route,/billing\.payout_execution_claimed/);
+});
+
+test('only the claimed executor can reveal destination and settle payout',()=>{
+ const revealStart=server.indexOf("app.post('/api/v1/admin/payouts/:id/reveal-destination'");
+ const revealEnd=server.indexOf("app.get('/api/v1/admin/payout-destinations'",revealStart);
+ const reveal=server.slice(revealStart,revealEnd);
+ const settleStart=server.indexOf("app.post('/api/v1/admin/payouts/:id/settle'");
+ const settleEnd=server.indexOf("app.post('/api/v1/owner/settlement-accounts'",settleStart);
+ const settle=server.slice(settleStart,settleEnd);
+ assert.match(reveal,/payout\.status!=='processing'/);
+ assert.match(reveal,/payout\.execution_claimed_by!==req\.user\.id/);
+ assert.match(reveal,/payout\.reviewed_by===req\.user\.id/);
+ assert.match(settle,/payout\.status!=='processing'/);
+ assert.match(settle,/payout\.execution_claimed_by!==req\.user\.id/);
+ assert.match(settle,/payout\.reviewed_by===req\.user\.id/);
+});
+
+test('execution claims can only be released by a different admin with an audit reason',()=>{
+ const start=server.indexOf("app.post('/api/v1/admin/payouts/:id/release-claim'");
+ const end=server.indexOf("app.post('/api/v1/admin/payouts/:id/reveal-destination'",start);
+ const route=server.slice(start,end);
+ assert.match(route,/required:\['reason'\]/);
+ assert.match(route,/payout\.execution_claimed_by===req\.user\.id/);
+ assert.match(route,/status='approved',execution_claimed_by=NULL,execution_claimed_at=NULL/);
+ assert.match(route,/billing\.payout_execution_claim_released/);
+ assert.match(migration,/execution_claimed_by uuid REFERENCES admin_users\(id\)/);
+ assert.match(migration,/execution_claimed_at timestamptz/);
+});
+
+test('admin payout UI exposes claim, release, reveal and settlement only in the matching claim state',()=>{
+ assert.match(adminJs,/data-payout-claim/);
+ assert.match(adminJs,/data-payout-release/);
+ assert.match(adminJs,/item\.status === 'processing'&&isExecutionOwner/);
+ assert.match(adminJs,/item\.status==='processing'&&!isExecutionOwner/);
+ assert.match(adminJs,/execution_claimed_by/);
+});
