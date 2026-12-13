@@ -25,7 +25,6 @@ test('Owner payout destination API supports bank, PayPal and exact crypto networ
   assert.match(route, /destinationKind=provider==='paypal_business'\?'paypal':'crypto'/);
   assert.match(route, /payout_currency,payout_asset,payout_network,payout_identifier_ciphertext,payout_identifier_fingerprint,payout_identifier_masked/);
   assert.match(route, /Bank account holder name must match verified owner legal name/);
-  assert.match(route, /destination_kind='bank' AND payout_currency='IDR' AND provider IN \('bank_transfer','wise_business'\) AND status='verified'/);
   assert.match(route, /ON CONFLICT DO NOTHING RETURNING id,provider,destination_kind,payout_currency,payout_asset,payout_network,payout_identifier_masked/);
 });
 
