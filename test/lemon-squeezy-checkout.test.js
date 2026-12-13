@@ -16,6 +16,7 @@ test('Lemon Squeezy checkout binds exact amount, variant, store and internal int
 
 test('Lemon Squeezy checkout rejects unsafe IDs, amount and redirect origins',()=>{
  assert.throws(()=>buildLemonSqueezyCheckoutPayload({...base,storeId:'1; DROP TABLE'}));
+ assert.throws(()=>buildLemonSqueezyCheckoutPayload({...base,variantId:'9999999999999999'}));
  assert.throws(()=>buildLemonSqueezyCheckoutPayload({...base,amountMinor:999}));
  assert.throws(()=>buildLemonSqueezyCheckoutPayload({...base,redirectUrl:'javascript:alert(1)'}));
 });
@@ -51,4 +52,11 @@ test('Lemon Squeezy test mode can be verified from the order item when absent at
  const payload=order();
  delete payload.data.attributes.test_mode;
  assert.deepEqual(validateLemonSqueezyWalletOrder(payload,{storeId:base.storeId,variantId:base.variantId,amountMinor:base.amountMinor,intentId:base.intentId,testMode:true}),{ok:true,orderId:'987654'});
+});
+
+test('Lemon Squeezy rejects an order when test/live mode evidence is missing',()=>{
+ const payload=order();
+ delete payload.data.attributes.test_mode;
+ delete payload.data.attributes.first_order_item.test_mode;
+ assert.equal(validateLemonSqueezyWalletOrder(payload,{storeId:base.storeId,variantId:base.variantId,amountMinor:base.amountMinor,intentId:base.intentId,testMode:true}).reason,'test_mode_mismatch');
 });
