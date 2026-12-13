@@ -11,9 +11,11 @@ test('remote MCP timeout is bounded and configured from the listing', () => {
   assert.match(server, /runtime\.callTool\(tool\.remoteConnectionId,tool\.remoteToolName,args,\{timeoutMs:tool\.listing\?\.timeout_ms\}\)/);
 });
 
-test('remote MCP timeout is not misclassified as a confirmed upstream failure', () => {
-  assert.match(server, /timeout\?'unknown':'failure'/);
+test('remote MCP transport errors and tool-level errors remain unresolved until reconciliation', () => {
+  assert.match(server, /if\(result\?\.isError\)\{\s*outcome=tool\.remoteConnectionId\?'unknown':'failure'/);
+  assert.match(server, /outcome=tool\.remoteConnectionId\?'unknown':'failure'/);
   assert.match(server, /status='unknown'.*WHERE id=\$1 AND status='processing'/);
+  assert.match(server, /unknownReason\|\|'Upstream outcome could not be confirmed\.'/);
   assert.match(server, /outcome==='unknown'\?\{jsonrpc:'2\.0',id,error:\{code:-32006/);
   assert.match(refunds, /i\.usage_id=j\.usage_id AND i\.status='unknown'/);
 });
