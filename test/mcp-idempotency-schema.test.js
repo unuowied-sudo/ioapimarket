@@ -13,3 +13,11 @@ test('buyer MCP idempotency is scoped across every API key owned by one buyer', 
   assert.match(server, /mcp-idem:'\+idempotencyHash/, 'advisory lock must use the same buyer-scoped key');
   assert.match(server, /INSERT INTO marketplace_mcp_call_idempotency\(customer_id,buyer_api_key_id,key_hash,request_hash,status\)/);
 });
+
+const usageMigration = await readFile(new URL('../sql/migrations/040_marketplace_usage_entitlement_reconciliation.sql', import.meta.url), 'utf8');
+
+test('every metered or unbilled usage record retains the exact entitlement for safe quota reconciliation', () => {
+  assert.match(usageMigration, /ADD COLUMN IF NOT EXISTS entitlement_id uuid REFERENCES api_purchase_entitlements\\(id\\) ON DELETE RESTRICT/);
+  assert.match(usageMigration, /marketplace_buyer_tool_usage_entitlement_idx/);
+  assert.match(server, /duration_ms,entitlement_id\\) VALUES\\(\\$1,\\$2,\\$3,\\$4,\\$5,'pending',0,\\$6\\)/);
+});
