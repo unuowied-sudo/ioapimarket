@@ -88,3 +88,14 @@ test('Crypto payouts cannot be marked paid without independent on-chain verifica
  assert.ok(settle.indexOf("if(payout.payout_asset)")>settle.indexOf("const payout="));
  assert.match(settle,/Crypto payout settlement is blocked until independent on-chain verification is enabled/);
 });
+
+test('Admin cannot verify PayPal or crypto destinations without ownership proof',()=>{
+ const reviewStart=server.indexOf("app.post('/api/v1/admin/payout-destinations/:id/review'");
+ const reviewEnd=server.indexOf("app.post('/api/v1/admin/payouts/:id/review'",reviewStart);
+ const review=server.slice(reviewStart,reviewEnd);
+ assert.match(review,/destination_kind!=='bank'/);
+ assert.match(review,/ownership proof verification is implemented/);
+ const queueStart=server.indexOf("app.get('/api/v1/admin/payout-destinations'");
+ const queueEnd=server.indexOf("app.post('/api/v1/admin/payout-destinations/:id/review'",queueStart);
+ assert.match(server.slice(queueStart,queueEnd),/payout_identifier_masked/);
+});

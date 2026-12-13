@@ -219,5 +219,5 @@ test('payout identifiers are encrypted and crypto fingerprints preserve base58 c
  assert.equal(payoutIdentifierFingerprint(address,{caseSensitive:true}),payoutIdentifierFingerprint(address,{caseSensitive:true}));
  assert.notEqual(payoutIdentifierFingerprint(address,{caseSensitive:true}),payoutIdentifierFingerprint(address.toLowerCase(),{caseSensitive:true}));
  assert.equal(payoutIdentifierFingerprint('Owner@Example.com'),payoutIdentifierFingerprint('owner@example.com'));
- assert.throws(()=>decryptPayoutIdentifier(encrypted.slice(0,-2)+'xx'),/Unsupported state|authentication|Invalid payout/);
+ assert.throws(()=>decryptPayoutIdentifier(encrypted.slice(0,-2)+'xx'),/Invalid encrypted payout destination|Unsupported state|authentication/);
 });
