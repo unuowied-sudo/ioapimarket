@@ -477,7 +477,7 @@ app.post('/api/v1/admin/wallet-payments/:id/confirm',{schema:{body:{type:'object
   await client.query('BEGIN');
   const intent=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
   if(!intent||intent.payment_method!=='wise_transfer'||intent.status!=='awaiting_payment'){await client.query('ROLLBACK');return reply.code(409).send({error:'Wise transfer intent is not awaiting confirmation'});}
-  const bankReference=String(req.body.bankStatementReference||'').trim();if(bankReference.length<3)return reply.code(400).send({error:'Bank statement reference must contain at least three non-space characters'});
+  const bankReference=String(req.body.bankStatementReference||'').trim();if(bankReference.length<3){await client.query('ROLLBACK');return reply.code(400).send({error:'Bank statement reference must contain at least three non-space characters'});}
   const duplicateWiseReference=(await client.query("SELECT payment_intent_id FROM marketplace_alt_payment_events WHERE provider='wise_transfer' AND external_event_id=$1",[bankReference])).rows[0];if(duplicateWiseReference){await client.query('ROLLBACK');return reply.code(409).send({error:'Wise bank statement reference has already been used'});}
   const walletId=await ensureBillingAccount(client,{type:'buyer_wallet',ownerRef:intent.customer_id,currency:'IDR',normalBalance:'credit'});
   const clearingId=await ensureBillingAccount(client,{type:'psp_clearing',ownerRef:providerClearingOwnerRef('wise_transfer'),currency:'IDR',normalBalance:'debit'});
