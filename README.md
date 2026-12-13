@@ -229,10 +229,10 @@ Migration `013_buyer_seller_mcp_gateway.sql` enables buyer API keys, a marketpla
 
 Migration `014_billing_wallet_owner_payout.sql` adds the double-entry ledger and owner personal-bank payout workflow. Configure `MARKETPLACE_PAYOUT_ENCRYPTION_KEY`; see `docs/PUBLISHER-PORTAL.md` for owner onboarding and withdrawal steps.
 
-Migration `015_xendit_wallet_topups.sql` and the Xendit Payment Sessions adapter enable hosted IDR wallet top-ups. Configure `XENDIT_SECRET_KEY`, `XENDIT_CALLBACK_TOKEN` and `APP_PUBLIC_URL`; see `docs/PUBLISHER-PORTAL.md`.
+Migration `015_xendit_wallet_topups.sql` is retained only for historical payment-intent compatibility. Xendit is not an enabled payment method; new buyer payments must use the canonical payment ecosystem.
 
 Migration `016_pt_perorangan_merchant_identity.sql` adds PT merchant identity. Migration `017_owner_settlement_providers.sql` adds provider settlement reconciliation. Apply after `015_xendit_wallet_topups.sql` and in numeric order. See `docs/PUBLISHER-PORTAL.md`.
 
-Migration `018_alternative_wallet_payment_rails.sql` adds separate PayPal, USDT BEP-20, USDC Solana and Wise transfer wallet payment intents. Configure provider credentials and treasury addresses in a secret manager; see `docs/PUBLISHER-PORTAL.md`.
+Migration `018_alternative_wallet_payment_rails.sql` adds separate PayPal, USDT BEP-20, USDC Solana and Wise transfer wallet payment intents. Configure provider credentials and treasury addresses in a secret manager; see `docs/PUBLISHER-PORTAL.md`. Migrations `046_add_lemon_squeezy_buyer_topups.sql` and `047_provider_specific_wallet_clearing.sql` add signed Lemon Squeezy Buyer checkout and provider-isolated clearing balances.
 
 Migration `019_api_purchase_checkout.sql` adds idempotent API purchase orders, pricing snapshots and subscription entitlement expiry. Configure `MARKETPLACE_COMMISSION_BPS`; see `docs/PUBLISHER-PORTAL.md`.
