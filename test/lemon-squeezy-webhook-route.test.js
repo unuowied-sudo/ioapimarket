@@ -66,3 +66,9 @@ test('wallet purchase and metered MCP calls reject active payment holds under th
  assert.match(mcp,/marketplace_wallet_payment_holds WHERE customer_id=\$1 AND currency=\$2 AND status='active'/);
  assert.match(mcp,/code:-32007/);
 });
+
+test('refund and dispute holds require matching configured Lemon Squeezy store and test/live mode',()=>{
+ assert.match(route,/eventStoreMatches=String\(eventAttributes\.store_id/);
+ assert.match(route,/eventModeMatches=typeof eventAttributes\.test_mode==='boolean'/);
+ assert.match(route,/&&eventStoreMatches&&eventModeMatches/);
+});
