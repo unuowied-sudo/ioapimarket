@@ -249,7 +249,8 @@
         ownerReconciliationRetryKey=null;
         const moved=(result.reconciled||[]).map(item=>item.currency+' '+item.amountMinor).join(' · ');
         $('message').textContent=result.replayed?'Reconciliation already completed for this request.':(moved?'Historical commission reconciled: '+moved:'No residual commission balance to reconcile.');
-        await loadOwnerCommissionReconciliation();
+        try{await loadOwnerCommissionReconciliation();}
+        catch(refreshError){button.disabled=true;$('message').textContent+=' Reconciliation was submitted; preview refresh failed. Reload the admin page to verify the new balances.';}
       }catch(error){
         $('message').textContent=error.message+' Retry this operation without changing its scope; the same idempotency key will be reused.';
         button.disabled=false;
