@@ -63,7 +63,7 @@ test('recording a provider payout report alone does not credit owner payable',()
 });
 
 test('settlement reconciliation trims and rejects empty bank statement references',()=>{
- assert.match(reconcileRoute,/const bankReference=req\.body\.bankStatementReference\.trim\(\)/);
+ assert.match(reconcileRoute,/const bankReference=String\(req\.body\.bankStatementReference\|\|''\)\.trim\(\)/);
  assert.match(reconcileRoute,/if\(bankReference\.length<3\)/);
  assert.match(reconcileRoute,/bank_statement_reference=\$1/);
  assert.match(reconcileRoute,/\[bankReference,/);
