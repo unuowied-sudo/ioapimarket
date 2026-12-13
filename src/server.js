@@ -24,7 +24,7 @@ import { calculatePerformance, validateMetricInput } from './analytics/performan
 import { verifyBridgeSignature, validateTelegramBridgeEvent, payloadHash } from './integrations/telegram-bridge.js';
 import { validateClaimRequest, validatePublishResult, deriveClaimToken } from './integrations/telegram-dispatch.js';
 import { openApiTools, callOpenApiTool, validateBuyerToolArgs } from './marketplace/buyer-mcp.js';
-import { encryptBankAccount, decryptBankAccount, bankAccountFingerprint, encryptPayoutIdentifier, payoutIdentifierFingerprint, ensureBillingAccount, postBalancedTransaction, getBillingBalance, buildUsageLedgerPostings, buildOwnerRevenueAllocationPostings, calculatePayoutRequestAvailability, lockBillingAccounts, verifyXenditCallbackToken, validateXenditPaymentSessionEvent } from './marketplace/billing.js';
+import { encryptBankAccount, decryptBankAccount, bankAccountFingerprint, encryptPayoutIdentifier, decryptPayoutIdentifier, payoutIdentifierFingerprint, ensureBillingAccount, postBalancedTransaction, getBillingBalance, buildUsageLedgerPostings, buildOwnerRevenueAllocationPostings, calculatePayoutRequestAvailability, lockBillingAccounts, verifyXenditCallbackToken, validateXenditPaymentSessionEvent } from './marketplace/billing.js';
 import { createPayPalOrder, capturePayPalOrder, verifyBep20Payment, verifySolanaPayment, uniqueStablecoinAmount } from './marketplace/alternative-payments.js';
 import { calculateRevenueSplit, subscriptionExpiry, decideUsageCharge } from './marketplace/purchases.js';
 import { processDueMarketplaceRefunds } from './marketplace/refunds.js';
@@ -1702,14 +1702,18 @@ app.post('/api/v1/admin/payouts/:id/reveal-destination',{config:{rateLimit:{max:
    const profile=(await client.query("SELECT verification_status FROM developer_profiles WHERE id=$1 FOR UPDATE",[payout.beneficiary_id])).rows[0];
    if(!profile||profile.verification_status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Seller verification must remain valid before destination access'});}
   }else{await client.query('ROLLBACK');return reply.code(409).send({error:'Unsupported payout beneficiary type'});}
-  const destination=(await client.query("SELECT provider,bank_code,account_name,account_last4,account_number_ciphertext,status FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type=$2 AND beneficiary_id=$3 FOR UPDATE",[payout.destination_id,payout.beneficiary_type,payout.beneficiary_id])).rows[0];
+  const destination=(await client.query("SELECT provider,destination_kind,payout_currency,payout_asset,payout_network,payout_identifier_ciphertext,bank_code,account_name,account_last4,account_number_ciphertext,status FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type=$2 AND beneficiary_id=$3 FOR UPDATE",[payout.destination_id,payout.beneficiary_type,payout.beneficiary_id])).rows[0];
   if(!destination||destination.status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout destination is no longer verified'});}
-  let accountNumber;
-  try{accountNumber=decryptBankAccount(destination.account_number_ciphertext);}catch{await client.query('ROLLBACK');return reply.code(503).send({error:'Payout destination cannot be decrypted; verify encryption key configuration'});}
-  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_destination_revealed','payout_request',$2,$3::jsonb)",[req.user.id,payout.id,JSON.stringify({beneficiaryType:payout.beneficiary_type,provider:destination.provider,accountLast4:destination.account_last4,reviewedBy:payout.reviewed_by})]);
+  let accountNumber=null,payoutIdentifier=null;
+  try{
+   if(destination.destination_kind==='bank')accountNumber=decryptBankAccount(destination.account_number_ciphertext);
+   else if(payout.beneficiary_type==='owner'&&['paypal','crypto'].includes(destination.destination_kind))payoutIdentifier=decryptPayoutIdentifier(destination.payout_identifier_ciphertext);
+   else throw new Error('Unsupported payout destination kind');
+  }catch{await client.query('ROLLBACK');return reply.code(503).send({error:'Payout destination cannot be decrypted; verify encryption key configuration'});}
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_destination_revealed','payout_request',$2,$3::jsonb)",[req.user.id,payout.id,JSON.stringify({beneficiaryType:payout.beneficiary_type,provider:destination.provider,destinationKind:destination.destination_kind,accountLast4:destination.account_last4,reviewedBy:payout.reviewed_by})]);
   await client.query('COMMIT');
   reply.header('Cache-Control','no-store, private').header('Pragma','no-cache');
-  return {payoutId:payout.id,provider:destination.provider,bankCode:destination.bank_code,accountName:destination.account_name,accountNumber,currency:payout.currency,amountMinor:String(payout.amount_minor),warning:'Use only to execute this approved manual payout. This response is sensitive and is not proof of transfer.'};
+  return {payoutId:payout.id,provider:destination.provider,destinationKind:destination.destination_kind,bankCode:destination.bank_code,accountName:destination.account_name,accountNumber,payoutIdentifier,payoutAsset:destination.payout_asset,payoutNetwork:destination.payout_network,currency:payout.currency,amountMinor:String(payout.amount_minor),warning:'Use only to execute this approved manual payout. This response is sensitive and is not proof of transfer.'};
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
 app.get('/api/v1/admin/payout-destinations',{schema:{querystring:{type:'object',additionalProperties:false,properties:{status:{type:'string',enum:['pending','verified','disabled']},beneficiaryType:{type:'string',enum:['owner','developer']},limit:{type:'integer',minimum:1,maximum:100,default:50}}}}},async(req,reply)=>{
@@ -1781,6 +1785,7 @@ app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additio
   const payout=(await client.query("SELECT * FROM marketplace_payout_requests WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
   if(!payout||payout.status!=='approved'){await client.query('ROLLBACK');return reply.code(409).send({error:'Only approved payouts can be settled'});}
   if(req.body.status==='paid'&&!req.body.providerReference){await client.query('ROLLBACK');return reply.code(400).send({error:'Provider reference is required for paid payouts'});}
+  if(payout.payout_asset){await client.query('ROLLBACK');return reply.code(409).send({error:'Crypto payout settlement is blocked until independent on-chain verification is enabled'});}
   if(!['owner','developer'].includes(payout.beneficiary_type)){await client.query('ROLLBACK');return reply.code(409).send({error:'Unsupported payout beneficiary type'});}
   if(payout.reviewed_by===req.user.id){await client.query('ROLLBACK');return reply.code(403).send({error:'A different administrator must settle a payout approved by another administrator'});}
   if(req.body.status==='paid'){
