@@ -100,12 +100,16 @@ export class McpRuntime {
     }
   }
 
-  async callTool(id, name, args) {
+  async callTool(id, name, args, { timeoutMs = 30_000 } = {}) {
     const item = this.#connections.get(id);
     const session = this.#sessions.get(id);
     if (!item || !session || !item.enabled || item.status !== 'connected') throw new Error('MCP connection is not active');
     if (!item.tools.some(tool => tool.name === name)) throw new Error('Tool was not discovered on this connection');
-    return session.client.callTool({ name, arguments: args });
+    const timeout = Math.min(Math.max(Number(timeoutMs) || 30_000, 1_000), 120_000);
+    // Use the SDK request timeout so cancellation is propagated through the
+    // Streamable HTTP transport. Do not wrap in Promise.race: that would leave
+    // the upstream request running while metering might incorrectly refund it.
+    return session.client.callTool({ name, arguments: args }, { timeout });
   }
 
   async deactivate(id) {
