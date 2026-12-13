@@ -8,6 +8,7 @@ const ownerJs = await readFile(new URL('../public/owner.js', import.meta.url), '
 const adminJs = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
 const migration = await readFile(new URL('../sql/migrations/014_billing_wallet_owner_payout.sql', import.meta.url), 'utf8');
 const railIntegrityMigration = await readFile(new URL('../sql/migrations/036_owner_payout_rail_integrity.sql', import.meta.url), 'utf8');
+const payoutProviderMigration = await readFile(new URL('../sql/migrations/038_payout_provider_reference_integrity.sql', import.meta.url), 'utf8');
 const start = server.indexOf("app.post('/api/v1/owner/payout-destinations'");
 const end = server.indexOf("app.get('/api/v1/owner/finance'", start);
 const route = server.slice(start, end);
@@ -186,4 +187,13 @@ test('PayPal manual payout requires independently reviewed destination and exter
  const route=server.slice(start,end);
  assert.match(route,/manual_paypal_review/);
  assert.match(route,/PayPal transfer reference is required/);
+});
+
+
+test('PayPal payout references cannot be reused and payout rail is persisted on each request',()=>{
+ assert.match(payoutProviderMigration,/CREATE UNIQUE INDEX IF NOT EXISTS marketplace_paypal_payout_reference_uq/);
+ assert.match(payoutProviderMigration,/payout_provider='paypal_business'/);
+ assert.match(server,/payout_provider===destination\\.provider/);
+ assert.ok(server.includes("currency,payout_provider,idempotency_key"));
+ assert.ok(server.includes("currency,payout_provider,idempotency_key,payout_asset"));
 });
