@@ -26,3 +26,15 @@ test('MCP credential plaintext length is bounded',()=>{
  assert.throws(()=>encryptMcpCredential('',key));
  assert.throws(()=>encryptMcpCredential('x'.repeat(8193),key));
 });
+
+
+test('MCP credential envelope rejects malformed or non-canonical base64 fields before decryption',()=>{
+ const record=encryptMcpCredential('secret-token',key);
+ for (const field of ['nonce','tag','ciphertext']) {
+  const malformed={...record,[field]:'%%%not-base64%%%'};
+  assert.throws(()=>decryptMcpCredential(malformed,key));
+ }
+ assert.throws(()=>decryptMcpCredential({...record,nonce:Buffer.alloc(11).toString('base64')},key));
+ assert.throws(()=>decryptMcpCredential({...record,tag:Buffer.alloc(15).toString('base64')},key));
+ assert.throws(()=>decryptMcpCredential({...record,ciphertext:Buffer.alloc(32769).toString('base64')},key));
+});
