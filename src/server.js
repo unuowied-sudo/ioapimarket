@@ -604,14 +604,22 @@ app.post('/mcp/v1',async(req,reply)=>{
    );
    await reservation.query('COMMIT');
   } catch(error){await reservation.query('ROLLBACK');throw error;} finally {reservation.release();}
-  const started=Date.now();let outcome='success',result;
+  const started=Date.now();let outcome='success',result,unknownReason='';
   try {
    result=tool.remoteConnectionId?await runtime.callTool(tool.remoteConnectionId,tool.remoteToolName,args,{timeoutMs:tool.listing?.timeout_ms}):await callOpenApiTool(tool.listing,tool,args);
-   if(result?.isError)outcome='failure';
+   // A remote tool's isError response does not prove that no side effect occurred.
+   // Keep the charge unresolved until an operator reconciles the upstream outcome.
+   if(result?.isError){
+    outcome=tool.remoteConnectionId?'unknown':'failure';
+    if(tool.remoteConnectionId)unknownReason='Remote MCP tool reported an error; upstream side effects cannot be confirmed.';
+   }
   } catch(error) {
    const timeout=tool.remoteConnectionId&&['REQUEST_TIMEOUT','RequestTimeout'].includes(String(error?.code||''));
-   outcome=timeout?'unknown':'failure';
-   result={isError:true,content:[{type:'text',text:(timeout?'Upstream MCP call timed out; outcome requires reconciliation: ':'Upstream tool call failed: ')+String(error.message||'unknown error').slice(0,300)}]};
+   outcome=tool.remoteConnectionId?'unknown':'failure';
+   if(tool.remoteConnectionId)unknownReason=timeout
+    ?'Upstream MCP call timed out; outcome requires reconciliation.'
+    :'Remote MCP request failed without a trustworthy execution result; upstream side effects cannot be confirmed.';
+   result={isError:true,content:[{type:'text',text:(unknownReason||'Upstream tool call failed: ')+String(error.message||'unknown error').slice(0,300)}]};
   }
   const duration=Math.max(0,Date.now()-started);
   const resultClient=await pool.connect();
@@ -623,7 +631,7 @@ app.post('/mcp/v1',async(req,reply)=>{
     await resultClient.query("UPDATE marketplace_call_refund_jobs SET status=$1,updated_at=now() WHERE usage_id=$2 AND status='awaiting_result'",[outcome==='failure'?'pending':'not_required',usageId]);
    }
    if(recorded.rowCount&&outcome==='failure')await resultClient.query("UPDATE api_purchase_entitlements SET calls_used=GREATEST(calls_used-1,0) WHERE id=$1",[entitlementId]);
-   const replayResponse=outcome==='unknown'?{jsonrpc:'2.0',id,error:{code:-32006,message:'Upstream outcome is unknown after timeout. Do not retry with a new key; administrator reconciliation is required.'}}:{jsonrpc:'2.0',id,result:result||{content:[{type:'text',text:'No result returned'}]}};
+   const replayResponse=outcome==='unknown'?{jsonrpc:'2.0',id,error:{code:-32006,message:(unknownReason||'Upstream outcome could not be confirmed.')+' Do not retry with a new key; administrator reconciliation is required.'}}:{jsonrpc:'2.0',id,result:result||{content:[{type:'text',text:'No result returned'}]}};
    if(outcome!=='unknown')await resultClient.query("UPDATE marketplace_mcp_call_idempotency SET status='completed',response=$1::jsonb,updated_at=now() WHERE id=$2 AND status='processing'",[JSON.stringify(replayResponse),idempotencyRecordId]);
    await resultClient.query('COMMIT');
   }catch(error){await resultClient.query('ROLLBACK');throw error;}finally{resultClient.release();}
