@@ -35,3 +35,20 @@ test('payout approval and settlement require explicit confirmations and evidence
  assert.match(server,/payout\.reviewed_by===req\.user\.id/);
  assert.match(server,/evidenceReference/);
 });
+
+test('full payout destination reveal is audited, no-store and requires dual control',()=>{
+ const start=server.indexOf("app.post('/api/v1/admin/payouts/:id/reveal-destination'");
+ const end=server.indexOf("app.get('/api/v1/admin/payout-destinations'",start);
+ const route=server.slice(start,end);
+ assert.ok(start>=0&&end>start);
+ assert.match(route,/req\.user\.role!=='admin'/);
+ assert.match(route,/payout\.status!=='approved'/);
+ assert.match(route,/!payout\.reviewed_by\|\|payout\.reviewed_by===req\.user\.id/);
+ assert.match(route,/payout_destination_revealed/);
+ assert.match(route,/decryptBankAccount\(destination\.account_number_ciphertext\)/);
+ assert.match(route,/Cache-Control','no-store, private/);
+ assert.doesNotMatch(route,/JSON\.stringify\(\{[^}]*accountNumber/);
+ assert.match(app,/data-payout-reveal/);
+ assert.match(app,/reveal-destination/);
+ assert.match(app,/panel\.textContent=/);
+});
