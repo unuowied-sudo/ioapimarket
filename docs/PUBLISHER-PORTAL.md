@@ -73,7 +73,7 @@ Trusted API gateway metering:
 - Events are idempotent by event ID; duplicate deliveries do not inflate counts. Buyer fingerprints must be keyed/pseudonymized by the gateway and must never contain raw email, IP address, API key or payment identifiers.
 - Popularity is computed from successful gateway calls in the rolling 30-day window. A signed event is trusted only if the secret is protected and the reporting gateway is the only holder.
 
-This stage creates the customer identity, entitlement and usage event foundations. A real checkout/payment webhook integration, email verification, customer session revocation endpoint, order management UI, and automated refund reconciliation remain required before opening paid buyer accounts to the public. Migration 012 adds database triggers that only allow entitlements to be granted against a paid order item belonging to the same customer and API listing, and automatically revoke active entitlements when an order is refunded, failed or cancelled. The schema alone does not prove a payment was collected.
+This stage describes the customer identity, entitlement and usage event foundations. Buyer wallet checkout rails are implemented separately; production launch still requires provider sandbox verification, operational refund/dispute review, email verification and customer session revocation controls. Migration 012 adds database triggers that only allow entitlements to be granted against a paid order item belonging to the same customer and API listing, and automatically revoke active entitlements when an order is refunded, failed or cancelled. The schema alone does not prove a payment was collected.
 
 
 ## Buyer MCP and Seller onboarding
@@ -137,7 +137,7 @@ Owner settlement accounts are registered independently from buyer checkout provi
 1. Register provider account metadata at `POST /api/v1/owner/settlement-accounts`; credentials stay in the secret manager and are never accepted in the API body.
 2. Admin independently verifies provider account ownership and confirms the provider accepts this legal entity. Only then may it set eligibility to `eligible` and verification to `verified`.
 3. Record an external payout at `POST /api/v1/admin/settlement-records`. This record remains `reported`; it does not credit the ledger.
-4. Reconcile only after matching the bank statement using `POST /api/v1/admin/settlement-records/:id/reconcile`. Reconciliation transfers an already-recognized provider receivable into the PT bank-cash ledger. It cannot create new revenue or reconcile unrecognized amounts.
+4. Reconcile only after matching the bank statement using `POST /api/v1/admin/settlement-records/:id/reconcile`. Reconciliation requires a verified, eligible provider account and sufficient provider-specific clearing balance. It debits PT bank cash by net, debits provider-fee expense by the fee, and credits provider clearing by gross. It cannot create new revenue or owner payable.
 
 ### Provider webhook verification
 - Lemon Squeezy uses `X-Signature`: HMAC-SHA256 of the exact raw request body with the configured webhook signing secret.
