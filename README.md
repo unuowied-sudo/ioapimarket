@@ -22,6 +22,21 @@ Sellers can register a remote Streamable HTTP MCP endpoint from the Seller works
 - A successful connection only discovers tools. Seller tools remain private and require platform review/approval before marketplace exposure.
 - Runtime sessions are process-local and must be re-established after a service restart. Persistent connection metadata and encrypted credentials remain in PostgreSQL.
 
+## Owner PayPal and crypto payouts
+
+Owner payouts are separate from Seller payouts and use the Owner payable ledger only.
+
+- Bank / Wise owner payouts remain IDR.
+- PayPal Business destinations use a USD owner-payable balance. PayPal email ownership is independently reviewed by an admin using an external evidence reference. The actual PayPal transfer is manual in the PayPal Business portal; the payout is recorded only after a separate admin enters the PayPal transfer reference and evidence. The PayPal Payouts API is not currently integrated.
+- USDT TRC-20, USDT BEP-20 and USDC Solana destinations require a short-lived signed-message ownership challenge. EVM and TRON signatures are recovered against the exact destination address; Solana uses Ed25519 verification.
+- Crypto requests use USD minor units and exact token base units: USDT TRC-20 (6 decimals), USDT BEP-20 (18 decimals), USDC Solana (6 decimals). No FX conversion or randomized dust is applied.
+- Crypto settlement verifies the outgoing token transfer against the exact recipient, treasury sender, token contract / mint, amount and network. BSC requires 15 confirmations; TRON uses the solidified transaction endpoint; Solana requires finalized commitment and the mainnet genesis hash.
+- A different admin must settle a payout from the admin who approved it. On-chain verification runs before the database transaction is opened; the payout and destination are then re-locked and revalidated before the ledger settlement.
+- Treasury signing keys are never stored in IO API Market. Treasury wallets execute transfers outside the application. The application only verifies public chain evidence and records balanced ledger entries.
+- Configure BEP20_PAYOUT_TREASURY_ADDRESS, TRON_PAYOUT_TREASURY_ADDRESS, SOLANA_PAYOUT_TREASURY_OWNER, the relevant RPC URLs, and optional TRON_PRO_API_KEY in Railway Variables before enabling crypto payout settlement. The treasury addresses must be the actual source wallets used to send payouts. Missing configuration fails closed.
+- The verified token contracts are pinned in the application: BSC USDT, TRON USDT and the official Solana USDC mint. Do not change them to untrusted token contracts.
+- PayPal and crypto payout requests require a verified PT Perorangan owner profile and a positive USD Owner payable balance. No IDR-to-USD conversion is performed.
+
 ## Run locally
 
 ```bash
