@@ -23,26 +23,24 @@ $('logout').onclick=async()=>{try{await api('/api/v1/auth/logout',{method:'POST'
 $('refresh').onclick=()=>load().catch(e=>notice(e.message));
 $('bank-form').onsubmit=async e=>{e.preventDefault();try{await api('/api/v1/owner/payout-destinations',{method:'POST',body:JSON.stringify({provider:$('payout-provider').value,bankCode:$('bank-code').value,accountName:$('account-name').value,accountNumber:$('account-number').value})});notice('Payout destination submitted for verification.');e.target.reset();await load()}catch(e){notice(e.message)}};
 $('settlement-form').onsubmit=async e=>{e.preventDefault();try{await api('/api/v1/owner/settlement-accounts',{method:'POST',body:JSON.stringify({provider:$('provider').value,payoutMethod:$('payout-method').value,accountLabel:$('account-label').value,settlementCurrency:$('settlement-currency').value,externalAccountReference:$('external-reference').value||undefined,accountEmail:$('account-email').value||undefined})});notice('Settlement account registered. Independent verification is still required.');e.target.reset();await load()}catch(e){notice(e.message)}};
-let payoutRetry=null;
-function payoutRetryStorageKey(){return 'ioam-payout-retry:'+String(user?.id||'owner');}
-function payoutKey(payload){
- const fingerprint=JSON.stringify(payload),storageKey=payoutRetryStorageKey();
+function payoutRetryStorageKey(scope){return 'ioam-payout-retry:'+String(user?.id||'owner')+':'+scope;}
+function payoutKey(payload,scope){
+ const fingerprint=JSON.stringify(payload),storageKey=payoutRetryStorageKey(scope);
  try{const saved=JSON.parse(localStorage.getItem(storageKey)||'null');if(saved&&saved.fingerprint===fingerprint&&saved.key)return saved.key;}catch{}
- if(payoutRetry&&payoutRetry.fingerprint===fingerprint)return payoutRetry.key;
- const key=crypto.randomUUID();payoutRetry={fingerprint,key};
- try{localStorage.setItem(storageKey,JSON.stringify(payoutRetry))}catch{}
+ const key=crypto.randomUUID();
+ try{localStorage.setItem(storageKey,JSON.stringify({fingerprint,key}))}catch{}
  return key;
 }
 $('payout-form').onsubmit=async e=>{
  e.preventDefault();
  const submit=e.submitter;if(submit)submit.disabled=true;
  const payload={destinationId:$('payout-destination').value,amountIdr:Number($('payout-amount').value)};
- const key=payoutKey(payload);
+ const key=payoutKey(payload,'idr-bank');
  let created=false;
  try{
   await api('/api/v1/owner/payouts',{method:'POST',headers:{'Idempotency-Key':key},body:JSON.stringify(payload)});
   created=true;
-  payoutRetry=null;try{localStorage.removeItem(payoutRetryStorageKey())}catch{}
+  try{localStorage.removeItem(payoutRetryStorageKey('idr-bank'))}catch{}
   notice('Payout request submitted. It is not a completed transfer.');
   e.target.reset();
  }catch(err){
@@ -61,7 +59,7 @@ function parseUsdMinor(value){
 $('alternative-destination-form').onsubmit=async e=>{e.preventDefault();try{await api('/api/v1/owner/payout-destinations',{method:'POST',body:JSON.stringify({provider:$('alternative-provider').value,payoutIdentifier:$('alternative-identifier').value.trim()})});notice('Destination added as pending. Complete ownership proof and wait for independent admin review.');e.target.reset();await load()}catch(err){notice(err.message)}};
 $('alternative-payout-form').onsubmit=async e=>{
  e.preventDefault();const submit=e.submitter;if(submit)submit.disabled=true;let created=false;
- try{const payload={destinationId:$('alternative-payout-destination').value,amountMinor:parseUsdMinor($('alternative-payout-amount').value)};const key=payoutKey(payload);await api('/api/v1/owner/payouts/alternative',{method:'POST',headers:{'Idempotency-Key':key},body:JSON.stringify(payload)});created=true;payoutRetry=null;try{localStorage.removeItem(payoutRetryStorageKey())}catch{}notice('USD payout request submitted. It is not a completed transfer.');e.target.reset()}
+ try{const payload={destinationId:$('alternative-payout-destination').value,amountMinor:parseUsdMinor($('alternative-payout-amount').value)};const key=payoutKey(payload,'usd-alternative');await api('/api/v1/owner/payouts/alternative',{method:'POST',headers:{'Idempotency-Key':key},body:JSON.stringify(payload)});created=true;try{localStorage.removeItem(payoutRetryStorageKey('usd-alternative'))}catch{}notice('USD payout request submitted. It is not a completed transfer.');e.target.reset()}
  catch(err){notice(err.message+' If the result is uncertain, retry with the same details.')}
  finally{if(submit)submit.disabled=false}
  if(created){try{await load()}catch{notice('Payout request submitted; reload to refresh status. Do not submit again.')}}
