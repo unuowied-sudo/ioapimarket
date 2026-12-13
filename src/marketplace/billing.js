@@ -171,3 +171,26 @@ export function calculatePayoutRequestAvailability(balanceMinor,pendingRequested
  if(balance<0n||pending<0n)throw new Error('Payout balances cannot be negative');
  return balance>pending?balance-pending:0n;
 }
+/** Encrypt arbitrary payout identifiers (PayPal email or chain address) with authenticated encryption. */
+export function encryptPayoutIdentifier(value) {
+ if(typeof value!=='string'||value.length<3||value.length>254||/[\\u0000-\\u001f\\u007f]/.test(value)||value.trim()!==value)throw new Error('Invalid payout identifier');
+ const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',encryptionKey(),iv);
+ const ciphertext=Buffer.concat([cipher.update(value,'utf8'),cipher.final()]);
+ return [iv.toString('base64url'),cipher.getAuthTag().toString('base64url'),ciphertext.toString('base64url')].join('.');
+}
+export function decryptPayoutIdentifier(value) {
+ const parts=String(value).split('.');
+ if(parts.length!==3)throw new Error('Invalid encrypted payout identifier');
+ const iv=decodeCanonicalBase64Url(parts[0],{exactLength:12});
+ const tag=decodeCanonicalBase64Url(parts[1],{exactLength:16});
+ const data=decodeCanonicalBase64Url(parts[2],{minLength:3,maxLength:254});
+ const decipher=createDecipheriv('aes-256-gcm',encryptionKey(),iv);
+ decipher.setAuthTag(tag);
+ const plaintext=Buffer.concat([decipher.update(data),decipher.final()]).toString('utf8');
+ if(plaintext.length<3||plaintext.length>254||/[\\u0000-\\u001f\\u007f]/.test(plaintext)||plaintext.trim()!==plaintext)throw new Error('Invalid payout identifier');
+ return plaintext;
+}
+export function payoutIdentifierFingerprint(value) {
+ if(typeof value!=='string'||value.length<3||value.length>254)throw new Error('Invalid payout identifier');
+ return createHash('sha256').update(value.trim().toLowerCase()).digest('hex');
+}
