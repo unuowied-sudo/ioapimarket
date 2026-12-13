@@ -18,7 +18,7 @@
         api('/api/v1/overview'), api('/api/v1/campaigns'), api('/api/v1/marketing/channels'), api('/api/v1/content/drafts'), api('/api/v1/research/communities'), api('/api/v1/analytics/summary')
       ]);
       if (currentUser.role === 'viewer') $('mcp-skills-card').classList.add('hidden');
-      if (currentUser.role === 'admin') await loadRefundQueue();
+      if (currentUser.role === 'admin') { await Promise.all([loadRefundQueue(),loadPayoutQueue()]); }
       else { const mcpData = await api('/api/v1/mcp/connections'); await loadMcpWorkspace(mcpData.items); }
       $('mcps').textContent = overview.mcpConnections;
       $('drafts').textContent = overview.campaigns.drafts;
@@ -82,6 +82,24 @@
           '</article>';
       }).join('') : '<p class="muted small">No refund cases require attention.</p>';
     }
+    async function loadPayoutQueue() {
+      if (currentUser?.role !== 'admin') return;
+      const params = new URLSearchParams();
+      if ($('payout-status').value) params.set('status',$('payout-status').value);
+      if ($('payout-beneficiary').value) params.set('beneficiaryType',$('payout-beneficiary').value);
+      const result = await api('/api/v1/admin/payouts' + (params.size ? '?' + params.toString() : ''));
+      renderPayoutQueue(result.items || []);
+    }
+    function renderPayoutQueue(items) {
+      const amount = item => new Intl.NumberFormat('id-ID',{style:'currency',currency:item.currency||'IDR',maximumFractionDigits:0}).format(Number(item.amount_minor||0)/(item.currency==='IDR'?1:100));
+      $('payout-review-items').innerHTML = items.length ? items.map(item => {
+        const beneficiary = item.beneficiary_type === 'owner' ? 'Owner' : 'Seller';
+        const destination = [item.bank_code,item.account_name,item.account_last4 ? '•••• '+item.account_last4 : ''].filter(Boolean).join(' · ');
+        const review = item.status === 'requested' ? '<label>Review note</label><input maxlength="500" data-payout-note="'+esc(item.id)+'" placeholder="Reason or verification notes"><div class="actions"><button data-payout-review="approve" data-id="'+esc(item.id)+'">Approve & reserve</button><button class="danger" data-payout-review="cancel" data-id="'+esc(item.id)+'">Cancel request</button></div>' : '';
+        const settle = item.status === 'approved' ? '<label>Provider reference (required for paid)</label><input maxlength="200" data-payout-provider="'+esc(item.id)+'" placeholder="Transfer / provider reference"><label>Settlement evidence reference (minimum 8 characters)</label><input maxlength="500" data-payout-evidence="'+esc(item.id)+'" placeholder="Evidence URL or internal record ID"><label>Failure code (only for failed settlement)</label><input maxlength="80" data-payout-failure="'+esc(item.id)+'" placeholder="PAYOUT_FAILED"><div class="actions"><button data-payout-settle="paid" data-id="'+esc(item.id)+'">Mark paid</button><button class="danger" data-payout-settle="failed" data-id="'+esc(item.id)+'">Mark failed & release funds</button></div>' : '';
+        return '<article class="item"><div class="row"><strong>'+esc(amount(item))+'</strong>'+statusPill(item.status)+'</div><p class="muted small">'+esc(beneficiary)+' · '+esc(item.beneficiary_name||'Unknown beneficiary')+' · '+esc(item.beneficiary_legal_name||'')+'</p><p class="muted small">'+esc(destination||'No destination details')+' · Destination '+esc(item.destination_status||'unknown')+'</p><p class="muted small">Requested '+esc(item.requested_at)+' · Reviewed by '+esc(item.reviewed_by||'—')+' · Settled by '+esc(item.settled_by||'—')+'</p>'+(item.review_note?'<p class="muted small">Review: '+esc(item.review_note)+'</p>':'')+(item.failure_code?'<p class="muted small">Failure: '+esc(item.failure_code)+'</p>':'')+(item.settlement_evidence_reference?'<p class="muted small">Evidence: '+esc(item.settlement_evidence_reference)+'</p>':'')+review+settle+'</article>';
+      }).join('') : '<p class="muted small">No payout requests match these filters.</p>';
+    }
     async function loadMcpApprovals() {
       const status = $('mcp-approval-status').value;
       const result = await api('/api/v1/mcp/approvals?status=' + encodeURIComponent(status));
@@ -144,6 +162,7 @@
       if (!['owner','admin'].includes(user.role)) $('mcp-create-card').classList.add('hidden');
       if (!['owner','admin'].includes(user.role)) $('mcp-approvals-card').classList.add('hidden');
       $('refund-review-card').classList.toggle('hidden', user.role !== 'admin');
+      $('payout-review-card').classList.toggle('hidden', user.role !== 'admin');
       if (user.role === 'viewer') $('campaign-form-card').classList.add('hidden');
     }
     $('login').addEventListener('click', async () => {
@@ -196,6 +215,29 @@
     });
     $('mcp-approval-refresh').addEventListener('click',async()=>{try{await loadMcpApprovals();}catch(error){$('message').textContent=error.message;}});
     $('refund-refresh').addEventListener('click',async()=>{try{await loadRefundQueue();}catch(error){$('message').textContent=error.message;}});
+    $('payout-refresh').addEventListener('click',async()=>{try{await loadPayoutQueue();}catch(error){$('message').textContent=error.message;}});
+    $('payout-status').addEventListener('change',async()=>{try{await loadPayoutQueue();}catch(error){$('message').textContent=error.message;}});
+    $('payout-beneficiary').addEventListener('change',async()=>{try{await loadPayoutQueue();}catch(error){$('message').textContent=error.message;}});
+    $('payout-review-items').addEventListener('click',async event=>{
+      const button=event.target.closest('button[data-payout-review],button[data-payout-settle]');if(!button)return;
+      const id=button.dataset.id;
+      if(button.dataset.payoutReview){
+        const decision=button.dataset.payoutReview,note=$('payout-review-items').querySelector('[data-payout-note="'+CSS.escape(id)+'"]')?.value.trim()||'';
+        if(!window.confirm(decision==='approve'?'Approve this payout and reserve the funds?':'Cancel this payout request?'))return;
+        button.disabled=true;
+        try{await api('/api/v1/admin/payouts/'+encodeURIComponent(id)+'/review',{method:'POST',body:JSON.stringify({decision,note})});await loadPayoutQueue();$('message').textContent='Payout review saved.';}
+        catch(error){$('message').textContent=error.message;button.disabled=false;}
+        return;
+      }
+      const status=button.dataset.payoutSettle,providerReference=$('payout-review-items').querySelector('[data-payout-provider="'+CSS.escape(id)+'"]')?.value.trim()||'',evidenceReference=$('payout-review-items').querySelector('[data-payout-evidence="'+CSS.escape(id)+'"]')?.value.trim()||'',failureCode=$('payout-review-items').querySelector('[data-payout-failure="'+CSS.escape(id)+'"]')?.value.trim()||'PAYOUT_FAILED';
+      if(evidenceReference.length<8){$('message').textContent='Settlement evidence reference must contain at least 8 characters.';return;}
+      if(status==='paid'&&providerReference.length<3){$('message').textContent='Provider reference is required for paid payouts.';return;}
+      if(!window.confirm(status==='paid'?'Record this payout as paid?':'Record payout failure and release reserved funds?'))return;
+      button.disabled=true;
+      try{await api('/api/v1/admin/payouts/'+encodeURIComponent(id)+'/settle',{method:'POST',body:JSON.stringify({status,providerReference:status==='paid'?providerReference:undefined,evidenceReference,failureCode:status==='failed'?failureCode:undefined})});await loadPayoutQueue();$('message').textContent='Payout settlement recorded.';}
+      catch(error){$('message').textContent=error.message;button.disabled=false;}
+    });
+
     $('refund-review-items').addEventListener('click',async event=>{
       const button=event.target.closest('button[data-refund-decision]');if(!button)return;
       const usageId=button.dataset.usage,decision=button.dataset.refundDecision,note=$('refund-note-'+usageId)?.value.trim()||'';
