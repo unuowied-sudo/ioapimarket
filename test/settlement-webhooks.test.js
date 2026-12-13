@@ -18,10 +18,25 @@ test('verifies Wise RSA-SHA256 signature against raw body',()=>{
  assert.equal(verifyWiseWebhook(body,signature,publicKey.export({type:'spki',format:'pem'})),true);
  assert.equal(verifyWiseWebhook(body+' ',signature,publicKey.export({type:'spki',format:'pem'})),false);
 });
-test('uses Wise delivery UUID and stable Lemon Squeezy payload identity',()=>{
- const body={meta:{event_name:'order_created'},data:{id:'123'}};
- const hash=providerWebhookPayloadHash(JSON.stringify(body));
- assert.equal(settlementEventIdentity('wise_business',body,'delivery-uuid',hash),'delivery-uuid');
- assert.equal(settlementEventIdentity('lemon_squeezy',body,null,hash),'order_created:123');
- assert.equal(settlementEventIdentity('lemon_squeezy',{},null,hash),null);
+test('Lemon Squeezy accepts distinct updates for the same event type and resource',()=>{
+ const first={meta:{event_name:'subscription_updated'},data:{id:'sub_123',attributes:{status:'active'}}};
+ const second={meta:{event_name:'subscription_updated'},data:{id:'sub_123',attributes:{status:'paused'}}};
+ const firstHash=providerWebhookPayloadHash(JSON.stringify(first));
+ const secondHash=providerWebhookPayloadHash(JSON.stringify(second));
+ assert.notEqual(firstHash,secondHash);
+ assert.notEqual(settlementEventIdentity('lemon_squeezy',first,null,firstHash),settlementEventIdentity('lemon_squeezy',second,null,secondHash));
+});
+test('Lemon Squeezy exact redelivery keeps the same event identity',()=>{
+ const body={meta:{event_name:'subscription_created'},data:{id:'sub_456'}};
+ const raw=JSON.stringify(body),hash=providerWebhookPayloadHash(raw);
+ assert.equal(settlementEventIdentity('lemon_squeezy',body,null,hash),settlementEventIdentity('lemon_squeezy',JSON.parse(raw),null,hash));
+});
+test('Lemon Squeezy event identity fails closed without a valid payload hash',()=>{
+ const body={meta:{event_name:'subscription_updated'},data:{id:'sub_123'}};
+ assert.equal(settlementEventIdentity('lemon_squeezy',body,null,null),null);
+ assert.equal(settlementEventIdentity('lemon_squeezy',body,null,'invalid'),null);
+});
+test('Wise delivery identity remains scoped to provider delivery ID',()=>{
+ const body={event_type:'transfers#state-change',data:{resource:{id:'transfer_1'}}};
+ assert.equal(settlementEventIdentity('wise_business',body,'delivery-123','a'.repeat(64)),'delivery-123');
 });

@@ -1,0 +1,147 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { roleAccessDenial } from '../src/authz.js';
+
+const server=await readFile(new URL('../src/server.js',import.meta.url),'utf8');
+const seller=await readFile(new URL('../public/seller.js',import.meta.url),'utf8');
+const adminUi=await readFile(new URL('../public/app.js',import.meta.url),'utf8');
+const payoutStart=server.indexOf("app.get('/api/v1/publisher/finance'");
+const payoutEnd=server.indexOf("app.post('/api/v1/admin/owner-profiles/:id/review'",payoutStart);
+const routes=server.slice(payoutStart,payoutEnd);
+const reviewStart=server.indexOf("app.post('/api/v1/admin/payouts/:id/review'");
+const reviewEnd=server.indexOf("app.post('/api/v1/admin/payouts/:id/settle'",reviewStart);
+const review=server.slice(reviewStart,reviewEnd);
+const destinationStart=server.indexOf("app.post('/api/v1/admin/payout-destinations/:id/review'");
+const destinationEnd=server.indexOf("app.post('/api/v1/admin/payouts/:id/review'",destinationStart);
+const destinationReview=server.slice(destinationStart,destinationEnd);
+
+test('seller finance endpoints are inside publisher-only namespace',()=>{
+ for(const path of ['/api/v1/publisher/finance','/api/v1/publisher/payout-destinations','/api/v1/publisher/payouts']){
+  assert.equal(roleAccessDenial({role:'seller',method:'GET',path}),null);
+  for(const role of ['owner','admin','operator','viewer','buyer',undefined])assert.equal(roleAccessDenial({role,method:'GET',path}),'Seller role required');
+ }
+});
+
+test('seller payout destination is bound to verified developer profile and legal account name',()=>{
+ assert.match(routes,/SELECT id,legal_name,verification_status FROM developer_profiles WHERE owner_user_id=\$1/);
+ assert.match(routes,/profile\.verification_status!=='verified'/);
+ assert.match(routes,/profile\.legal_name\.trim\(\)\.toLowerCase\(\)!==req\.body\.accountName\.trim\(\)\.toLowerCase\(\)/);
+ assert.match(routes,/VALUES\('developer',\$1,'bank_transfer'/);
+ assert.match(routes,/account_number_ciphertext/);
+});
+
+test('seller payout request is idempotent and reserves only the seller own payable balance',()=>{
+ assert.match(routes,/req\.headers\['idempotency-key'\]/);
+ assert.match(routes,/prior\.beneficiary_type!=='developer'\|\|prior\.beneficiary_id!==profile\.id/);
+ assert.match(routes,/beneficiary_type='developer' AND beneficiary_id=\$2 AND status='verified'/);
+ assert.match(routes,/type:'seller_payable',ownerRef:profile\.id/);
+ assert.match(routes,/beneficiary_type='developer' AND beneficiary_id=\$1 AND currency='IDR' AND status='requested'/);
+ assert.match(routes,/VALUES\('developer',\$1,\$2,\$3,'IDR',\$5,\$4\)/);
+ assert.doesNotMatch(routes,/beneficiary_type='owner'/);
+});
+
+test('admin review rechecks seller verification and seller-owned destination before reserving funds',()=>{
+ assert.match(review,/payout\.beneficiary_type==='developer'/);
+ assert.match(review,/FROM developer_profiles WHERE id=\$1 FOR UPDATE/);
+ assert.match(review,/profile\.verification_status!=='verified'/);
+ assert.match(review,/beneficiary_type='developer' AND beneficiary_id=\$2 AND status='verified' FOR UPDATE/);
+ assert.match(review,/type:payout\.beneficiary_type==='owner'\?'owner_payable':'seller_payable'/);
+ assert.match(review,/lockBillingAccounts\(client,\[accountId,clearingId\]\)/);
+});
+
+test('admin can verify seller and owner destinations without cross-beneficiary lookup',()=>{
+ assert.match(destinationReview,/beneficiary_type IN \('owner','developer'\)/);
+});
+
+test('seller payout UI preserves idempotency key across retries and never shows full bank number',()=>{
+ assert.match(seller,/ioam-seller-payout-retry:/);
+ assert.match(seller,/headers:\{'Idempotency-Key':key\}/);
+ assert.match(seller,/localStorage\.removeItem\(keyStore\)/);
+ assert.match(seller,/account_last4/);
+ assert.doesNotMatch(seller,/account_number_ciphertext/);
+});
+
+test('admin payout queues include owner and seller requests without exposing encrypted bank numbers',()=>{
+ const queueStart=server.indexOf("app.get('/api/v1/admin/payouts'");
+ const queueEnd=server.indexOf("app.post('/api/v1/admin/payouts/:id/reveal-destination'",queueStart);
+ const payoutQueue=server.slice(queueStart,queueEnd);
+ const destinationsStart=server.indexOf("app.get('/api/v1/admin/payout-destinations'");
+ const destinationsEnd=server.indexOf("app.post('/api/v1/admin/payout-destinations/:id/review'",destinationsStart);
+ const destinationsQueue=server.slice(destinationsStart,destinationsEnd);
+ assert.ok(payoutQueue.includes("if(req.user.role!=='admin')"));
+ assert.ok(payoutQueue.includes("beneficiaryType"));
+ assert.ok(payoutQueue.includes("marketplace_payout_requests p JOIN marketplace_payout_destinations d"));
+ assert.ok(payoutQueue.includes("LEFT JOIN developer_profiles dp ON p.beneficiary_type='developer' AND dp.id=p.beneficiary_id"));
+ assert.ok(payoutQueue.includes("d.account_last4"));
+ assert.doesNotMatch(payoutQueue,/account_number_ciphertext/);
+ assert.doesNotMatch(destinationsQueue,/account_number_ciphertext/);
+ assert.ok(destinationsQueue.includes("marketplace_payout_destinations d LEFT JOIN marketplace_owner_profiles"));
+ assert.ok(destinationsQueue.includes("LEFT JOIN developer_profiles dp ON d.beneficiary_type='developer'"));
+});
+test('failed payout settlement rejects unsupported beneficiary types before selecting a payable ledger account',()=>{
+ const settleStart=server.indexOf("app.post('/api/v1/admin/payouts/:id/settle'");
+ const settleEnd=server.indexOf("app.post('/api/v1/owner/settlement-accounts'",settleStart);
+ const settle=server.slice(settleStart,settleEnd);
+ const guard=settle.indexOf("!['owner','developer'].includes(payout.beneficiary_type)");
+ const branch=settle.indexOf("if(req.body.status==='paid')");
+ assert.ok(guard>0&&branch>guard);
+ assert.match(settle,/Unsupported payout beneficiary type/);
+});
+
+test('paid payout settlement revalidates owner and seller identity plus verified destination',()=>{
+ const settleStart=server.indexOf("app.post('/api/v1/admin/payouts/:id/settle'");
+ const settleEnd=server.indexOf("app.post('/api/v1/owner/settlement-accounts'",settleStart);
+ const settle=server.slice(settleStart,settleEnd);
+ assert.match(settle,/req\.body\.status==='paid'/);
+ assert.match(settle,/payout_kyc_status,merchant_verification_status FROM marketplace_owner_profiles WHERE owner_user_id=\$1 FOR UPDATE/);
+ assert.match(settle,/profile\.entity_type!=='perseroan_perorangan'/);
+ assert.match(settle,/profile\.payout_kyc_status!=='verified'/);
+ assert.match(settle,/SELECT id,provider,destination_kind,payout_currency,payout_asset,payout_network,payout_identifier_ciphertext,payout_identifier_fingerprint,ownership_proof_method,ownership_proof_verified_at,status FROM marketplace_payout_destinations WHERE id=\$1 AND beneficiary_type='owner' AND beneficiary_id=\$2 FOR UPDATE/);
+ assert.match(settle,/FROM developer_profiles WHERE id=\$1 FOR UPDATE/);
+ assert.match(settle,/profile\.verification_status!=='verified'/);
+ assert.match(settle,/beneficiary_type='developer' AND beneficiary_id=\$2 AND status='verified' FOR UPDATE/);
+ assert.match(settle,/destination\.provider!==payout\.payout_provider/);
+ assert.match(settle,/Unsupported payout beneficiary type/);
+});
+
+
+test('seller payout request locks its verified destination against concurrent disable or re-verification',()=>{
+  const requestStart=routes.indexOf("app.post('/api/v1/publisher/payouts'");
+  const requestEnd=routes.indexOf("app.post('/api/v1/admin/owner-profiles",requestStart);
+  const request=routes.slice(requestStart,requestEnd);
+  assert.match(request,/beneficiary_type='developer' AND beneficiary_id=\$2 AND status='verified' FOR UPDATE/);
+});
+
+test('admin destination queue exposes pending seller bank destinations for verification',()=>{
+ const queueStart=server.indexOf("app.get('/api/v1/admin/payout-destinations'");
+ const queueEnd=server.indexOf("app.post('/api/v1/admin/payout-destinations/:id/review'",queueStart);
+ const queue=server.slice(queueStart,queueEnd);
+ assert.ok(queue.includes("beneficiaryType"));
+ assert.match(queue,/LEFT JOIN developer_profiles dp ON d\.beneficiary_type='developer'/);
+ assert.match(adminUi,/api\('\/api\/v1\/admin\/payout-destinations\?status=pending'\)/);
+ assert.match(adminUi,/x\.beneficiary_type==='developer'&&x\.destination_kind==='bank'/);
+ assert.match(adminUi,/isSellerBank/);
+});
+
+test('seller bank destination verification requires independent evidence and records reviewer proof',()=>{
+ const start=server.indexOf("app.post('/api/v1/admin/payout-destinations/:id/review'");
+ const end=server.indexOf("app.post('/api/v1/admin/payouts/:id/review'",start);
+ const route=server.slice(start,end);
+ assert.match(route,/destination_kind==='bank'&&destination\.beneficiary_type==='developer'/);
+ assert.match(route,/note\.length<8\|\|evidence\.length<8/);
+ assert.match(route,/proofMethod='manual_bank_review'/);
+ assert.match(route,/ownership_proof_reference=COALESCE\(\$3,ownership_proof_reference\)/);
+ assert.match(adminUi,/Independent bank\/provider evidence reference \(required\)/);
+ assert.match(adminUi,/note\.length<8/);
+});
+
+test('admin cannot disable a payout destination while a payout is active',()=>{
+ const start=server.indexOf("app.post('/api/v1/admin/payout-destinations/:id/review'");
+ const end=server.indexOf("app.post('/api/v1/admin/payouts/:id/review'",start);
+ const route=server.slice(start,end);
+ assert.match(route,/req\.body\.decision==='disabled'/);
+ assert.match(route,/marketplace_payout_requests WHERE destination_id=\$1 AND status IN \('requested','approved','processing'\)/);
+ assert.match(route,/Payout destination cannot be disabled while an associated payout is active/);
+ assert.ok(route.indexOf("activePayout")<route.indexOf("UPDATE marketplace_payout_destinations"));
+});

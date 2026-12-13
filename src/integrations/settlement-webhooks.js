@@ -19,6 +19,9 @@ export function settlementEventIdentity(provider,body,deliveryId,payloadHash) {
  if(provider==='wise_business')return deliveryId;
  const eventName=body?.meta?.event_name;
  const resourceId=body?.data?.id;
- if(typeof eventName!=='string'||typeof resourceId!=='string')return null;
- return eventName+':'+resourceId;
+ // Lemon Squeezy can emit multiple updates for the same resource/event type.
+ // Include the signed payload hash so a later legitimate update is not
+ // mistaken for a replay merely because its resource ID is unchanged.
+ if(typeof eventName!=='string'||!eventName||typeof resourceId!=='string'||!resourceId||typeof payloadHash!=='string'||!/^[a-f0-9]{64}$/i.test(payloadHash))return null;
+ return eventName+':'+resourceId+':'+payloadHash.toLowerCase();
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { verifyBep20Receipt, verifySolanaTokenTransaction, amountMinorToTokenUnits, uniqueStablecoinAmount } from '../src/marketplace/alternative-payments.js';
+import { verifyBep20Receipt, verifySolanaTokenTransaction, verifyTrc20Receipt, tronAddressHex, amountMinorToTokenUnits, uniqueStablecoinAmount } from '../src/marketplace/alternative-payments.js';
 
 const contract='0x55d398326f99059ff775485246999027b3197955';
 const recipient='0x1111111111111111111111111111111111111111';
@@ -23,4 +23,48 @@ test('converts stablecoin minor amount to raw units and adds unique dust',()=>{
  const a=uniqueStablecoinAmount(1000,6);
  assert.equal(BigInt(a.units)>10000000n,true);
  assert.match(a.display,/^10\.[0-9]{6}$/);
+});
+
+test('verifies exact TRC20 contract, recipient, successful solidified receipt and amount',()=>{
+ const contract='41'+'22'.repeat(20),recipient='41'+'11'.repeat(20);
+ const info={id:'a'.repeat(64),receipt:{result:'SUCCESS'},log:[{address:contract.slice(2),topics:[topic,'0x'+'2'.repeat(64),'0x'+recipient.slice(2).padStart(64,'0')],data:'0x'+'0'.repeat(60)+'2710'}]};
+ assert.equal(verifyTrc20Receipt(info,{contractAddress:contract,recipientAddress:recipient,expectedUnits:'10000'}),true);
+ assert.equal(verifyTrc20Receipt(info,{contractAddress:contract,recipientAddress:recipient,expectedUnits:'10001'}),false);
+ assert.equal(verifyTrc20Receipt({...info,receipt:{result:'FAILED'}},{contractAddress:contract,recipientAddress:recipient,expectedUnits:'10000'}),false);
+ assert.equal(verifyTrc20Receipt(info,{contractAddress:'41'+'33'.repeat(20),recipientAddress:recipient,expectedUnits:'10000'}),false);
+});
+
+test('outgoing BEP20 verifier binds the transfer to the configured treasury sender',()=>{
+ const sender='0x'+'2'.repeat(40),senderTopic='0x'+sender.slice(2).padStart(64,'0');
+ const receipt={status:'0x1',logs:[{address:contract,topics:[topic,senderTopic,recipientTopic],data:'0x2710'}]};
+ assert.equal(verifyBep20Receipt(receipt,{contractAddress:contract,recipientAddress:recipient,senderAddress:sender,expectedUnits:'10000'}),true);
+ assert.equal(verifyBep20Receipt(receipt,{contractAddress:contract,recipientAddress:recipient,senderAddress:'0x'+'3'.repeat(40),expectedUnits:'10000'}),false);
+});
+test('outgoing Solana verifier requires exact treasury debit and destination credit',()=>{
+ const tx={meta:{err:null,preTokenBalances:[{mint:'mint1',owner:'wallet1',uiTokenAmount:{amount:'1000'}},{mint:'mint1',owner:'treasury',uiTokenAmount:{amount:'5000'}}],postTokenBalances:[{mint:'mint1',owner:'wallet1',uiTokenAmount:{amount:'2000'}},{mint:'mint1',owner:'treasury',uiTokenAmount:{amount:'4000'}}]}};
+ assert.equal(verifySolanaTokenTransaction(tx,{mintAddress:'mint1',recipientOwner:'wallet1',senderOwner:'treasury',expectedUnits:'1000'}),true);
+ assert.equal(verifySolanaTokenTransaction(tx,{mintAddress:'mint1',recipientOwner:'wallet1',senderOwner:'other',expectedUnits:'1000'}),false);
+});
+
+test('pins the official Tether USDT TRC20 contract address',()=>{
+ assert.equal(tronAddressHex('TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t'),'a614f803b6fd780986a42c78ec9c7f77e6ded13c');
+});
+test('TRC20 indexed sender and recipient topics must be canonical ABI-padded addresses',()=>{
+ const tronContract='41'+'22'.repeat(20),tronRecipient='41'+'11'.repeat(20),sender='41'+'33'.repeat(20);
+ const recipientTopic='0x'+tronRecipient.slice(2).padStart(64,'0');
+ const senderTopic='0x'+sender.slice(2).padStart(64,'0');
+ const info={id:'a'.repeat(64),receipt:{result:'SUCCESS'},log:[{address:tronContract.slice(2),topics:[topic,senderTopic,recipientTopic],data:'0x'+'0'.repeat(60)+'2710'}]};
+ assert.equal(verifyTrc20Receipt(info,{contractAddress:tronContract,recipientAddress:tronRecipient,senderAddress:sender,expectedUnits:'10000'}),true);
+ const malformedRecipient={...info,log:[{...info.log[0],topics:[topic,senderTopic,'0x1'+recipientTopic.slice(2)]}]};
+ assert.equal(verifyTrc20Receipt(malformedRecipient,{contractAddress:tronContract,recipientAddress:tronRecipient,senderAddress:sender,expectedUnits:'10000'}),false);
+ const malformedSender={...info,log:[{...info.log[0],topics:[topic,'0x1'+senderTopic.slice(2),recipientTopic]}]};
+ assert.equal(verifyTrc20Receipt(malformedSender,{contractAddress:tronContract,recipientAddress:tronRecipient,senderAddress:sender,expectedUnits:'10000'}),false);
+ const shortRecipient={...info,log:[{...info.log[0],topics:[topic,senderTopic,'0x'+tronRecipient.slice(2)]}]};
+ assert.equal(verifyTrc20Receipt(shortRecipient,{contractAddress:tronContract,recipientAddress:tronRecipient,senderAddress:sender,expectedUnits:'10000'}),false);
+});
+test('outgoing TRC20 verifier binds the transfer to the configured treasury sender',()=>{
+ const tronContract='41'+'22'.repeat(20),tronRecipient='41'+'11'.repeat(20),sender='41'+'33'.repeat(20),senderTopic='0x'+sender.slice(2).padStart(64,'0');
+ const info={id:'a'.repeat(64),receipt:{result:'SUCCESS'},log:[{address:tronContract.slice(2),topics:[topic,senderTopic,'0x'+tronRecipient.slice(2).padStart(64,'0')],data:'0x'+'0'.repeat(60)+'2710'}]};
+ assert.equal(verifyTrc20Receipt(info,{contractAddress:tronContract,recipientAddress:tronRecipient,senderAddress:sender,expectedUnits:'10000'}),true);
+ assert.equal(verifyTrc20Receipt(info,{contractAddress:tronContract,recipientAddress:tronRecipient,senderAddress:'41'+'44'.repeat(20),expectedUnits:'10000'}),false);
 });

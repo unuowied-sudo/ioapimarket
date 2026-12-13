@@ -18,6 +18,7 @@
         api('/api/v1/overview'), api('/api/v1/campaigns'), api('/api/v1/marketing/channels'), api('/api/v1/content/drafts'), api('/api/v1/research/communities'), api('/api/v1/analytics/summary')
       ]);
       if (currentUser.role === 'viewer') $('mcp-skills-card').classList.add('hidden');
+      if (currentUser.role === 'admin') { await Promise.all([loadRefundQueue(),loadPayoutQueue(),loadPayoutDestinationQueue(),loadOwnerCommissionReconciliation()]); }
       else { const mcpData = await api('/api/v1/mcp/connections'); await loadMcpWorkspace(mcpData.items); }
       $('mcps').textContent = overview.mcpConnections;
       $('drafts').textContent = overview.campaigns.drafts;
@@ -62,6 +63,87 @@
           (admin ? '<div class="actions">' + (connection.enabled ? '<button class="secondary" data-mcp-action="disconnect" data-connection="' + esc(connection.id) + '">Disconnect</button>' : '<button data-mcp-action="connect" data-connection="' + esc(connection.id) + '">Connect & discover tools</button>') + '<button class="danger" data-mcp-action="delete" data-connection="' + esc(connection.id) + '">Delete</button></div>' : '') +
           '<div class="stack">' + tools + '</div></article>';
       }).join('') : '<p class="muted small">No MCP connections registered yet.</p>';
+    }
+    async function loadRefundQueue() {
+      if (currentUser?.role !== 'admin') return;
+      const result = await api('/api/v1/admin/marketplace-refunds');
+      renderRefundQueue(result.jobs || []);
+    }
+    function renderRefundQueue(items) {
+      $('refund-review-items').innerHTML = items.length ? items.map(job => {
+        const billable = job.billable !== false;
+        const amount = Number(job.amount_minor || 0) / (job.currency === 'IDR' ? 1 : 100);
+        const amountLabel = billable
+          ? new Intl.NumberFormat('en-US',{style:'currency',currency:job.currency,minimumFractionDigits:job.currency === 'IDR' ? 0 : 2,maximumFractionDigits:job.currency === 'IDR' ? 0 : 2}).format(amount)
+          : 'No charge · included/free call';
+        const reviewable = job.status === 'manual_review';
+        const actions = billable
+          ? '<button data-refund-decision="refund" data-usage="' + esc(job.usage_id) + '">Approve refund</button><button class="danger" data-refund-decision="no_refund" data-usage="' + esc(job.usage_id) + '">Confirm success · no refund</button>'
+          : '<button data-refund-decision="failure" data-usage="' + esc(job.usage_id) + '">Confirm failure · restore quota</button><button class="danger" data-refund-decision="success" data-usage="' + esc(job.usage_id) + '">Confirm success</button>';
+        return '<article class="item"><div class="row"><strong>' + esc(amountLabel) + '</strong>' + statusPill(job.status) + '</div>' +
+          '<p class="muted small">Usage ' + esc(job.usage_id) + ' · Entitlement ' + esc(job.entitlement_id || 'Not linked') + '</p>' +
+          '<p class="muted small">Attempts: ' + esc(job.attempts) + ' · Updated: ' + esc(job.updated_at) + '</p>' +
+          (job.last_error ? '<p class="muted small">Review context: ' + esc(job.last_error) + '</p>' : '') +
+          (reviewable ? '<label for="refund-note-' + esc(job.usage_id) + '">Evidence / decision note (minimum 8 characters)</label><textarea id="refund-note-' + esc(job.usage_id) + '" maxlength="500" rows="2" placeholder="Record provider verification and reason…"></textarea><div class="actions">' + actions + '</div>' : '<p class="muted small">No manual decision available for this status.</p>') +
+          '</article>';
+      }).join('') : '<p class="muted small">No refund or call-outcome cases require attention.</p>';
+    }
+    let ownerReconciliationRetryKey=null;
+    function formatLedgerBalance(value,currency) {
+      let amount=BigInt(String(value||'0')),negative=amount<0n;if(negative)amount=-amount;
+      if(currency==='IDR')return 'IDR '+(negative?'-':'')+new Intl.NumberFormat('id-ID').format(amount);
+      const whole=amount/100n,fraction=String(amount%100n).padStart(2,'0');
+      return currency+' '+(negative?'-':'')+new Intl.NumberFormat('en-US').format(whole)+'.'+fraction;
+    }
+    async function loadOwnerCommissionReconciliation() {
+      if(currentUser?.role!=='admin')return;
+      const button=$('owner-commission-reconcile');
+      button.disabled=true;
+      const data=await api('/api/v1/admin/finance/owner-commission-reconciliation');
+      const rows=data.preview||[];
+      const hasNegative=rows.some(item=>BigInt(item.platformRevenueBalanceMinor)<0n);
+      const hasPositive=rows.some(item=>BigInt(item.platformRevenueBalanceMinor)>0n);
+      $('owner-commission-preview-results').innerHTML='<p class="muted small">Owner accounts found: '+esc(data.ownerCount)+' · Reconciliation requires exactly one Owner.</p>'+
+        (rows.length?rows.map(item=>'<article class="item"><div class="row"><strong>'+esc(item.currency)+'</strong><span>'+esc(formatLedgerBalance(item.platformRevenueBalanceMinor,item.currency))+'</span></div><p class="muted small">Residual platform revenue · Existing Owner payable: '+esc(formatLedgerBalance((data.ownerBalances||[]).find(x=>x.currency===item.currency)?.ownerPayableBalanceMinor||'0',item.currency))+'</p></article>').join(''):'<p class="muted small">No platform revenue accounts found.</p>')+
+        (hasNegative?'<p class="muted">Negative platform revenue requires manual accounting review. Reconciliation is blocked.</p>':'');
+      button.disabled=data.ownerCount!==1||!hasPositive||hasNegative;
+      button.dataset.ownerId=data.ownerId||'';
+    }
+    async function loadPayoutQueue() {
+      if (currentUser?.role !== 'admin') return;
+      const params = new URLSearchParams();
+      if ($('payout-status').value) params.set('status',$('payout-status').value);
+      if ($('payout-beneficiary').value) params.set('beneficiaryType',$('payout-beneficiary').value);
+      const result = await api('/api/v1/admin/payouts' + (params.size ? '?' + params.toString() : ''));
+      renderPayoutQueue(result.items || []);
+    }
+    async function loadPayoutDestinationQueue(){
+      if(currentUser?.role!=='admin')return;
+      const result=await api('/api/v1/admin/payout-destinations?status=pending');
+      const items=result.items||[];
+      $('payout-destination-review-items').innerHTML=items.filter(x=>(x.beneficiary_type==='owner'&&['paypal','crypto'].includes(x.destination_kind))||(x.beneficiary_type==='developer'&&x.destination_kind==='bank')).map(item=>{
+        const isPaypal=item.destination_kind==='paypal',isCrypto=item.destination_kind==='crypto',isSellerBank=item.beneficiary_type==='developer'&&item.destination_kind==='bank';
+        const proof=isPaypal?'<label>PayPal ownership evidence reference (required)</label><input maxlength="500" data-destination-proof="'+esc(item.id)+'" placeholder="External verification record / evidence URL">':isCrypto?'<p class="muted small">Wallet signature proof: '+(item.ownership_proof_verified_at?'verified':'missing')+'</p>':'<p class="muted small">Seller bank destination · '+esc(item.bank_code||'')+' · '+esc(item.account_name||'')+' · •••• '+esc(item.account_last4||'')+'</p><label>Independent bank/provider evidence reference (required)</label><input maxlength="500" data-destination-proof="'+esc(item.id)+'" placeholder="Bank validation record or provider evidence URL">';
+        const canVerify=isPaypal||isCrypto&&item.ownership_proof_method==='wallet_signature'&&item.ownership_proof_verified_at||isSellerBank;
+        const beneficiaryLabel=item.beneficiary_type==='developer'?'Seller':'Owner';
+        return '<article class="item"><div class="row"><strong>'+esc(item.provider)+' · '+esc(item.payout_identifier_masked||item.account_last4&&('•••• '+item.account_last4)||'masked destination')+'</strong>'+statusPill(item.status)+'</div><p class="muted small">'+esc(beneficiaryLabel)+' · '+esc(item.beneficiary_name||beneficiaryLabel)+' · '+esc(item.payout_asset||item.payout_currency||'USD')+' · '+esc(item.payout_network||item.destination_kind)+'</p>'+proof+'<label>Review note</label><input maxlength="500" data-destination-note="'+esc(item.id)+'" placeholder="Independent verification notes"><div class="actions">'+(canVerify?'<button data-destination-review="verified" data-id="'+esc(item.id)+'">Verify destination</button>':'<button disabled>Wallet proof required</button>')+'<button class="danger" data-destination-review="disabled" data-id="'+esc(item.id)+'">Disable</button></div></article>';
+      }).join('')||'<p class="muted small">No pending owner alternative-rail or seller bank destinations.</p>';
+    }
+    function renderPayoutQueue(items) {
+      const amount = item => new Intl.NumberFormat('id-ID',{style:'currency',currency:item.currency||'IDR',maximumFractionDigits:item.currency==='IDR'?0:2}).format(Number(item.amount_minor||0)/(item.currency==='IDR'?1:100));
+      const formatTokenUnits=(raw,network)=>{const decimals=network==='BEP20'?18:6,value=BigInt(String(raw||'0')),scale=10n**BigInt(decimals),whole=value/scale,fraction=(value%scale).toString().padStart(decimals,'0').replace(/0+$/,'');return fraction?whole.toString()+'.'+fraction:whole.toString();};
+      $('payout-review-items').innerHTML = items.length ? items.map(item => {
+        const beneficiary = item.beneficiary_type === 'owner' ? 'Owner' : 'Seller';
+        const destination = [esc(item.payout_provider||'bank_transfer'),esc(item.bank_code),esc(item.account_name),item.account_last4 ? '•••• '+esc(item.account_last4) : esc(item.payout_identifier_masked||'')].filter(Boolean).join(' · ');
+        const review = item.status === 'requested' ? '<label>Review note</label><input maxlength="500" data-payout-note="'+esc(item.id)+'" placeholder="Reason or verification notes"><div class="actions"><button data-payout-review="approve" data-id="'+esc(item.id)+'">Approve & reserve</button><button class="danger" data-payout-review="cancel" data-id="'+esc(item.id)+'">Cancel request</button></div>' : '';
+        const isExecutionOwner=item.execution_claimed_by===currentUser.id;
+        const claim = item.status==='approved' ? (item.reviewed_by===currentUser.id?'<p class="muted small">The payout reviewer cannot execute this payout.</p>':'<div class="actions"><button data-payout-claim="true" data-id="'+esc(item.id)+'">Claim for execution</button></div>') : '';
+        const claimInfo=item.status==='processing'?'<p class="muted small">Execution claimed by '+esc(item.execution_claimed_by||'unknown admin')+' · '+esc(item.execution_claimed_at||'')+'</p>':'';
+        const release=item.status==='processing'&&!isExecutionOwner?'<label>Independent reconciliation evidence (required; claim must be at least 30 minutes old)</label><input maxlength="500" data-payout-release-evidence="'+esc(item.id)+'" placeholder="Bank/provider dashboard or chain reconciliation reference"><label>Reason to release another admin’s claim (confirm no transfer was sent)</label><input maxlength="500" data-payout-release-note="'+esc(item.id)+'" placeholder="Independent check and reason"><div class="actions"><button class="danger" data-payout-release="true" data-id="'+esc(item.id)+'">Release execution claim</button></div>':'';
+        const reveal = item.status === 'processing'&&isExecutionOwner ? '<div class="actions"><button data-payout-reveal="true" data-id="'+esc(item.id)+'">Reveal destination (claimed executor only)</button></div><pre class="small" data-payout-details="'+esc(item.id)+'" hidden></pre>' : '';
+        const settle = item.status === 'processing'&&isExecutionOwner ? (item.payout_asset ? '<label>Outgoing blockchain transaction hash / signature</label><input maxlength="120" data-payout-tx="'+esc(item.id)+'" placeholder="Transaction hash / Solana signature">' : '<label>Provider transfer reference (required for paid)</label><input maxlength="200" data-payout-provider="'+esc(item.id)+'" placeholder="PayPal transfer reference">')+'<label>Settlement evidence reference (minimum 8 characters)</label><input maxlength="500" data-payout-evidence="'+esc(item.id)+'" placeholder="Provider evidence URL or explorer transaction link"><label>Failure code (only for failed settlement)</label><input maxlength="80" data-payout-failure="'+esc(item.id)+'" placeholder="PAYOUT_FAILED"><div class="actions"><button data-payout-settle="paid" data-id="'+esc(item.id)+'">Mark paid</button><button class="danger" data-payout-settle="failed" data-id="'+esc(item.id)+'">Mark failed & release funds</button></div>' : '';
+        return '<article class="item"><div class="row"><strong>'+esc(amount(item))+'</strong>'+statusPill(item.status)+'</div><p class="muted small">'+esc(beneficiary)+' · '+esc(item.beneficiary_name||'Unknown beneficiary')+' · '+esc(item.beneficiary_legal_name||'')+'</p><p class="muted small">'+esc(destination||'No destination details')+' · Destination '+esc(item.destination_status||'unknown')+(item.payout_asset?' · Exact send '+esc(formatTokenUnits(item.payout_amount_units,item.payout_network))+' '+esc(item.payout_asset)+' / '+esc(item.payout_network)+' ('+esc(item.payout_amount_units)+' raw units)':'')+'</p><p class="muted small">Requested '+esc(item.requested_at)+' · Reviewed by '+esc(item.reviewed_by||'—')+' · Settled by '+esc(item.settled_by||'—')+'</p>'+(item.review_note?'<p class="muted small">Review: '+esc(item.review_note)+'</p>':'')+(item.failure_code?'<p class="muted small">Failure: '+esc(item.failure_code)+'</p>':'')+(item.settlement_evidence_reference?'<p class="muted small">Evidence: '+esc(item.settlement_evidence_reference)+'</p>':'')+review+claim+claimInfo+release+reveal+settle+'</article>';
+      }).join('') : '<p class="muted small">No payout requests match these filters.</p>';
     }
     async function loadMcpApprovals() {
       const status = $('mcp-approval-status').value;
@@ -118,10 +200,14 @@
       $('login-card').classList.add('hidden');
       $('workspace').classList.remove('hidden');
       $('logout').classList.remove('hidden');
+      $('current-account').classList.remove('hidden');
+      $('current-account-email').textContent = user.email;
       $('session-state').textContent = user.email + ' · ' + user.role;
       if (!['owner','admin'].includes(user.role)) $('channel-card').classList.add('hidden');
       if (!['owner','admin'].includes(user.role)) $('mcp-create-card').classList.add('hidden');
       if (!['owner','admin'].includes(user.role)) $('mcp-approvals-card').classList.add('hidden');
+      $('refund-review-card').classList.toggle('hidden', user.role !== 'admin');
+      $('payout-review-card').classList.toggle('hidden', user.role !== 'admin');$('payout-destination-review-card').classList.toggle('hidden', user.role !== 'admin');
       if (user.role === 'viewer') $('campaign-form-card').classList.add('hidden');
     }
     $('login').addEventListener('click', async () => {
@@ -138,7 +224,7 @@
       try { await api('/api/v1/auth/logout',{method:'POST',body:'{}'}); } catch {}
       sessionToken = null; currentUser = null;
       $('workspace').classList.add('hidden'); $('login-card').classList.remove('hidden');
-      $('logout').classList.add('hidden'); $('session-state').textContent = 'Not connected';
+      $('logout').classList.add('hidden'); $('current-account').classList.add('hidden'); $('current-account-email').textContent = ''; $('session-state').textContent = 'Not connected';
       $('password').value = '';
     });
     $('mcp-create-form').addEventListener('submit',async event=>{
@@ -173,6 +259,73 @@
       }catch(error){$('message').textContent=error.message;}
     });
     $('mcp-approval-refresh').addEventListener('click',async()=>{try{await loadMcpApprovals();}catch(error){$('message').textContent=error.message;}});
+    $('refund-refresh').addEventListener('click',async()=>{try{await loadRefundQueue();}catch(error){$('message').textContent=error.message;}});
+    $('payout-refresh').addEventListener('click',async()=>{try{await loadPayoutQueue();}catch(error){$('message').textContent=error.message;}});
+    $('payout-destination-refresh').addEventListener('click',async()=>{try{await loadPayoutDestinationQueue();}catch(error){$('message').textContent=error.message;}});
+    $('payout-destination-review-items').addEventListener('click',async event=>{const button=event.target.closest('button[data-destination-review]');if(!button)return;const id=button.dataset.id,decision=button.dataset.destinationReview,proofReference=$('payout-destination-review-items').querySelector('[data-destination-proof="'+CSS.escape(id)+'"]')?.value.trim()||'',note=$('payout-destination-review-items').querySelector('[data-destination-note="'+CSS.escape(id)+'"]')?.value.trim()||'';if(decision==='verified'&&button.closest('.item')?.querySelector('[data-destination-proof]')&&proofReference.length<8){$('message').textContent='Independent ownership evidence reference is required (minimum 8 characters).';return;}if(decision==='verified'&&button.closest('.item')?.querySelector('[data-destination-proof]')&&note.length<8){$('message').textContent='Independent review note is required (minimum 8 characters).';return;}if(!window.confirm(decision==='verified'?'Confirm independent destination ownership verification?':'Disable this payout destination?'))return;button.disabled=true;try{await api('/api/v1/admin/payout-destinations/'+encodeURIComponent(id)+'/review',{method:'POST',body:JSON.stringify({decision,proofReference:proofReference||undefined,note})});await loadPayoutDestinationQueue();$('message').textContent='Payout destination review saved.';}catch(error){$('message').textContent=error.message;button.disabled=false;}});
+    $('owner-commission-preview').addEventListener('click',async()=>{try{await loadOwnerCommissionReconciliation();$('message').textContent='Historical commission preview refreshed.';}catch(error){$('message').textContent=error.message;}});
+    $('owner-commission-reconcile').addEventListener('click',async event=>{
+      const button=event.currentTarget;
+      if(button.disabled)return;
+      if(!window.confirm('Transfer all positive residual platform commission balances to the single Owner payable ledger? This is a ledger reconciliation only; it does not send money.'))return;
+      button.disabled=true;
+      ownerReconciliationRetryKey=ownerReconciliationRetryKey||crypto.randomUUID();
+      try{
+        const result=await api('/api/v1/admin/finance/owner-commission-reconciliation',{method:'POST',headers:{'Idempotency-Key':ownerReconciliationRetryKey},body:JSON.stringify({confirm:true})});
+        ownerReconciliationRetryKey=null;
+        const moved=(result.reconciled||[]).map(item=>item.currency+' '+item.amountMinor).join(' · ');
+        $('message').textContent=result.replayed?'Reconciliation already completed for this request.':(moved?'Historical commission reconciled: '+moved:'No residual commission balance to reconcile.');
+        try{await loadOwnerCommissionReconciliation();}
+        catch(refreshError){button.disabled=true;$('message').textContent+=' Reconciliation was submitted; preview refresh failed. Reload the admin page to verify the new balances.';}
+      }catch(error){
+        $('message').textContent=error.message+' Retry this operation without changing its scope; the same idempotency key will be reused.';
+        button.disabled=false;
+      }
+    });
+    $('payout-status').addEventListener('change',async()=>{try{await loadPayoutQueue();}catch(error){$('message').textContent=error.message;}});
+    $('payout-beneficiary').addEventListener('change',async()=>{try{await loadPayoutQueue();}catch(error){$('message').textContent=error.message;}});
+    $('payout-review-items').addEventListener('click',async event=>{
+      const button=event.target.closest('button[data-payout-review],button[data-payout-settle],button[data-payout-reveal],button[data-payout-claim],button[data-payout-release]');if(!button)return;
+      const id=button.dataset.id;
+      if(button.dataset.payoutClaim){if(!window.confirm('Claim this payout for single-admin execution?'))return;button.disabled=true;try{await api('/api/v1/admin/payouts/'+encodeURIComponent(id)+'/claim',{method:'POST',body:JSON.stringify({})});await loadPayoutQueue();$('message').textContent='Payout execution claimed. Only you can reveal the destination and settle it.';}catch(error){$('message').textContent=error.message;button.disabled=false;}return;}
+      if(button.dataset.payoutRelease){const reason=$('payout-review-items').querySelector('[data-payout-release-note="'+CSS.escape(id)+'"]')?.value.trim()||'';const reconciliationReference=$('payout-review-items').querySelector('[data-payout-release-evidence="'+CSS.escape(id)+'"]')?.value.trim()||'';if(reason.length<8){$('message').textContent='An independent release reason of at least 8 characters is required.';return;}if(reconciliationReference.length<8){$('message').textContent='Independent reconciliation evidence of at least 8 characters is required.';return;}if(!window.confirm('Release this other admin’s claim? Confirm the claim is at least 30 minutes old and independent provider/bank/chain evidence shows no transfer was sent.'))return;button.disabled=true;try{await api('/api/v1/admin/payouts/'+encodeURIComponent(id)+'/release-claim',{method:'POST',body:JSON.stringify({reason,reconciliationReference})});await loadPayoutQueue();$('message').textContent='Execution claim released and audited.';}catch(error){$('message').textContent=error.message;button.disabled=false;}return;}
+      if(button.dataset.payoutReveal){
+        if(!window.confirm('Reveal full bank destination details for this approved payout? Access is audited and requires a different administrator from the reviewer.'))return;
+        button.disabled=true;
+        try{
+          const details=await api('/api/v1/admin/payouts/'+encodeURIComponent(id)+'/reveal-destination',{method:'POST',body:JSON.stringify({})});
+          const panel=$('payout-review-items').querySelector('[data-payout-details="'+CSS.escape(id)+'"]');
+          if(panel){panel.textContent='Provider: '+details.provider+'\nDestination type: '+details.destinationKind+'\nBank / routing code: '+(details.bankCode||'—')+'\nAccount holder: '+(details.accountName||'—')+'\nAccount number: '+(details.accountNumber||'—')+'\nPayPal / wallet destination: '+(details.payoutIdentifier||'—')+'\nAsset / network: '+(details.payoutAsset||'—')+' / '+(details.payoutNetwork||'—')+'\nExact send amount: '+(details.payoutAmountUnits?formatTokenUnits(details.payoutAmountUnits,details.payoutNetwork)+' '+details.payoutAsset:'—')+'\nExact token amount (raw units): '+(details.payoutAmountUnits||'—')+'\nAmount: '+details.amountMinor+' '+details.currency+'\n\nSensitive details. Use only for this approved transfer.';panel.hidden=false;}
+          $('message').textContent='Destination details revealed and audit-logged. Complete the transfer in the provider portal, then record its reference and evidence.';
+        }catch(error){$('message').textContent=error.message;button.disabled=false;}
+        return;
+      }
+      if(button.dataset.payoutReview){
+        const decision=button.dataset.payoutReview,note=$('payout-review-items').querySelector('[data-payout-note="'+CSS.escape(id)+'"]')?.value.trim()||'';
+        if(!window.confirm(decision==='approve'?'Approve this payout and reserve the funds?':'Cancel this payout request?'))return;
+        button.disabled=true;
+        try{await api('/api/v1/admin/payouts/'+encodeURIComponent(id)+'/review',{method:'POST',body:JSON.stringify({decision,note})});await loadPayoutQueue();$('message').textContent='Payout review saved.';}
+        catch(error){$('message').textContent=error.message;button.disabled=false;}
+        return;
+      }
+      const status=button.dataset.payoutSettle,providerReference=$('payout-review-items').querySelector('[data-payout-provider="'+CSS.escape(id)+'"]')?.value.trim()||'',transactionHash=$('payout-review-items').querySelector('[data-payout-tx="'+CSS.escape(id)+'"]')?.value.trim()||'',evidenceReference=$('payout-review-items').querySelector('[data-payout-evidence="'+CSS.escape(id)+'"]')?.value.trim()||'',failureCode=$('payout-review-items').querySelector('[data-payout-failure="'+CSS.escape(id)+'"]')?.value.trim()||'';
+      if(evidenceReference.length<8){$('message').textContent='Settlement evidence reference must contain at least 8 characters.';return;}if(status==='failed'&&failureCode.length<3){$('message').textContent='Enter a specific failure code; the generic default is not accepted.';return;}
+      if(status==='paid'&&transactionHash.length===0&&providerReference.length<3){$('message').textContent='Provider reference is required for PayPal / bank payouts.';return;}if(status==='paid'&&transactionHash.length>0&&transactionHash.length<32){$('message').textContent='Blockchain transaction hash / signature is invalid.';return;}
+      if(!window.confirm(status==='paid'?'Record this payout as paid?':'Record payout failure and release reserved funds?'))return;
+      button.disabled=true;
+      try{await api('/api/v1/admin/payouts/'+encodeURIComponent(id)+'/settle',{method:'POST',body:JSON.stringify({status,providerReference:status==='paid'?providerReference:undefined,transactionHash:status==='paid'?transactionHash:undefined,evidenceReference,failureCode:status==='failed'?failureCode:undefined})});await loadPayoutQueue();$('message').textContent='Payout settlement recorded.';}
+      catch(error){$('message').textContent=error.message;button.disabled=false;}
+    });
+
+    $('refund-review-items').addEventListener('click',async event=>{
+      const button=event.target.closest('button[data-refund-decision]');if(!button)return;
+      const usageId=button.dataset.usage,decision=button.dataset.refundDecision,note=$('refund-note-'+usageId)?.value.trim()||'';
+      if(note.length<8){$('message').textContent='Add a meaningful evidence note (at least 8 characters).';return;}
+      if(!window.confirm(({refund:'Approve and process this refund?',no_refund:'Confirm successful execution and no refund?',failure:'Confirm failed execution and restore included/free quota?',success:'Confirm successful execution?'}[decision]||'Confirm reconciliation decision?')))return;
+      button.disabled=true;
+      try{await api('/api/v1/admin/marketplace-refunds/'+encodeURIComponent(usageId)+'/resolve',{method:'POST',body:JSON.stringify({decision,note})});await loadRefundQueue();$('message').textContent='Call reconciliation decision recorded.';}
+      catch(error){$('message').textContent=error.message;button.disabled=false;}
+    });
     $('mcp-approval-status').addEventListener('change',async()=>{try{await loadMcpApprovals();}catch(error){$('message').textContent=error.message;}});
     $('mcp-approvals').addEventListener('click',async event=>{
       const button=event.target.closest('button[data-approval-action]');if(!button)return;
@@ -254,3 +407,6 @@
       } catch (error) { $('message').textContent = error.message; }
     });
     $('refresh').addEventListener('click', async () => { try { await loadWorkspace(); $('message').textContent = 'Updated.'; } catch (error) { $('message').textContent = error.message; } });
+
+
+

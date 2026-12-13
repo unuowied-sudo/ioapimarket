@@ -1,16 +1,39 @@
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { assertPublicEndpoint } from './policy.js';
+import { createPinnedFetch } from './policy.js';
 
 export class McpRuntime {
   #connections = new Map();
   #sessions = new Map();
+  #connectPromises = new Map();
   #logger;
   constructor({ logger }) { this.#logger = logger; }
 
   register(connection) {
-    if (this.#connections.has(connection.id)) throw new Error('Duplicate connection id');
+    const existing = this.#connections.get(connection.id);
+    if (existing) {
+      Object.assign(existing, connection, { tools: [], status: 'registered', enabled: false });
+      return this.#public(existing);
+    }
     this.#connections.set(connection.id, { ...connection, tools: [], status: 'registered', enabled: false });
     return this.#public(this.#connections.get(connection.id));
+  }
+
+  async sync(connection) {
+    const existing = this.#connections.get(connection.id);
+    if (!existing) return this.register(connection);
+    const changed = existing.endpoint !== connection.endpoint
+      || existing.transport !== connection.transport
+      || existing.authToken !== connection.authToken
+      || existing.secretEnv !== connection.secretEnv;
+    if (changed) {
+      const pending = this.#connectPromises.get(connection.id);
+      if (pending) { try { await pending; } catch {} }
+      await this.disconnect(connection.id);
+      Object.assign(existing, connection, { tools: [], status: 'registered', enabled: false });
+    } else {
+      existing.name = connection.name;
+    }
+    return this.#public(existing);
   }
 
   listConnections() { return [...this.#connections.values()].map(item => this.#public(item)); }
@@ -23,33 +46,44 @@ export class McpRuntime {
   }
 
   async connect(id) {
+    const pending = this.#connectPromises.get(id);
+    if (pending) return pending;
+    const attempt = this.#connect(id);
+    this.#connectPromises.set(id, attempt);
+    try { return await attempt; }
+    finally { if (this.#connectPromises.get(id) === attempt) this.#connectPromises.delete(id); }
+  }
+
+  async #connect(id) {
     const item = this.#connections.get(id);
     if (!item) throw new Error('Connection not found');
-    // Resolve and reject non-public DNS answers before opening the outbound MCP connection.
-    // This is defense in depth only: deployment must also pin/inspect outbound traffic to
-    // prevent DNS rebinding between this lookup and the transport's subsequent resolution.
-    const safeEndpoint = await assertPublicEndpoint(item.endpoint, process.env.MCP_ALLOWED_HOSTS || '');
+    // Resolve once, reject every non-public answer, and pin the validated set
+    // into the actual TCP connector. TLS still validates against the URL hostname.
     await this.disconnect(id);
 
     const headers = new Headers();
-    if (item.secretEnv) {
+    if (item.authToken) {
+      headers.set('Authorization', `Bearer ${item.authToken}`);
+    } else if (item.secretEnv) {
       const secret = process.env[item.secretEnv];
       if (typeof secret !== 'string' || !secret.length) throw new Error('MCP server secret reference is not configured');
       headers.set('Authorization', `Bearer ${secret}`);
     }
-    const transport = new StreamableHTTPClientTransport(safeEndpoint, {
-      requestInit: { headers },
-      redirect: 'error'
-    });
-    const client = new Client(
-      { name: 'ioapimarket', version: '0.2.0' },
-      { versionNegotiation: { mode: 'auto' } }
-    );
+    const pinned = await createPinnedFetch(item.endpoint, process.env.MCP_ALLOWED_HOSTS || '');
+    let client;
     try {
+      const transport = new StreamableHTTPClientTransport(pinned.url, {
+        requestInit: { headers },
+        fetch: pinned.fetch
+      });
+      client = new Client(
+        { name: 'ioapimarket', version: '0.2.0' },
+        { versionNegotiation: { mode: 'auto' } }
+      );
       await client.connect(transport);
       const discovered = await client.listTools();
       const tools = Array.isArray(discovered.tools) ? discovered.tools : [];
-      this.#sessions.set(id, { client, transport });
+      this.#sessions.set(id, { client, transport, closePinned: pinned.close });
       item.tools = tools.map(tool => ({
         name: tool.name, description: tool.description || '', inputSchema: tool.inputSchema || {}
       }));
@@ -58,7 +92,8 @@ export class McpRuntime {
       item.lastConnectedAt = new Date().toISOString();
       return { connection: this.#public(item), tools: this.getTools(id) };
     } catch (error) {
-      await client.close().catch(() => {});
+      await client?.close().catch(() => {});
+      await pinned.close().catch(() => {});
       item.status = 'error';
       item.enabled = false;
       item.lastErrorAt = new Date().toISOString();
@@ -66,12 +101,25 @@ export class McpRuntime {
     }
   }
 
-  async callTool(id, name, args) {
+  async callTool(id, name, args, { timeoutMs = 30_000 } = {}) {
     const item = this.#connections.get(id);
     const session = this.#sessions.get(id);
     if (!item || !session || !item.enabled || item.status !== 'connected') throw new Error('MCP connection is not active');
     if (!item.tools.some(tool => tool.name === name)) throw new Error('Tool was not discovered on this connection');
-    return session.client.callTool({ name, arguments: args });
+    const timeout = Math.min(Math.max(Number(timeoutMs) || 30_000, 1_000), 120_000);
+    // Use the SDK request timeout so cancellation is propagated through the
+    // Streamable HTTP transport. Do not wrap in Promise.race: that would leave
+    // the upstream request running while metering might incorrectly refund it.
+    return session.client.callTool({ name, arguments: args }, { timeout });
+  }
+
+  async deactivate(id) {
+    const pending = this.#connectPromises.get(id);
+    if (pending) { try { await pending; } catch {} }
+    const disconnected = await this.disconnect(id);
+    const item = this.#connections.get(id);
+    if (item) item.tools = [];
+    return disconnected;
   }
 
   async disconnect(id) {
@@ -80,11 +128,22 @@ export class McpRuntime {
     if (!item) return false;
     if (session) {
       await session.client.close().catch(error => this.#logger.warn({ err: error }, 'MCP close failed'));
+      await session.closePinned?.().catch(error => this.#logger.warn({ err: error }, 'MCP pinned dispatcher close failed'));
       this.#sessions.delete(id);
     }
     item.status = 'disconnected';
     item.enabled = false;
+    item.tools = [];
     return true;
+  }
+
+  async dispose(id) {
+    const pending = this.#connectPromises.get(id);
+    if (pending) { try { await pending; } catch {} }
+    await this.disconnect(id);
+    this.#connections.delete(id);
+    this.#sessions.delete(id);
+    this.#connectPromises.delete(id);
   }
 
   async closeAll() {
@@ -92,7 +151,7 @@ export class McpRuntime {
   }
 
   #public(item) {
-    const { secretEnv, ...safe } = item;
-    return { ...safe, hasSecretReference: Boolean(secretEnv) };
+    const { secretEnv, authToken, ...safe } = item;
+    return { ...safe, hasSecretReference: Boolean(secretEnv || authToken) };
   }
 }

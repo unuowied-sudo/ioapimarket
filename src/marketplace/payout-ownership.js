@@ -1,0 +1,38 @@
+import { createPublicKey, verify as verifyEd25519 } from 'node:crypto';
+import { verifyMessage, getAddress } from 'ethers';
+import { tronAddressHex } from './alternative-payments.js';
+
+function base58Decode(value) {
+ if(typeof value!=='string'||!value||!/^[1-9A-HJ-NP-Za-km-z]+$/.test(value))throw new Error('Invalid base58 value');
+ const alphabet='123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+ let n=0n;
+ for(const char of value){const digit=alphabet.indexOf(char);if(digit<0)throw new Error('Invalid base58 value');n=n*58n+BigInt(digit);}
+ let hex=n.toString(16);if(hex.length%2)hex='0'+hex;
+ let bytes=n===0n?Buffer.alloc(0):Buffer.from(hex,'hex');
+ let zeros=0;while(value[zeros]==='1')zeros++;
+ if(zeros)bytes=Buffer.concat([Buffer.alloc(zeros),bytes]);
+ return bytes;
+}
+
+export function verifyOwnerPayoutWalletSignature({provider,address,message,signature}) {
+ if(typeof message!=='string'||message.length<40||message.length>1200||typeof signature!=='string'||signature.length<80||signature.length>300)return false;
+ try{
+  if(provider==='usdt_bep20'){
+   if(!/^0x[0-9a-f]{40}$/i.test(address))return false;
+   return getAddress(verifyMessage(message,signature))===getAddress(address);
+  }
+  if(provider==='usdt_trc20'){
+   const hex=tronAddressHex(address);
+   if(!hex)return false;
+   return getAddress(verifyMessage(message,signature)).toLowerCase()==='0x'+hex.toLowerCase();
+  }
+  if(provider==='usdc_solana'){
+   const publicBytes=base58Decode(address),signatureBytes=base58Decode(signature);
+   if(publicBytes.length!==32||signatureBytes.length!==64)return false;
+   const prefix=Buffer.from('302a300506032b6570032100','hex');
+   const publicKey=createPublicKey({key:Buffer.concat([prefix,publicBytes]),format:'der',type:'spki'});
+   return verifyEd25519(null,Buffer.from(message,'utf8'),publicKey,signatureBytes);
+  }
+  return false;
+ }catch{return false;}
+}

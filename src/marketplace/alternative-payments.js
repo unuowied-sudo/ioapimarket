@@ -1,4 +1,4 @@
-import { randomUUID, randomInt } from 'node:crypto';
+import { randomUUID, randomInt, createHash } from 'node:crypto';
 
 async function rpc(url,method,params) {
  if(!url||!/^https:\/\//i.test(url))throw new Error('A public HTTPS RPC URL must be configured');
@@ -9,42 +9,55 @@ async function rpc(url,method,params) {
  return body.result;
 }
 const TRANSFER_TOPIC='0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
-export function verifyBep20Receipt(receipt,{contractAddress,recipientAddress,expectedUnits}) {
+export function verifyBep20Receipt(receipt,{contractAddress,recipientAddress,expectedUnits,senderAddress=null}) {
  if(!receipt||receipt.status!=='0x1'||!/^0x[0-9a-f]{40}$/i.test(contractAddress)||!/^0x[0-9a-f]{40}$/i.test(recipientAddress))return false;
+ if(senderAddress&&!/^0x[0-9a-f]{40}$/i.test(senderAddress))return false;
  const recipientTopic='0x'+recipientAddress.slice(2).toLowerCase().padStart(64,'0');
+ const senderTopic=senderAddress?'0x'+senderAddress.slice(2).toLowerCase().padStart(64,'0'):null;
  let total=0n;
  for(const log of receipt.logs||[]) {
   if(String(log.address).toLowerCase()!==contractAddress.toLowerCase())continue;
   if(String(log.topics?.[0]).toLowerCase()!==TRANSFER_TOPIC)continue;
   if(String(log.topics?.[2]).toLowerCase()!==recipientTopic)continue;
+  if(senderTopic&&String(log.topics?.[1]).toLowerCase()!==senderTopic)continue;
   if(!/^0x[0-9a-f]+$/i.test(log.data||''))continue;
   total+=BigInt(log.data);
  }
  return total===BigInt(expectedUnits);
 }
-export async function verifyBep20Payment(txHash,{rpcUrl,contractAddress,recipientAddress,expectedUnits,minConfirmations=15}) {
+export async function verifyBep20Payment(txHash,{rpcUrl,contractAddress,recipientAddress,expectedUnits,senderAddress=null,minConfirmations=15}) {
  if(!/^0x[0-9a-f]{64}$/i.test(txHash))return {verified:false,reason:'invalid_transaction_hash'};
  const chainId=await rpc(rpcUrl,'eth_chainId',[]);
  if(chainId!=='0x38')return {verified:false,reason:'wrong_chain'};
  const receipt=await rpc(rpcUrl,'eth_getTransactionReceipt',[txHash]);
  if(!receipt)return {verified:false,reason:'not_found'};
- if(!verifyBep20Receipt(receipt,{contractAddress,recipientAddress,expectedUnits}))return {verified:false,reason:'transfer_mismatch'};
+ if(String(receipt.transactionHash||'').toLowerCase()!==txHash.toLowerCase())return {verified:false,reason:'transaction_hash_mismatch'};
+ if(!verifyBep20Receipt(receipt,{contractAddress,recipientAddress,expectedUnits,senderAddress}))return {verified:false,reason:'transfer_mismatch'};
  const latest=await rpc(rpcUrl,'eth_blockNumber',[]);
  const confirmations=BigInt(latest)-BigInt(receipt.blockNumber)+1n;
  if(confirmations<BigInt(minConfirmations))return {verified:false,reason:'confirmations_pending',confirmations:Number(confirmations)};
  return {verified:true,confirmations:Number(confirmations),blockNumber:receipt.blockNumber};
 }
-export function verifySolanaTokenTransaction(tx,{mintAddress,recipientOwner,expectedUnits}) {
- if(!tx||tx.meta?.err!==null||!tx.meta)return false;
+export function verifySolanaTokenTransaction(tx,{mintAddress,recipientOwner,expectedUnits,senderOwner=null}) {
+ if(!tx||tx.meta?.err!==null||!tx.meta||!mintAddress||!recipientOwner||recipientOwner===senderOwner)return false;
  const before=(tx.meta.preTokenBalances||[]).filter(x=>x.mint===mintAddress&&x.owner===recipientOwner).reduce((n,x)=>n+BigInt(x.uiTokenAmount?.amount||0),0n);
  const after=(tx.meta.postTokenBalances||[]).filter(x=>x.mint===mintAddress&&x.owner===recipientOwner).reduce((n,x)=>n+BigInt(x.uiTokenAmount?.amount||0),0n);
- return after-before===BigInt(expectedUnits);
+ if(after-before!==BigInt(expectedUnits))return false;
+ if(senderOwner){
+  const senderBefore=(tx.meta.preTokenBalances||[]).filter(x=>x.mint===mintAddress&&x.owner===senderOwner).reduce((n,x)=>n+BigInt(x.uiTokenAmount?.amount||0),0n);
+  const senderAfter=(tx.meta.postTokenBalances||[]).filter(x=>x.mint===mintAddress&&x.owner===senderOwner).reduce((n,x)=>n+BigInt(x.uiTokenAmount?.amount||0),0n);
+  if(senderBefore-senderAfter!==BigInt(expectedUnits))return false;
+ }
+ return true;
 }
-export async function verifySolanaPayment(signature,{rpcUrl,mintAddress,recipientOwner,expectedUnits}) {
+export async function verifySolanaPayment(signature,{rpcUrl,mintAddress,recipientOwner,expectedUnits,senderOwner=null}) {
  if(typeof signature!=='string'||!/^[1-9A-HJ-NP-Za-km-z]{64,100}$/.test(signature))return {verified:false,reason:'invalid_signature'};
+ const genesis=await rpc(rpcUrl,'getGenesisHash',[]);
+ if(genesis!=='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp')return {verified:false,reason:'wrong_network'};
  const result=await rpc(rpcUrl,'getTransaction',[signature,{encoding:'jsonParsed',commitment:'finalized',maxSupportedTransactionVersion:0}]);
  if(!result)return {verified:false,reason:'not_finalized_or_not_found'};
- if(!verifySolanaTokenTransaction(result,{mintAddress,recipientOwner,expectedUnits}))return {verified:false,reason:'token_transfer_mismatch'};
+ if(!(result.transaction?.signatures||[]).includes(signature))return {verified:false,reason:'transaction_signature_mismatch'};
+ if(!verifySolanaTokenTransaction(result,{mintAddress,recipientOwner,expectedUnits,senderOwner}))return {verified:false,reason:'token_transfer_mismatch'};
  return {verified:true,slot:result.slot,blockTime:result.blockTime};
 }
 export function amountMinorToTokenUnits(amountMinor,decimals) {
@@ -87,4 +100,50 @@ export function uniqueStablecoinAmount(amountMinor,decimals) {
  const units=BigInt(amountMinor)*10n**BigInt(decimals-2)+BigInt(dust)*10n**BigInt(decimals-6);
  const whole=units/10n**BigInt(decimals),fraction=(units%10n**BigInt(decimals)).toString().padStart(decimals,'0');
  return {units:units.toString(),display:whole.toString()+'.'+fraction};
+}
+
+const TRON_B58='123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+export function tronAddressHex(address) {
+ if(typeof address!=='string')return null;
+ if(/^41[0-9a-f]{40}$/i.test(address))return address.slice(2).toLowerCase();
+ if(!/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(address))return null;
+ let n=0n;for(const ch of address){const v=TRON_B58.indexOf(ch);if(v<0)return null;n=n*58n+BigInt(v);}
+ let hex=n.toString(16).padStart(50,'0');
+ const bytes=Buffer.from(hex,'hex');if(bytes.length!==25)return null;
+ const payload=bytes.subarray(0,21),checksum=bytes.subarray(21);
+ const expected=createHash('sha256').update(createHash('sha256').update(payload).digest()).digest().subarray(0,4);
+ if(!checksum.equals(expected)||payload[0]!==0x41)return null;
+ return payload.subarray(1).toString('hex');
+}
+function tronIndexedAddress(topic) {
+ const value=String(topic||'').replace(/^0x/i,'');
+ if(!/^0{24}[0-9a-f]{40}$/i.test(value))return null;
+ return value.slice(24).toLowerCase();
+}
+export function verifyTrc20Receipt(info,{contractAddress,recipientAddress,expectedUnits,senderAddress=null}) {
+ const contract=tronAddressHex(contractAddress),recipient=tronAddressHex(recipientAddress),sender=senderAddress?tronAddressHex(senderAddress):null;
+ if(!info||info.receipt?.result!=='SUCCESS'||!contract||!recipient||(senderAddress&&!sender))return false;
+ let total=0n;
+ for(const log of info.log||[]) {
+  const logAddress=String(log.address||'').replace(/^41/i,'').toLowerCase();
+  if(!/^[0-9a-f]{40}$/i.test(logAddress)||logAddress!==contract)continue;
+  if(('0x'+String(log.topics?.[0]||'').replace(/^0x/i,'')).toLowerCase()!==TRANSFER_TOPIC)continue;
+  if(tronIndexedAddress(log.topics?.[2])!==recipient)continue;
+  if(sender&&tronIndexedAddress(log.topics?.[1])!==sender)continue;
+  const data=String(log.data||'').replace(/^0x/i,'');
+  if(!/^[0-9a-f]{64}$/i.test(data))continue;
+  total+=BigInt('0x'+data);
+ }
+ return total===BigInt(expectedUnits);
+}
+export async function verifyTrc20Payment(txHash,{apiUrl,contractAddress,recipientAddress,expectedUnits,senderAddress=null}) {
+ if(typeof txHash!=='string'||!/^[0-9a-f]{64}$/i.test(txHash))return {verified:false,reason:'invalid_transaction_hash'};
+ if(!apiUrl||!/^https:\/\//i.test(apiUrl))throw new Error('A public HTTPS TRON API URL must be configured');
+ const response=await fetch(apiUrl.replace(/\/$/,'')+'/walletsolidity/gettransactioninfobyid',{method:'POST',headers:{'content-type':'application/json',...(process.env.TRON_PRO_API_KEY?{'TRON-PRO-API-KEY':process.env.TRON_PRO_API_KEY}:{})},body:JSON.stringify({value:txHash}),signal:AbortSignal.timeout(12000)});
+ if(!response.ok)throw new Error('TRON solidified transaction lookup failed');
+ const info=await response.json();
+ if(!info||!info.id)return {verified:false,reason:'not_solidified_or_not_found'};
+ if(String(info.id).toLowerCase()!==txHash.toLowerCase())return {verified:false,reason:'transaction_hash_mismatch'};
+ if(!verifyTrc20Receipt(info,{contractAddress,recipientAddress,expectedUnits,senderAddress}))return {verified:false,reason:'transfer_mismatch'};
+ return {verified:true,blockNumber:info.blockNumber};
 }
