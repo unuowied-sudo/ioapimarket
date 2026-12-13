@@ -15,6 +15,7 @@ import { McpRuntime } from './mcp/runtime.js';
 import { encryptMcpCredential, decryptMcpCredential } from './mcp/credentials.js';
 import { validateRemoteEndpoint, validateSecretEnvName, assertPublicEndpoint } from './mcp/policy.js';
 import { hashPassword, verifyPassword, hashToken, createSessionToken } from './auth.js';
+import { bootstrapOwner } from './owner-bootstrap.js';
 import { randomSecret, sha256, buildGoogleAuthorizationUrl, exchangeGoogleCode, verifyGoogleIdToken, safeEqualText } from './auth/google-oauth.js';
 import { PERMISSIONS, canReadMcpRegistry, canRequestTool, requiresHumanApproval, validateToolRequest } from './mcp/permissions.js';
 import { canEditCampaign, canReviewCampaign, canSubmitCampaign } from './campaigns/policy.js';
@@ -2124,12 +2125,13 @@ app.addHook('onClose', async()=>{ if(refundWorkerTimer)clearInterval(refundWorke
 try {
   if (pool) {
     await initDatabase();
-    const email=process.env.BOOTSTRAP_ADMIN_EMAIL,password=process.env.BOOTSTRAP_ADMIN_PASSWORD;
-    if(email&&ownerEmail&&email.trim().toLowerCase()!==ownerEmail)throw new Error('BOOTSTRAP_ADMIN_EMAIL must match OWNER_EMAIL when bootstrapping the Owner account.');
-    const existingPrivileged=Number((await pool.query("SELECT count(*)::int AS n FROM admin_users WHERE role IN ('owner','admin')")).rows[0].n);
-    if(existingPrivileged===0&&email&&password) {
-      await pool.query("INSERT INTO admin_users(email,password_hash,role) VALUES(lower($1),$2,'owner')",[email,await hashPassword(password)]);
-    }
+    await bootstrapOwner({
+      pool,
+      ownerEmail,
+      bootstrapEmail: process.env.BOOTSTRAP_ADMIN_EMAIL,
+      bootstrapPassword: process.env.BOOTSTRAP_ADMIN_PASSWORD,
+      hashPassword
+    });
     const adminCount=Number((await pool.query("SELECT count(*)::int AS n FROM admin_users WHERE is_active=true AND role IN ('owner','admin')")).rows[0].n);
     if(runtimeConfig.production&&adminCount===0)throw new Error('Production startup blocked: create an active owner/admin identity before release.');
     if(runtimeConfig.production&&!Number((await pool.query("SELECT count(*)::int AS n FROM admin_users WHERE role='owner' AND is_active=true AND lower(email)=lower($1)",[ownerEmail])).rows[0].n))throw new Error('Production startup blocked: an active Owner account matching OWNER_EMAIL is required.');
