@@ -1,4 +1,4 @@
-let customerToken=null,customer=null,currentListing=null,activeTab='browse',paymentMethods=[],activeTopupIntent=null;
+let customerToken=null,customer=null,currentListing=null,activeTab='browse',paymentMethods=[],activeTopupIntent=null,walletTopups=[];
 function cookieValue(name){const row=document.cookie.split('; ').find(x=>x.startsWith(name+'='));return row?decodeURIComponent(row.slice(name.length+1)):'';}
 const $=id=>document.getElementById(id);
 function escapeHtml(value){return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
@@ -115,7 +115,12 @@ function updateWalletTopupHint(){
  $('wallet-topup-submit').disabled=!method.enabled;
 }
 function renderWalletTopups(items){
- $('wallet-topups-list').innerHTML=items.length?items.map(item=>'<div class="review row"><div><strong>'+escapeHtml(item.payment_method||item.provider||'Wallet funding')+'</strong><div class="muted small">'+new Date(item.created_at).toLocaleString()+' · '+escapeHtml(item.status)+(item.network?' · '+escapeHtml(item.network):'')+'</div></div><strong>'+money(item.amount_minor,item.currency)+'</strong></div>').join(''):'<div class="muted small">No wallet funding yet.</div>';
+ walletTopups=items;
+ $('wallet-topups-list').innerHTML=items.length?items.map(item=>{
+  const active=['pending','awaiting_payment'].includes(item.status)&&(!item.expires_at||new Date(item.expires_at)>new Date());
+  const resume=active&&item.payment_method==='paypal'&&item.checkout_url?'<button type="button" class="secondary" data-resume-checkout="'+escapeHtml(item.id)+'">Continue checkout</button>':active&&['usdt_trc20','usdt_bep20','usdc_solana'].includes(item.payment_method)&&item.deposit_address?'<button type="button" class="secondary" data-resume-topup="'+escapeHtml(item.id)+'">Resume payment</button>':'';
+  return '<div class="review row"><div><strong>'+escapeHtml(item.payment_method||item.provider||'Wallet funding')+'</strong><div class="muted small">'+new Date(item.created_at).toLocaleString()+' · '+escapeHtml(item.status)+(item.network?' · '+escapeHtml(item.network):'')+'</div></div><div class="row"><strong>'+money(item.amount_minor,item.currency)+'</strong>'+resume+'</div></div>';
+ }).join(''):'<div class="muted small">No wallet funding yet.</div>';
 }
 function showTopupInstructions(html,{transactionForm=false}={}){
  $('wallet-topup-instructions').innerHTML=html;$('wallet-topup-instructions').classList.remove('hidden');
@@ -190,6 +195,20 @@ $('wallet-topup-form').addEventListener('submit',async e=>{
   }
   await loadBuyer();notice('Payment intent created. Follow the instructions below.');
  }catch(error){notice(error.message);}finally{button.disabled=false;}
+});
+$('wallet-topups-list').addEventListener('click',async e=>{
+ const resume=e.target.closest('[data-resume-topup]'),checkout=e.target.closest('[data-resume-checkout]');
+ if(resume){
+  const item=walletTopups.find(x=>x.id===resume.dataset.resumeTopup);if(!item||!item.deposit_address)return;
+  activeTopupIntent=item.id;
+  showTopupInstructions('<strong>Resume on-chain payment</strong><p>Network: '+escapeHtml(item.network||'')+'<br>Asset amount: <code>'+escapeHtml(item.asset_amount||'')+' '+escapeHtml(item.asset_code||'')+'</code><br>Deposit address: <code>'+escapeHtml(item.deposit_address)+'</code></p><p class="muted small">Send the exact amount before expiry. The fractional payment identifier is not credited; only the displayed USD amount is added to your wallet.</p>',{transactionForm:true});
+  $('wallet-tx-reference').placeholder=item.payment_method==='usdc_solana'?'Solana transaction signature':'Blockchain transaction hash';
+ }
+ if(checkout){
+  const item=walletTopups.find(x=>x.id===checkout.dataset.resumeCheckout);if(!item?.checkout_url)return;
+  try{const url=new URL(item.checkout_url);const allowed=item.payment_method==='paypal'?(url.hostname==='www.paypal.com'||url.hostname==='www.sandbox.paypal.com'||url.hostname==='paypal.com'||url.hostname.endsWith('.paypal.com')):url.hostname.endsWith('.lemonsqueezy.com');if(url.protocol!=='https:'||!allowed)throw new Error('Untrusted checkout URL');location.assign(url.toString());}
+  catch(error){notice(error.message);}
+ }
 });
 $('wallet-tx-form').addEventListener('submit',async e=>{
  e.preventDefault();if(!activeTopupIntent)return;
