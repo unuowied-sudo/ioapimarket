@@ -30,3 +30,10 @@ test('duplicate provider payout references return a conflict instead of an inter
  assert.match(route,/Settlement provider reference or idempotency key already exists/);
  assert.ok(route.indexOf("await client.query('ROLLBACK')")<route.indexOf("reply.code(409)"));
 });
+
+
+test('settlement amount inputs are bounded to JavaScript safe integer precision',()=>{
+ assert.match(route,/grossAmountMinor:\{type:'integer',minimum:1,maximum:9007199254740991\}/);
+ assert.match(route,/feeAmountMinor:\{type:'integer',minimum:0,maximum:9007199254740991\}/);
+ assert.match(route,/netAmountMinor:\{type:'integer',minimum:1,maximum:9007199254740991\}/);
+});
