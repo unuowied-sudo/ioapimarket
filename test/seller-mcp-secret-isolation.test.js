@@ -22,3 +22,11 @@ test('seller MCP connection diagnostics use a runtime session isolated from Buye
  assert.ok(route.includes("const connectionId='seller-mcp-test:'+server.id"));
  assert.equal(route.includes("const connectionId='seller-mcp:'+server.id"),false);
 });
+
+
+test('seller MCP diagnostic session is closed on success and failure',()=>{
+ const route=server.slice(server.indexOf("app.post('/api/v1/publisher/mcp-servers/:id/test'"),server.indexOf("app.get('/api/v1/storefront/categories'"));
+ assert.ok(route.includes('await runtime.disconnect(connectionId);'));
+ assert.ok(route.indexOf('await runtime.disconnect(connectionId);') < route.indexOf("return {status:'connected'"));
+ assert.ok(route.lastIndexOf('await runtime.disconnect(connectionId);') > route.indexOf('} catch(error)'));
+});
