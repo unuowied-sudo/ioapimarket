@@ -75,3 +75,13 @@ test('stale processing calls are promoted to unknown and escalated, never auto-r
   assert.match(sweep.sql, /i\.usage_id=j\.usage_id AND i\.status='unknown'/);
   assert.equal(result.processed, 0, 'unknown outcomes must not be automatically refunded');
 });
+
+test('stale unbilled calls are recovered without requiring a refund job', async () => {
+  const pool = fakePool({ noPendingJobs: true });
+  await processDueMarketplaceRefunds(pool, { error() {} }, { limit: 1 });
+  const expire = pool.calls.find(call => call.poolQuery && call.sql.includes("SET status='unknown'"));
+  assert.ok(expire);
+  assert.match(expire.sql, /FROM marketplace_buyer_tool_usage u/);
+  assert.doesNotMatch(expire.sql, /marketplace_call_refund_jobs/);
+  assert.match(expire.sql, /u\\.outcome='pending'/);
+});
