@@ -8,7 +8,7 @@ function base58Decode(value) {
  let n=0n;
  for(const char of value){const digit=alphabet.indexOf(char);if(digit<0)throw new Error('Invalid base58 value');n=n*58n+BigInt(digit);}
  let hex=n.toString(16);if(hex.length%2)hex='0'+hex;
- let bytes=hex?Buffer.from(hex,'hex'):Buffer.alloc(0);
+ let bytes=n===0n?Buffer.alloc(0):Buffer.from(hex,'hex');
  let zeros=0;while(value[zeros]==='1')zeros++;
  if(zeros)bytes=Buffer.concat([Buffer.alloc(zeros),bytes]);
  return bytes;
