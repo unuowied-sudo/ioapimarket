@@ -1789,6 +1789,7 @@ app.post('/api/v1/admin/payouts/:id/release-claim',{schema:{body:{type:'object',
   await client.query('BEGIN');
   const payout=(await client.query("SELECT id,status,execution_claimed_by,reviewed_by FROM marketplace_payout_requests WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
   if(!payout||payout.status!=='processing'){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout has no active execution claim'});}
+  if(req.body.reason.trim().length<8){await client.query('ROLLBACK');return reply.code(400).send({error:'A meaningful claim release reason is required'});}
   if(payout.execution_claimed_by===req.user.id){await client.query('ROLLBACK');return reply.code(403).send({error:'A different administrator must release an execution claim'});}
   await client.query("UPDATE marketplace_payout_requests SET status='approved',execution_claimed_by=NULL,execution_claimed_at=NULL WHERE id=$1",[payout.id]);
   await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_execution_claim_released','payout_request',$2,$3::jsonb)",[req.user.id,payout.id,JSON.stringify({previousExecutor:payout.execution_claimed_by,reason:req.body.reason.trim()})]);
@@ -1934,6 +1935,9 @@ async function verifyOwnerCryptoPayoutOnChain(payoutId,transactionHash,adminId){
 }
 app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additionalProperties:false,required:['status','evidenceReference'],properties:{status:{type:'string',enum:['paid','failed']},providerReference:{type:'string',minLength:3,maxLength:200},transactionHash:{type:'string',minLength:32,maxLength:120},evidenceReference:{type:'string',minLength:8,maxLength:500},failureCode:{type:'string',minLength:3,maxLength:80}}}}},async(req,reply)=>{
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
+ if(req.body.evidenceReference.trim().length<8)return reply.code(400).send({error:'Settlement evidence reference must contain at least 8 non-space characters'});
+ if(req.body.status==='paid'&&req.body.providerReference!==undefined&&req.body.providerReference.trim().length<3)return reply.code(400).send({error:'Provider reference must contain at least 3 non-space characters'});
+ if(req.body.status==='paid'&&req.body.transactionHash!==undefined&&req.body.transactionHash.trim()!==req.body.transactionHash)return reply.code(400).send({error:'Blockchain transaction hash must not contain surrounding whitespace'});
  let preverifiedCrypto=null;
  if(req.body.status==='paid'&&req.body.transactionHash){const checked=await verifyOwnerCryptoPayoutOnChain(req.params.id,req.body.transactionHash,req.user.id);if(!checked.ok)return reply.code(checked.status).send({error:checked.error,reason:checked.reason});preverifiedCrypto=checked;}
  const client=await pool.connect();
