@@ -45,7 +45,8 @@ test('admin review rechecks seller verification and seller-owned destination bef
  assert.match(review,/FROM developer_profiles WHERE id=\$1 FOR UPDATE/);
  assert.match(review,/profile\.verification_status!=='verified'/);
  assert.match(review,/beneficiary_type='developer' AND beneficiary_id=\$2 AND status='verified' FOR UPDATE/);
- assert.match(review,/type:payout\.beneficiary_type==='owner'\?'owner_payable':'seller_payable'/);\n assert.match(review,/lockBillingAccounts\(client,\[accountId,clearingId\]\)/);
+ assert.match(review,/type:payout\.beneficiary_type==='owner'\?'owner_payable':'seller_payable'/);
+ assert.match(review,/lockBillingAccounts\(client,\[accountId,clearingId\]\)/);
 });
 
 test('admin can verify seller and owner destinations without cross-beneficiary lookup',()=>{
