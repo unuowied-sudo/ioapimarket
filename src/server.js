@@ -1733,7 +1733,7 @@ app.post('/api/v1/admin/finance/owner-commission-reconciliation',{schema:{body:{
   return reply.code(200).send({replayed:false,ownerId,reconciled});
  }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Reconciliation idempotency conflict; retry with the same key'});throw error;}finally{client.release();}
 });
-app.get('/api/v1/admin/payouts',{schema:{querystring:{type:'object',additionalProperties:false,properties:{status:{type:'string',enum:['requested','approved','processing','paid','failed','cancelled']},beneficiaryType:{type:'string',enum:['owner','developer']},limit:{type:'integer',minimum:1,maximum:100,default:50}}}}},async(req,reply)=>{
+app.get('/api/v1/admin/payouts',{schema:{querystring:{type:'object',additionalProperties:false,properties:{status:{type:'string',enum:['requested','approved','processing','reconciliation_hold','paid','failed','cancelled']},beneficiaryType:{type:'string',enum:['owner','developer']},limit:{type:'integer',minimum:1,maximum:100,default:50}}}}},async(req,reply)=>{
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
  const values=[],where=[];
  if(req.query.status){values.push(req.query.status);where.push('p.status=$'+values.length);}
@@ -1769,9 +1769,9 @@ app.post('/api/v1/admin/payouts/:id/release-claim',{schema:{body:{type:'object',
   const claimedAt=Date.parse(payout.execution_claimed_at);
   if(!Number.isFinite(claimedAt)||Date.now()-claimedAt<30*60*1000){await client.query('ROLLBACK');return reply.code(409).send({error:'Execution claim cannot be released until it is at least 30 minutes old and independently reconciled'});}
   if(payout.execution_claimed_by===req.user.id){await client.query('ROLLBACK');return reply.code(403).send({error:'A different administrator must release an execution claim'});}
-  await client.query("UPDATE marketplace_payout_requests SET status='approved',execution_claimed_by=NULL,execution_claimed_at=NULL WHERE id=$1",[payout.id]);
-  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_execution_claim_released','payout_request',$2,$3::jsonb)",[req.user.id,payout.id,JSON.stringify({previousExecutor:payout.execution_claimed_by,reason:req.body.reason.trim(),reconciliationReference:req.body.reconciliationReference.trim(),claimAgeMs:Date.now()-claimedAt})]);
-  await client.query('COMMIT');return {id:payout.id,status:'approved',executionClaimReleased:true};
+  await client.query("UPDATE marketplace_payout_requests SET status='reconciliation_hold',execution_claimed_by=NULL,execution_claimed_at=NULL WHERE id=$1",[payout.id]);
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_execution_claim_held','payout_request',$2,$3::jsonb)",[req.user.id,payout.id,JSON.stringify({previousExecutor:payout.execution_claimed_by,reason:req.body.reason.trim(),reconciliationReference:req.body.reconciliationReference.trim(),claimAgeMs:Date.now()-claimedAt})]);
+  await client.query('COMMIT');return {id:payout.id,status:'reconciliation_hold',executionClaimReleased:false,reconciliationRequired:true};
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
 app.post('/api/v1/admin/payouts/:id/reveal-destination',{config:{rateLimit:{max:10,timeWindow:'15 minutes'}}},async(req,reply)=>{
@@ -1824,7 +1824,7 @@ app.post('/api/v1/admin/payout-destinations/:id/review',{schema:{body:{type:'obj
   if(!destination){await client.query('ROLLBACK');return reply.code(404).send({error:'Payout destination not found'});}
   if(req.body.decision==='verified'&&destination.status!=='pending'){await client.query('ROLLBACK');return reply.code(409).send({error:'Only pending payout destinations can be verified'});}
   if(req.body.decision==='disabled'){
-   const activePayout=(await client.query("SELECT id,status FROM marketplace_payout_requests WHERE destination_id=$1 AND status IN ('requested','approved','processing') ORDER BY requested_at LIMIT 1",[destination.id])).rows[0];
+   const activePayout=(await client.query("SELECT id,status FROM marketplace_payout_requests WHERE destination_id=$1 AND status IN ('requested','approved','processing','reconciliation_hold') ORDER BY requested_at LIMIT 1",[destination.id])).rows[0];
    if(activePayout){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout destination cannot be disabled while an associated payout is active; cancel or settle the payout first',payoutId:activePayout.id,payoutStatus:activePayout.status});}
   }
   let proofMethod=destination.ownership_proof_method,proofVerifiedAt=destination.ownership_proof_verified_at,proofReference=null;
