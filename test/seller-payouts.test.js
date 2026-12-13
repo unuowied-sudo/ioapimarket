@@ -111,3 +111,16 @@ test('seller payout request locks its verified destination against concurrent di
   const request=routes.slice(requestStart,requestEnd);
   assert.match(request,/beneficiary_type='developer' AND beneficiary_id=\$2 AND status='verified' FOR UPDATE/);
 });
+
+test('admin destination queue exposes pending seller bank destinations for verification',()=>{
+ const queueStart=server.indexOf("app.get('/api/v1/admin/payout-destinations'");
+ const queueEnd=server.indexOf("app.post('/api/v1/admin/payout-destinations/:id/review'",queueStart);
+ const queue=server.slice(queueStart,queueEnd);
+ const loaderStart=seller.indexOf("app.get('/api/v1/publisher/payout-destinations'");
+ assert.ok(queue.includes("beneficiaryType"));
+ assert.match(queue,/LEFT JOIN developer_profiles dp ON d\.beneficiary_type='developer'/);
+ const adminUi=await readFile(new URL('../public/app.js',import.meta.url),'utf8');
+ assert.match(adminUi,/api\('\/api\/v1\/admin\/payout-destinations\?status=pending'\)/);
+ assert.match(adminUi,/x\.beneficiary_type==='developer'&&x\.destination_kind==='bank'/);
+ assert.match(adminUi,/isSellerBank/);
+});
