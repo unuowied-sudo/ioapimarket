@@ -2119,6 +2119,18 @@ app.post('/api/v1/admin/marketplace-refunds/:usageId/resolve',{schema:{body:{typ
    await client.query('ROLLBACK');return reply.code(409).send({error:'Only pending unknown outcomes or confirmed failed calls can be resolved'});
   }
   await client.query("UPDATE marketplace_call_refund_jobs SET status=$1,attempts=0,next_attempt_at=now(),last_error=$2,updated_at=now() WHERE usage_id=$3",[status,'Admin review: '+req.body.note,job.usage_id]);
+  // Resolve the buyer's idempotency key in the same transaction. Otherwise the
+  // buyer would receive an eternal "unknown" response even after manual review.
+  // The original upstream payload cannot be reconstructed; return an explicit
+  // reconciliation result instead of fabricating it.
+  const replayResponse=req.body.decision==='refund'
+   ?{jsonrpc:'2.0',id:null,error:{code:-32007,message:'Administrator confirmed the upstream call failed; refund processing has been initiated.'}}
+   :{jsonrpc:'2.0',id:null,result:{content:[{type:'text',text:'Administrator reconciled this call as successful. The original upstream response is unavailable.'}],reconciled:true}};
+  const resolvedIdempotency=await client.query(
+   "UPDATE marketplace_mcp_call_idempotency SET status='completed',response=$1::jsonb,updated_at=now() WHERE usage_id=$2 AND status='unknown' RETURNING id",
+   [JSON.stringify(replayResponse),job.usage_id]
+  );
+  if(!resolvedIdempotency.rowCount){await client.query('ROLLBACK');return reply.code(409).send({error:'The buyer idempotency record is not in an unknown state; reconcile the call record before resolving'});}
   await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.marketplace_refund_reviewed','marketplace_call_refund',$2,$3::jsonb)",[req.user.id,job.usage_id,JSON.stringify({decision:req.body.decision,note:req.body.note,usageOutcome:usage.outcome})]);
   await client.query('COMMIT');
   if(status==='pending')processDueMarketplaceRefunds(pool,req.log,{limit:1}).catch(error=>req.log.error({err:error,usageId:job.usage_id},'Admin-approved refund attempt failed'));
