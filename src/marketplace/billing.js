@@ -3,7 +3,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEq
 function encryptionKey() {
   const raw=process.env.MARKETPLACE_PAYOUT_ENCRYPTION_KEY||'';
   const key=Buffer.from(raw,'base64');
-  if(key.length!==32)throw new Error('MARKETPLACE_PAYOUT_ENCRYPTION_KEY must be a base64-encoded 32-byte key');
+  if(key.length!==32||key.toString('base64')!==raw)throw new Error('MARKETPLACE_PAYOUT_ENCRYPTION_KEY must be a canonical base64-encoded 32-byte key');
   return key;
 }
 export function encryptBankAccount(value) {
