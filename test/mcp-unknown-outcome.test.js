@@ -20,8 +20,12 @@ test('remote MCP transport errors and tool-level errors remain unresolved until 
   assert.match(refunds, /i\.usage_id=j\.usage_id AND i\.status='unknown'/);
 });
 
-test('manual refund decision reconciles usage outcome and quota in the same transaction', () => {
-  assert.match(server, /UPDATE marketplace_buyer_tool_usage SET outcome=\$1 WHERE id=\$2 AND outcome='pending' RETURNING id/);
-  assert.match(server, /if\(outcome==='failure'\)await client\.query\("UPDATE api_purchase_entitlements SET calls_used=GREATEST\(calls_used-1,0\)/);
-  assert.match(server, /if\(!usage\.rowCount\).*Usage is no longer pending/s);
+test('manual refund decision safely resolves unknown outcomes and retries exhausted confirmed refunds', () => {
+  assert.match(server, /SELECT id,outcome FROM marketplace_buyer_tool_usage WHERE id=\$1 FOR UPDATE/);
+  assert.match(server, /if\(usage\.outcome==='pending'\)/);
+  assert.match(server, /decision==='refund'\?'failure':'success'/);
+  assert.match(server, /else if\(usage\.outcome==='failure'\)/);
+  assert.match(server, /A confirmed failed call must be refunded; only retrying the refund is permitted/);
+  assert.match(server, /status='pending'/);
+  assert.match(server, /UPDATE api_purchase_entitlements SET calls_used=GREATEST\(calls_used-1,0\)/);
 });
