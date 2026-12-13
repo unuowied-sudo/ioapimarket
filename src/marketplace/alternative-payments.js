@@ -1,4 +1,4 @@
-import { randomUUID, randomInt } from 'node:crypto';
+import { randomUUID, randomInt, createHash } from 'node:crypto';
 
 async function rpc(url,method,params) {
  if(!url||!/^https:\/\//i.test(url))throw new Error('A public HTTPS RPC URL must be configured');
