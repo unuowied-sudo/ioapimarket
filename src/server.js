@@ -1956,6 +1956,8 @@ app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additio
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
  if(req.body.evidenceReference.trim().length<8)return reply.code(400).send({error:'Settlement evidence reference must contain at least 8 non-space characters'});
  if(req.body.status==='paid'&&req.body.providerReference!==undefined&&req.body.providerReference.trim().length<3)return reply.code(400).send({error:'Provider reference must contain at least 3 non-space characters'});
+ if(req.body.status==='failed'&&(!req.body.failureCode||req.body.failureCode.trim().length<3))return reply.code(400).send({error:'A specific failure code and independently reconciled provider/bank evidence are required before releasing reserved payout funds'});
+ if(req.body.status==='failed'&&req.body.failureCode.trim()!==req.body.failureCode)return reply.code(400).send({error:'Failure code must not contain surrounding whitespace'});
  if(req.body.status==='paid'&&req.body.transactionHash!==undefined&&req.body.transactionHash.trim()!==req.body.transactionHash)return reply.code(400).send({error:'Blockchain transaction hash must not contain surrounding whitespace'});
  let preverifiedCrypto=null;
  if(req.body.status==='paid'&&req.body.transactionHash){const checked=await verifyOwnerCryptoPayoutOnChain(req.params.id,req.body.transactionHash,req.user.id);if(!checked.ok)return reply.code(checked.status).send({error:checked.error,reason:checked.reason});preverifiedCrypto=checked;}
