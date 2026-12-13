@@ -1878,9 +1878,9 @@ async function verifyOwnerCryptoPayoutOnChain(payoutId,transactionHash,adminId){
  const rails={usdt_trc20:{asset:'USDT',network:'TRC20',decimals:6},usdt_bep20:{asset:'USDT',network:'BEP20',decimals:18},usdc_solana:{asset:'USDC',network:'SOLANA',decimals:6}};
  const rail=rails[payout.provider];
  if(!rail||payout.payout_currency!=='USD'||payout.destination_asset!==rail.asset||payout.destination_network!==rail.network||payout.payout_asset!==rail.asset||payout.payout_network!==rail.network||payout.ownership_proof_method!=='wallet_signature'||!payout.ownership_proof_verified_at||!payout.payout_amount_units||String(payout.payout_amount_units)!==amountMinorToTokenUnits(Number(payout.amount_minor),rail.decimals))return {ok:false,status:409,error:'Crypto payout rail, token amount or wallet ownership proof is invalid'};
- const recipient=decryptPayoutIdentifier(payout.payout_identifier_ciphertext),expectedUnits=String(payout.payout_amount_units);
- let verification;
+ let recipient,verification;const expectedUnits=String(payout.payout_amount_units);
  try{
+  recipient=decryptPayoutIdentifier(payout.payout_identifier_ciphertext);
   if(payout.provider==='usdt_bep20'){
    if(!/^0x[0-9a-f]{40}$/i.test(process.env.BEP20_PAYOUT_TREASURY_ADDRESS||''))throw new Error('BEP20 payout treasury address is not configured');
    verification=await verifyBep20Payment(transactionHash,{rpcUrl:process.env.BEP20_RPC_URL,contractAddress:'0x55d398326f99059fF775485246999027B3197955',recipientAddress:recipient,senderAddress:process.env.BEP20_PAYOUT_TREASURY_ADDRESS,expectedUnits});
@@ -1893,17 +1893,18 @@ async function verifyOwnerCryptoPayoutOnChain(payoutId,transactionHash,adminId){
   }
  }catch(error){return {ok:false,status:503,error:'Blockchain payout verification is unavailable; configure the correct mainnet RPC and treasury addresses'};}
  if(!verification?.verified)return {ok:false,status:409,error:'Blockchain transaction does not prove the exact outgoing payout',reason:verification?.reason||'verification_failed'};
- return {ok:true,transactionHash};
+ return {ok:true,transactionHash,destinationId:payout.destination_id,amountMinor:String(payout.amount_minor),currency:payout.currency,payoutAsset:payout.payout_asset,payoutNetwork:payout.payout_network,payoutAmountUnits:String(payout.payout_amount_units)};
 }
 app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additionalProperties:false,required:['status','evidenceReference'],properties:{status:{type:'string',enum:['paid','failed']},providerReference:{type:'string',minLength:3,maxLength:200},transactionHash:{type:'string',minLength:32,maxLength:120},evidenceReference:{type:'string',minLength:8,maxLength:500},failureCode:{type:'string',minLength:3,maxLength:80}}}}},async(req,reply)=>{
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
- let preverifiedTxHash=null;
- if(req.body.status==='paid'&&req.body.transactionHash){const checked=await verifyOwnerCryptoPayoutOnChain(req.params.id,req.body.transactionHash,req.user.id);if(!checked.ok)return reply.code(checked.status).send({error:checked.error,reason:checked.reason});preverifiedTxHash=checked.transactionHash;}
+ let preverifiedCrypto=null;
+ if(req.body.status==='paid'&&req.body.transactionHash){const checked=await verifyOwnerCryptoPayoutOnChain(req.params.id,req.body.transactionHash,req.user.id);if(!checked.ok)return reply.code(checked.status).send({error:checked.error,reason:checked.reason});preverifiedCrypto=checked;}
  const client=await pool.connect();
  try{
   await client.query('BEGIN');
   const payout=(await client.query("SELECT * FROM marketplace_payout_requests WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
   if(!payout||payout.status!=='approved'){await client.query('ROLLBACK');return reply.code(409).send({error:'Only approved payouts can be settled'});}
+  if(preverifiedCrypto&&(payout.destination_id!==preverifiedCrypto.destinationId||String(payout.amount_minor)!==preverifiedCrypto.amountMinor||payout.currency!==preverifiedCrypto.currency||payout.payout_asset!==preverifiedCrypto.payoutAsset||payout.payout_network!==preverifiedCrypto.payoutNetwork||String(payout.payout_amount_units)!==preverifiedCrypto.payoutAmountUnits)){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout details changed after blockchain verification; verify a new transaction'});}
   if(!['owner','developer'].includes(payout.beneficiary_type)){await client.query('ROLLBACK');return reply.code(409).send({error:'Unsupported payout beneficiary type'});}
   if(payout.reviewed_by===req.user.id){await client.query('ROLLBACK');return reply.code(403).send({error:'A different administrator must settle a payout approved by another administrator'});}
   let settlementReference=req.body.providerReference||null,verifiedTxHash=null;
@@ -1923,8 +1924,8 @@ app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additio
      const rails={usdt_trc20:{asset:'USDT',network:'TRC20',decimals:6},usdt_bep20:{asset:'USDT',network:'BEP20',decimals:18},usdc_solana:{asset:'USDC',network:'SOLANA',decimals:6}};
      const rail=rails[destination.provider];
      if(!rail||destination.payout_asset!==rail.asset||destination.payout_network!==rail.network||payout.payout_asset!==rail.asset||payout.payout_network!==rail.network||destination.payout_currency!=='USD'||destination.ownership_proof_method!=='wallet_signature'||!destination.ownership_proof_verified_at||!payout.payout_amount_units||String(payout.payout_amount_units)!==amountMinorToTokenUnits(Number(payout.amount_minor),rail.decimals)){await client.query('ROLLBACK');return reply.code(409).send({error:'Crypto payout rail or wallet ownership proof is invalid'});}
-     if(!req.body.transactionHash||!preverifiedTxHash){await client.query('ROLLBACK');return reply.code(400).send({error:'A verified outgoing blockchain transaction hash / signature is required'});}
-     verifiedTxHash=preverifiedTxHash;settlementReference=preverifiedTxHash;
+     if(!req.body.transactionHash||!preverifiedCrypto){await client.query('ROLLBACK');return reply.code(400).send({error:'A verified outgoing blockchain transaction hash / signature is required'});}
+     verifiedTxHash=preverifiedCrypto.transactionHash;settlementReference=preverifiedCrypto.transactionHash;
     }else{await client.query('ROLLBACK');return reply.code(409).send({error:'Owner payout currency does not match the selected destination rail'});}
    }else if(payout.beneficiary_type==='developer'){
     const profile=(await client.query("SELECT id,verification_status FROM developer_profiles WHERE id=$1 FOR UPDATE",[payout.beneficiary_id])).rows[0];
