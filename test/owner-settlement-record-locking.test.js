@@ -41,7 +41,7 @@ test('settlement amount inputs are bounded to JavaScript safe integer precision'
 });
 
 const reconcileStart=server.indexOf("app.post('/api/v1/admin/settlement-records/:id/reconcile'");
-const reconcileEnd=server.indexOf("\napp.post('/api/v1/integrations/settlements/lemon-squeezy/webhook'",reconcileStart);
+const reconcileEnd=server.indexOf("\napp.post('/api/v1/integrations/lemon-squeezy/buyer-webhook'",reconcileStart);
 const reconcileRoute=server.slice(reconcileStart,reconcileEnd);
 
 test('provider settlement can reconcile only against verified provider clearing and books fees separately',()=>{
