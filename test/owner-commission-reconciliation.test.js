@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 const server = await readFile(new URL('../src/server.js', import.meta.url), 'utf8');
+const adminHtml = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
+const adminJs = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
 const start = server.indexOf("app.get('/api/v1/admin/finance/owner-commission-reconciliation'");
 const end = server.indexOf("app.get('/api/v1/admin/payouts'", start);
 const routes = server.slice(start, end);
@@ -58,4 +60,21 @@ test('reconciliation writes an audit event in the same transaction and rolls bac
   assert.match(reconcile, /await client\.query\('COMMIT'\)/);
   assert.match(reconcile, /await client\.query\('ROLLBACK'\)/);
   assert.match(reconcile, /finally\{client\.release\(\);\}/);
+});
+
+test('admin finance UI previews balances before explicit reconciliation and explains it is not a payout', () => {
+  assert.match(adminHtml, /id="owner-commission-preview"/);
+  assert.match(adminHtml, /id="owner-commission-reconcile"/);
+  assert.match(adminHtml, /does not initiate a bank or Wise transfer/);
+  assert.match(adminJs, /loadOwnerCommissionReconciliation\(\)/);
+  assert.match(adminJs, /window\.confirm\('Transfer all positive residual platform commission balances/);
+  assert.match(adminJs, /body:JSON\.stringify\(\{confirm:true\}\)/);
+  assert.match(adminJs, /headers:\{'Idempotency-Key':ownerReconciliationRetryKey\}/);
+});
+
+test('admin UI blocks reconciliation when owner cardinality is ambiguous or balances need review', () => {
+  assert.match(adminJs, /button\.disabled=data\.ownerCount!==1\|\|!hasPositive\|\|hasNegative/);
+  assert.match(adminJs, /ownerReconciliationRetryKey=ownerReconciliationRetryKey\|\|crypto\.randomUUID\(\)/);
+  assert.match(adminJs, /same idempotency key will be reused/);
+  assert.match(adminJs, /preview refresh failed\. Reload the admin page to verify the new balances/);
 });
