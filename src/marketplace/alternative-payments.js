@@ -108,9 +108,9 @@ export function verifyTrc20Receipt(info,{contractAddress,recipientAddress,expect
  let total=0n;
  for(const log of info.log||[]) {
   const logAddress=String(log.address||'').replace(/^41/i,'').toLowerCase();
-  if(logAddress!==contract||String(log.topics?.[0]||'').toLowerCase()!==TRANSFER_TOPIC)continue;
+  if(logAddress!==contract||('0x'+String(log.topics?.[0]||'').replace(/^0x/i,'')).toLowerCase()!==TRANSFER_TOPIC)continue;
   if(String(log.topics?.[2]||'').slice(-40).toLowerCase()!==recipient)continue;
-  const data=String(log.data||'');
+  const data=String(log.data||'').replace(/^0x/i,'');
   if(!/^[0-9a-f]{64}$/i.test(data))continue;
   total+=BigInt('0x'+data);
  }
