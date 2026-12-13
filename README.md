@@ -34,7 +34,7 @@ Owner payouts are separate from Seller payouts and use the Owner payable ledger 
 - A different admin must settle a payout from the admin who approved it. On-chain verification runs before the database transaction is opened; the payout and destination are then re-locked and revalidated before the ledger settlement.
 - Treasury signing keys are never stored in IO API Market. Treasury wallets execute transfers outside the application. The application only verifies public chain evidence and records balanced ledger entries.
 - Configure BEP20_PAYOUT_TREASURY_ADDRESS, TRON_PAYOUT_TREASURY_ADDRESS, SOLANA_PAYOUT_TREASURY_OWNER, the relevant RPC URLs, and optional TRON_PRO_API_KEY in Railway Variables before enabling crypto payout settlement. The treasury addresses must be the actual source wallets used to send payouts. Missing configuration fails closed.
-- The verified token contracts are pinned in the application: BSC USDT, TRON USDT and the official Solana USDC mint. Do not change them to untrusted token contracts.
+- The verified token contracts are pinned in the application: Binance-Peg USDT on BNB Smart Chain, official Tether USDT on TRON, and the official Circle USDC mint on Solana. Do not change them to untrusted token contracts.
 - PayPal and crypto payout requests require a verified PT Perorangan owner profile and a positive USD Owner payable balance. No IDR-to-USD conversion is performed.
 
 ## Run locally
