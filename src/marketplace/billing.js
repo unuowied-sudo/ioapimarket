@@ -35,6 +35,13 @@ export async function ensureBillingAccount(client,{type,ownerRef=null,currency='
   return existing.rows[0].id;
 }
 export async function postBalancedTransaction(client,{idempotencyKey,source,description,metadata={},createdBy=null,postings}) {
+  if(!Array.isArray(postings)||postings.length<2)throw new Error('Ledger transaction requires at least two postings');
+  for(const item of postings){
+   const debit=BigInt(item.debit||0),credit=BigInt(item.credit||0);
+   if(!item.accountId||debit<0n||credit<0n||!((debit>0n&&credit===0n)||(credit>0n&&debit===0n))){
+    throw new Error('Each ledger posting must have one positive, non-negative debit or credit amount');
+   }
+  }
   const totalDebit=postings.reduce((sum,item)=>sum+BigInt(item.debit||0),0n);
   const totalCredit=postings.reduce((sum,item)=>sum+BigInt(item.credit||0),0n);
   if(totalDebit<=0n||totalDebit!==totalCredit)throw new Error('Ledger transaction must have equal non-zero debit and credit totals');
@@ -55,7 +62,7 @@ export async function postBalancedTransaction(client,{idempotencyKey,source,desc
     accountId:String(item.accountId),
     debit:BigInt(item.debit||0).toString(),
     credit:BigInt(item.credit||0).toString()
-   })).sort((a,b)=>a.accountId.localeCompare(b.accountId));
+   })).sort((a,b)=>a.accountId.localeCompare(b.accountId)||a.debit.localeCompare(b.debit)||a.credit.localeCompare(b.credit));
    const actual=existing.rows.map(item=>({
     accountId:String(item.account_id),
     debit:BigInt(item.debit||0).toString(),
