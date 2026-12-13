@@ -22,7 +22,7 @@ test('Buyer UI loads enabled payment rails dynamically and submits amount-minor 
 });
 
 test('Buyer UI captures PayPal return and supports resumable hosted and on-chain intents',()=>{
- assert.match(ui,/paypal:'return'/);
+ assert.match(ui,/paypal==='return'/);
  assert.match(ui,/wallet\/paypal\/capture/);
  assert.match(ui,/data-resume-checkout/);
  assert.match(ui,/data-resume-topup/);
