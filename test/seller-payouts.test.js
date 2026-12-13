@@ -75,6 +75,16 @@ test('admin payout queues include owner and seller requests without exposing enc
  assert.match(queues,/LEFT JOIN developer_profiles dp ON d\.beneficiary_type='developer'/);
 });
 
+test('failed payout settlement rejects unsupported beneficiary types before selecting a payable ledger account',()=>{
+ const settleStart=server.indexOf("app.post('/api/v1/admin/payouts/:id/settle'");
+ const settleEnd=server.indexOf("app.post('/api/v1/owner/settlement-accounts'",settleStart);
+ const settle=server.slice(settleStart,settleEnd);
+ const guard=settle.indexOf("!['owner','developer'].includes(payout.beneficiary_type)");
+ const branch=settle.indexOf("if(req.body.status==='paid')");
+ assert.ok(guard>0&&branch>guard);
+ assert.match(settle,/Unsupported payout beneficiary type/);
+});
+
 test('paid payout settlement revalidates owner and seller identity plus verified destination',()=>{
  const settleStart=server.indexOf("app.post('/api/v1/admin/payouts/:id/settle'");
  const settleEnd=server.indexOf("app.post('/api/v1/owner/settlement-accounts'",settleStart);
