@@ -811,8 +811,10 @@ app.post('/api/v1/publisher/mcp-servers/:id/test',async(req,reply)=>{
   await runtime.sync({id:connectionId,name:server.name,transport:'streamable-http',endpoint:server.endpoint,authToken});
   const connected=await runtime.connect(connectionId);
   await pool.query("UPDATE seller_mcp_servers SET discovered_tools=$1::jsonb,last_connected_at=now(),last_error_code=NULL,updated_at=now() WHERE id=$2",[JSON.stringify(connected.tools),server.id]);
+  await runtime.disconnect(connectionId);
   return {status:'connected',toolCount:connected.tools.length,tools:connected.tools};
  } catch(error) {
+  await runtime.disconnect(connectionId);
   await pool.query("UPDATE seller_mcp_servers SET last_error_code='MCP_CONNECTION_FAILED',updated_at=now() WHERE id=$1",[server.id]);
   req.log.warn({err:error,serverId:server.id},'Seller MCP connection test failed');
   return reply.code(502).send({error:'Could not connect to seller MCP server'});
