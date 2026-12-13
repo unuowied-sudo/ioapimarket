@@ -88,6 +88,8 @@ async function loadBuyer(){
  if(!customerToken)return;
  const pair=await Promise.all([api('/api/v1/customers/wallet'),api('/api/v1/customers/orders'),api('/api/v1/customers/entitlements')]);
  const wallet=pair[0],orders=pair[1],entitlements=pair[2];
+ renderWalletTopups(wallet.alternativeTopups||[]);
+ await loadWalletPaymentMethods();
  $('buyer-email').textContent=customer.email;
  $('wallet-idr').textContent=money(wallet.balances?.IDR||0,'IDR');
  $('wallet-usd').textContent=money(wallet.balances?.USD||0,'USD');
@@ -98,6 +100,69 @@ async function loadBuyer(){
  $('mcp-endpoint').textContent=location.origin+'/mcp/v1';
  await loadMcpKeys();
 }
+async function loadWalletPaymentMethods(){
+ const data=await api('/api/v1/customers/wallet/payment-methods');
+ const enabled=(data.items||[]).filter(x=>x.enabled);
+ $('wallet-payment-method').innerHTML=enabled.map(x=>'<option value="'+escapeHtml(x.id)+'" data-currency="'+escapeHtml(x.currency)+'">'+escapeHtml(x.label)+' · '+escapeHtml(x.currency)+'</option>').join('');
+ $('wallet-topup-submit').disabled=!enabled.length;$('wallet-payment-method').disabled=!enabled.length;
+ if(!enabled.length){$('wallet-topup-instructions').classList.remove('hidden');$('wallet-topup-instructions').textContent='No payment methods are currently enabled. Please try again later.';}
+ else{$('wallet-topup-instructions').classList.add('hidden');}
+ updateWalletTopupAmount();
+}
+function updateWalletTopupAmount(){
+ const selected=$('wallet-payment-method').selectedOptions[0],currency=selected?.dataset.currency||'USD';
+ const amount=$('wallet-topup-amount');amount.min=currency==='IDR'?'10000':'1000';amount.value=currency==='IDR'?'10000':'1000';
+ const label=amount.previousElementSibling;if(label)label.textContent='Amount ('+(currency==='IDR'?'IDR rupiah':'USD cents')+')';
+}
+function renderWalletTopups(items){
+ $('wallet-topup-history').innerHTML=items.length?items.map(item=>{
+  const currency=item.wallet_currency||item.currency||'USD',amount=money(item.amount_minor,currency);
+  const method=String(item.payment_method||'').replaceAll('_',' ').toUpperCase();
+  let action='';
+  if(item.checkout_url&&['pending','awaiting_payment'].includes(item.status))action='<a class="button-link" href="'+escapeHtml(item.checkout_url)+'" target="_blank" rel="noopener noreferrer">Open checkout</a>';
+  if(['usdt_trc20','usdt_bep20','usdc_solana'].includes(item.payment_method)&&item.status==='awaiting_payment')action+='<form class="topup-tx-form" data-topup-tx-form="'+escapeHtml(item.id)+'"><label class="small">Blockchain transaction hash / signature</label><input name="transactionReference" minlength="32" maxlength="120" required placeholder="Paste transaction hash"><button type="submit">Verify deposit</button></form>';
+  if(item.payment_method==='wise_transfer'&&item.status==='awaiting_payment')action+='<div class="muted small">Transfer reference: <code>'+escapeHtml(item.provider_reference||'')+'</code>. Credit follows independent bank-statement review.</div>';
+  return '<article class="review"><div class="row"><strong>'+escapeHtml(method)+'</strong><span class="tag">'+escapeHtml(item.status)+'</span></div><div class="muted small">'+escapeHtml(amount)+' · '+new Date(item.created_at).toLocaleString()+'</div>'+(item.asset_amount?'<div class="muted small">'+escapeHtml(item.asset_amount)+' '+escapeHtml(item.asset_code)+' · '+escapeHtml(item.network||'')+'</div>':'')+(item.deposit_address?'<div class="muted small">Deposit address: <code>'+escapeHtml(item.deposit_address)+'</code></div>':'')+(item.expires_at?'<div class="muted small">Expires: '+new Date(item.expires_at).toLocaleString()+'</div>':'')+action+'</article>';
+ }).join(''):'<div class="empty">No wallet funding attempts yet.</div>';
+}
+async function createWalletTopup(event){
+ event.preventDefault();if(!customerToken)return;
+ const button=$('wallet-topup-submit'),paymentMethod=$('wallet-payment-method').value,amountMinor=Number($('wallet-topup-amount').value);
+ if(!paymentMethod||!Number.isSafeInteger(amountMinor)){notice('Enter a valid top-up amount.');return;}
+ button.disabled=true;
+ try{
+  const result=await api('/api/v1/customers/wallet/alternative-topups',{method:'POST',body:JSON.stringify({paymentMethod,amountMinor})});
+  const panel=$('wallet-topup-instructions');panel.classList.remove('hidden');
+  if(result.checkoutUrl){
+   panel.innerHTML='Payment created. Continue securely with the provider: <a href="'+escapeHtml(result.checkoutUrl)+'" target="_blank" rel="noopener noreferrer">Open checkout</a>. Wallet credit is confirmed by the provider webhook/capture, not by the return page.';
+  }else if(result.depositAddress){
+   panel.innerHTML='<strong>Send exactly '+escapeHtml(result.assetAmount)+' '+escapeHtml(result.assetCode)+' on '+escapeHtml(result.network)+'</strong><p class="muted small">Deposit address: <code>'+escapeHtml(result.depositAddress)+'</code></p><p class="muted small">'+escapeHtml(result.instructions||'')+'</p><form id="new-topup-tx-form" class="topup-tx-form" data-topup-tx-form="'+escapeHtml(result.id)+'"><label class="small">Blockchain transaction hash / signature</label><input name="transactionReference" minlength="32" maxlength="120" required placeholder="Paste transaction hash"><button type="submit">Verify deposit</button></form>';
+  }else if(result.bankTransfer){
+   panel.innerHTML='<strong>Wise bank transfer instructions</strong><p class="muted small">'+escapeHtml(result.bankTransfer.bankName)+' · '+escapeHtml(result.bankTransfer.accountName)+'</p><p>Account: <code>'+escapeHtml(result.bankTransfer.accountNumber)+'</code></p><p>Amount: <strong>'+escapeHtml(money(result.amount_minor,'IDR'))+'</strong></p><p>Reference: <code>'+escapeHtml(result.provider_reference||result.reference||'')+'</code></p><p class="muted small">'+escapeHtml(result.instructions||'')+'</p>';
+  }
+  await loadBuyer();
+ }catch(error){notice(error.message);}finally{button.disabled=false;}
+}
+$('wallet-payment-method').addEventListener('change',updateWalletTopupAmount);
+$('wallet-topup-form').addEventListener('submit',createWalletTopup);
+$('wallet-topup-history').addEventListener('submit',async event=>{
+ const form=event.target.closest('[data-topup-tx-form]');if(!form)return;
+ event.preventDefault();const button=form.querySelector('button');button.disabled=true;
+ try{
+  const transactionReference=new FormData(form).get('transactionReference');
+  await api('/api/v1/customers/wallet/alternative-topups/tx',{method:'POST',body:JSON.stringify({intentId:form.dataset.topupTxForm,transactionReference})});
+  notice('Blockchain deposit verified and credited.');await loadBuyer();
+ }catch(error){notice(error.message);}finally{button.disabled=false;}
+});
+$('wallet-topup-instructions').addEventListener('submit',async event=>{
+ const form=event.target.closest('[data-topup-tx-form]');if(!form)return;
+ event.preventDefault();const button=form.querySelector('button');button.disabled=true;
+ try{
+  const transactionReference=new FormData(form).get('transactionReference');
+  await api('/api/v1/customers/wallet/alternative-topups/tx',{method:'POST',body:JSON.stringify({intentId:form.dataset.topupTxForm,transactionReference})});
+  notice('Blockchain deposit verified and credited.');await loadBuyer();
+ }catch(error){notice(error.message);}finally{button.disabled=false;}
+});
 async function loadMcpKeys(){
  if(!customerToken)return;
  const data=await api('/api/v1/customers/api-keys');
