@@ -135,6 +135,15 @@ export class McpRuntime {
     return true;
   }
 
+  async dispose(id) {
+    const pending = this.#connectPromises.get(id);
+    if (pending) { try { await pending; } catch {} }
+    await this.disconnect(id);
+    this.#connections.delete(id);
+    this.#sessions.delete(id);
+    this.#connectPromises.delete(id);
+  }
+
   async closeAll() {
     await Promise.all([...this.#sessions.keys()].map(id => this.disconnect(id)));
   }
