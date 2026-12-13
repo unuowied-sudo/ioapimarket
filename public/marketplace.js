@@ -118,7 +118,7 @@ function renderWalletTopups(items){
  walletTopups=items;
  $('wallet-topups-list').innerHTML=items.length?items.map(item=>{
   const active=['pending','awaiting_payment'].includes(item.status)&&(!item.expires_at||new Date(item.expires_at)>new Date());
-  const resume=active&&item.payment_method==='paypal'&&item.checkout_url?'<button type="button" class="secondary" data-resume-checkout="'+escapeHtml(item.id)+'">Continue checkout</button>':active&&['usdt_trc20','usdt_bep20','usdc_solana'].includes(item.payment_method)&&item.deposit_address?'<button type="button" class="secondary" data-resume-topup="'+escapeHtml(item.id)+'">Resume payment</button>':'';
+  const resume=active&&['paypal','lemon_squeezy'].includes(item.payment_method)&&item.checkout_url?'<button type="button" class="secondary" data-resume-checkout="'+escapeHtml(item.id)+'">Continue checkout</button>':active&&['usdt_trc20','usdt_bep20','usdc_solana'].includes(item.payment_method)&&item.deposit_address?'<button type="button" class="secondary" data-resume-topup="'+escapeHtml(item.id)+'">Resume payment</button>':'';
   return '<div class="review row"><div><strong>'+escapeHtml(item.payment_method||item.provider||'Wallet funding')+'</strong><div class="muted small">'+new Date(item.created_at).toLocaleString()+' · '+escapeHtml(item.status)+(item.network?' · '+escapeHtml(item.network):'')+'</div></div><div class="row"><strong>'+money(item.amount_minor,item.currency)+'</strong>'+resume+'</div></div>';
  }).join(''):'<div class="muted small">No wallet funding yet.</div>';
 }
