@@ -2052,8 +2052,21 @@ app.post('/api/v1/integrations/lemon-squeezy/buyer-webhook',{config:{rawBody:tru
  const hash=providerWebhookPayloadHash(req.rawBody),eventId=settlementEventIdentity('lemon_squeezy',body,null,hash);
  if(!eventId)return reply.code(400).send({error:'Missing Lemon Squeezy event identity'});
  if(eventName!=='order_created'){
-  await pool.query("INSERT INTO marketplace_provider_webhook_events(provider,external_event_id,event_type,payload_hash,signature_scheme,signature_valid,processing_status) VALUES('lemon_squeezy',$1,$2,$3,'hmac_sha256',true,'manual_review') ON CONFLICT(provider,external_event_id) DO NOTHING",[eventId,eventName,hash]);
-  return {accepted:true,processing:'manual_review'};
+  const resourceId=String(body?.data?.id||''),resourceType=String(body?.data?.type||''),linkedIntentId=String(body?.meta?.custom_data?.wallet_topup_intent_id||'');
+  const requiresPaymentReview=['order_refunded','dispute_created','dispute_resolved'].includes(eventName)&&resourceType==='orders'&&/^[0-9]{1,24}$/.test(resourceId);
+  const client=await pool.connect();
+  try{
+   await client.query('BEGIN');
+   let linkedIntent=null;
+   if(/^[0-9a-f-]{36}$/i.test(linkedIntentId))linkedIntent=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE id=$1 AND payment_method='lemon_squeezy' FOR UPDATE",[linkedIntentId])).rows[0];
+   if(!linkedIntent&&requiresPaymentReview)linkedIntent=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE payment_method='lemon_squeezy' AND transaction_reference=$1 FOR UPDATE",[resourceId])).rows[0];
+   if(linkedIntent&&requiresPaymentReview){
+    await client.query("UPDATE marketplace_alt_payment_intents SET status='manual_review',updated_at=now() WHERE id=$1 AND status IN ('pending','paid','awaiting_payment')",[linkedIntent.id]);
+    await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,'lemon_squeezy',$2,$3,'lemon_squeezy_webhook','pending') ON CONFLICT(provider,external_event_id) DO NOTHING",[linkedIntent.id,eventName+':'+resourceId,hash]);
+   }
+   await client.query("INSERT INTO marketplace_provider_webhook_events(provider,external_event_id,event_type,payload_hash,signature_scheme,signature_valid,processing_status) VALUES('lemon_squeezy',$1,$2,$3,'hmac_sha256',true,'manual_review') ON CONFLICT(provider,external_event_id) DO NOTHING",[eventId,eventName,hash]);
+   await client.query('COMMIT');return {accepted:true,processing:'manual_review'};
+  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
  }
  const orderId=String(body?.data?.id||''),intentId=String(body?.meta?.custom_data?.wallet_topup_intent_id||'');
  if(!/^[0-9]{1,24}$/.test(orderId)||!/^[0-9a-f-]{36}$/i.test(intentId))return reply.code(400).send({error:'Invalid Lemon Squeezy order or payment intent reference'});
