@@ -473,6 +473,26 @@ app.post('/api/v1/customers/wallet/paypal/capture',{schema:{body:{type:'object',
   await client.query('COMMIT');return {success:true,status:'paid',walletCurrency:'USD',amountMinor:intent.amount_minor};
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
+app.get('/api/v1/admin/wallet-payment-holds',async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Admin access required'});
+ const items=(await pool.query("SELECT h.id,h.customer_id,c.email,h.payment_intent_id,h.provider,h.external_event_id,h.currency,h.amount_minor,h.reason,h.status,h.created_at FROM marketplace_wallet_payment_holds h JOIN marketplace_customers c ON c.id=h.customer_id WHERE h.status='active' ORDER BY h.created_at ASC LIMIT 200")).rows;
+ return {items};
+});
+app.post('/api/v1/admin/wallet-payment-holds/:id/release',{schema:{body:{type:'object',additionalProperties:false,required:['resolutionReference','resolutionNote'],properties:{resolutionReference:{type:'string',minLength:3,maxLength:500,pattern:'.*\\S.*'},resolutionNote:{type:'string',minLength:8,maxLength:1000,pattern:'.*\\S.*'}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Admin access required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const hold=(await client.query("SELECT * FROM marketplace_wallet_payment_holds WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  if(!hold){await client.query('ROLLBACK');return reply.code(404).send({error:'Wallet payment hold not found'});}
+  if(hold.status==='released'){await client.query('COMMIT');return {id:hold.id,status:'released',duplicate:true};}
+  await client.query("UPDATE marketplace_wallet_payment_holds SET status='released',released_at=now(),released_by=$1,resolution_reference=$2,resolution_note=$3 WHERE id=$4",[req.user.id,req.body.resolutionReference.trim(),req.body.resolutionNote.trim(),hold.id]);
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.wallet_payment_hold_released','wallet_payment_hold',$2,$3::jsonb)",[req.user.id,hold.id,JSON.stringify({provider:hold.provider,externalEventId:hold.external_event_id,currency:hold.currency,amountMinor:hold.amount_minor,resolutionReference:req.body.resolutionReference.trim(),resolutionNote:req.body.resolutionNote.trim()})]);
+  await client.query('COMMIT');return {id:hold.id,status:'released'};
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+});
 app.get('/api/v1/admin/wallet-payments',async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
