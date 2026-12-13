@@ -639,6 +639,7 @@ app.post('/mcp/v1',async(req,reply)=>{
   }
   const duration=Math.max(0,Date.now()-started);
   const resultClient=await pool.connect();
+  let replayResponse;
   try{
    await resultClient.query('BEGIN');
    const recorded=outcome==='unknown'?{rowCount:0}:await resultClient.query("UPDATE marketplace_buyer_tool_usage SET outcome=$1,duration_ms=$2 WHERE id=$3 AND outcome='pending' RETURNING id",[outcome,duration,usageId]);
@@ -647,7 +648,7 @@ app.post('/mcp/v1',async(req,reply)=>{
     await resultClient.query("UPDATE marketplace_call_refund_jobs SET status=$1,updated_at=now() WHERE usage_id=$2 AND status='awaiting_result'",[outcome==='failure'?'pending':'not_required',usageId]);
    }
    if(recorded.rowCount&&outcome==='failure')await resultClient.query("UPDATE api_purchase_entitlements SET calls_used=GREATEST(calls_used-1,0) WHERE id=$1",[entitlementId]);
-   const replayResponse=outcome==='unknown'?{jsonrpc:'2.0',id,error:{code:-32006,message:(unknownReason||'Upstream outcome could not be confirmed.')+' Do not retry with a new key; administrator reconciliation is required.'}}:{jsonrpc:'2.0',id,result:result||{content:[{type:'text',text:'No result returned'}]}};
+   replayResponse=outcome==='unknown'?{jsonrpc:'2.0',id,error:{code:-32006,message:(unknownReason||'Upstream outcome could not be confirmed.')+' Do not retry with a new key; administrator reconciliation is required.'}}:{jsonrpc:'2.0',id,result:result||{content:[{type:'text',text:'No result returned'}]}};
    if(outcome!=='unknown')await resultClient.query("UPDATE marketplace_mcp_call_idempotency SET status='completed',response=$1::jsonb,updated_at=now() WHERE id=$2 AND status='processing'",[JSON.stringify(replayResponse),idempotencyRecordId]);
    await resultClient.query('COMMIT');
   }catch(error){await resultClient.query('ROLLBACK');throw error;}finally{resultClient.release();}
