@@ -82,8 +82,8 @@ test('Admin destination reveal decrypts the correct owner rail only after indepe
 });
 
 test('Crypto payouts can be marked paid only after exact outgoing on-chain verification',()=>{
- const settleStart=server.indexOf("app.post('/api/v1/admin/payouts/:id/settle'");
- const settleEnd=server.indexOf("app.post('/api/v1/owner/settlement-accounts'",settleStart);
+ const settleStart=server.indexOf("async function verifyOwnerCryptoPayoutOnChain");
+ const settleEnd=server.indexOf("app.post('/api/v1/owner/settlement-accounts'");
  const settle=server.slice(settleStart,settleEnd);
  assert.match(settle,/if\(!req\.body\.transactionHash\)/);
  assert.match(settle,/verification\?\.verified/);
@@ -97,8 +97,8 @@ test('Admin cannot verify PayPal or crypto destinations without ownership proof'
  const reviewStart=server.indexOf("app.post('/api/v1/admin/payout-destinations/:id/review'");
  const reviewEnd=server.indexOf("app.post('/api/v1/admin/payouts/:id/review'",reviewStart);
  const review=server.slice(reviewStart,reviewEnd);
- assert.match(review,/destination_kind!=='bank'/);
- assert.match(review,/ownership proof verification is implemented/);
+ assert.match(review,/destination\.destination_kind==='paypal'/);
+ assert.match(review,/ownership_proof_method!=='wallet_signature'/);
  const queueStart=server.indexOf("app.get('/api/v1/admin/payout-destinations'");
  const queueEnd=server.indexOf("app.post('/api/v1/admin/payout-destinations/:id/review'",queueStart);
  assert.match(server.slice(queueStart,queueEnd),/payout_identifier_masked/);
@@ -112,7 +112,7 @@ test('Owner payout UI offers only verified IDR bank rails and safely labels othe
  assert.match(ownerJs,/\['bank_transfer','wise_business'\]\.includes\(x\.provider\)/);
  assert.match(ownerJs,/function payoutDestinationLabel\(x\)/);
  assert.match(ownerJs,/x\.payout_identifier_masked/);
- assert.match(ownerHtml,/Only verified bank transfer and Wise Business destinations in IDR are currently eligible/);
+ assert.match(ownerHtml,/Bank payouts use IDR/);
 });
 
 
