@@ -33,3 +33,15 @@ test('verifies exact TRC20 contract, recipient, successful solidified receipt an
  assert.equal(verifyTrc20Receipt({...info,receipt:{result:'FAILED'}},{contractAddress:contract,recipientAddress:recipient,expectedUnits:'10000'}),false);
  assert.equal(verifyTrc20Receipt(info,{contractAddress:'41'+'33'.repeat(20),recipientAddress:recipient,expectedUnits:'10000'}),false);
 });
+
+test('outgoing BEP20 verifier binds the transfer to the configured treasury sender',()=>{
+ const sender='0x'+'2'.repeat(40),senderTopic='0x'+sender.slice(2).padStart(64,'0');
+ const receipt={status:'0x1',logs:[{address:contract,topics:[topic,senderTopic,recipientTopic],data:'0x2710'}]};
+ assert.equal(verifyBep20Receipt(receipt,{contractAddress:contract,recipientAddress:recipient,senderAddress:sender,expectedUnits:'10000'}),true);
+ assert.equal(verifyBep20Receipt(receipt,{contractAddress:contract,recipientAddress:recipient,senderAddress:'0x'+'3'.repeat(40),expectedUnits:'10000'}),false);
+});
+test('outgoing Solana verifier requires exact treasury debit and destination credit',()=>{
+ const tx={meta:{err:null,preTokenBalances:[{mint:'mint1',owner:'wallet1',uiTokenAmount:{amount:'1000'}},{mint:'mint1',owner:'treasury',uiTokenAmount:{amount:'5000'}}],postTokenBalances:[{mint:'mint1',owner:'wallet1',uiTokenAmount:{amount:'2000'}},{mint:'mint1',owner:'treasury',uiTokenAmount:{amount:'4000'}}]}};
+ assert.equal(verifySolanaTokenTransaction(tx,{mintAddress:'mint1',recipientOwner:'wallet1',senderOwner:'treasury',expectedUnits:'1000'}),true);
+ assert.equal(verifySolanaTokenTransaction(tx,{mintAddress:'mint1',recipientOwner:'wallet1',senderOwner:'other',expectedUnits:'1000'}),false);
+});
