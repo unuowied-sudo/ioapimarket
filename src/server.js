@@ -353,8 +353,8 @@ app.get('/api/v1/customers/wallet',async(req,reply)=>{
 app.get('/api/v1/customers/wallet/payment-methods',async(req,reply)=>{
  const customer=await getMarketplaceCustomer(req);if(!customer)return reply.code(401).send({error:'Customer authentication required'});
  return {items:[
-  {id:'paypal',label:'PayPal',currency:'USD',enabled:Boolean(process.env.PAYPAL_CLIENT_ID&&process.env.PAYPAL_CLIENT_SECRET),settlement:'automatic'},
-  {id:'lemon_squeezy',label:'Lemon Squeezy',currency:'USD',enabled:Boolean(process.env.LEMON_SQUEEZY_API_KEY&&process.env.LEMON_SQUEEZY_STORE_ID&&process.env.LEMON_SQUEEZY_VARIANT_ID&&String(process.env.LEMON_SQUEEZY_WEBHOOK_SECRET||'').length>=16),settlement:'webhook_verified'},
+  {id:'paypal',label:'PayPal',currency:'USD',enabled:Boolean(process.env.PAYPAL_CLIENT_ID&&process.env.PAYPAL_CLIENT_SECRET&&/^https:\/\//i.test(publicUrl)),settlement:'automatic'},
+  {id:'lemon_squeezy',label:'Lemon Squeezy',currency:'USD',enabled:Boolean(process.env.LEMON_SQUEEZY_API_KEY&&process.env.LEMON_SQUEEZY_STORE_ID&&process.env.LEMON_SQUEEZY_VARIANT_ID&&String(process.env.LEMON_SQUEEZY_WEBHOOK_SECRET||'').length>=16&&/^https:\/\//i.test(process.env.LEMON_SQUEEZY_CHECKOUT_REDIRECT_URL||publicUrl)),settlement:'webhook_verified'},
   {id:'usdt_trc20',label:'USDT (TRC-20)',currency:'USD',network:'TRON',enabled:Boolean(tronAddressHex(process.env.USDT_TRC20_DEPOSIT_ADDRESS)&&/^https:\/\//i.test(process.env.TRON_SOLIDITY_API_URL||'')),settlement:'on_chain'},
   {id:'usdt_bep20',label:'USDT (BEP-20)',currency:'USD',network:'BSC',enabled:Boolean(process.env.USDT_BEP20_DEPOSIT_ADDRESS&&process.env.USDT_BEP20_RPC_URL&&process.env.USDT_BEP20_CONTRACT_ADDRESS),settlement:'on_chain'},
   {id:'usdc_solana',label:'USDC (Solana)',currency:'USD',network:'Solana',enabled:Boolean(process.env.USDC_SOLANA_DEPOSIT_ADDRESS&&process.env.USDC_SOLANA_RPC_URL&&process.env.USDC_SOLANA_MINT_ADDRESS),settlement:'on_chain'},
