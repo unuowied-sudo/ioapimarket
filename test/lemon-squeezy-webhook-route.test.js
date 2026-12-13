@@ -41,3 +41,28 @@ test('signed non-order events are retained for manual review and never credited 
  assert.match(other,/manual_review/);
  assert.doesNotMatch(other,/postBalancedTransaction/);
 });
+
+test('refund, subscription-refund and dispute events create persistent wallet holds',()=>{
+ assert.match(route,/order_refunded','subscription_payment_refunded','dispute_created','dispute_resolved/);
+ assert.match(route,/attributes\?\.order_id/);
+ assert.match(route,/pg_advisory_xact_lock\(hashtext\(\$1\),hashtext\(\$2\)\)/);
+ assert.match(route,/INSERT INTO marketplace_wallet_payment_holds/);
+ assert.match(route,/ON CONFLICT\(provider,external_event_id\) DO NOTHING/);
+});
+
+test('Lemon Squeezy exception webhook rejects replay of an event ID with altered payload',()=>{
+ assert.match(route,/webhookInsert\.rowCount/);
+ assert.match(route,/priorWebhook\.event_type!==eventName/);
+ assert.match(route,/timingSafeEqual\(incoming,stored\)/);
+});
+
+test('wallet purchase and metered MCP calls reject active payment holds under the same lock',()=>{
+ const purchase=server.slice(server.indexOf("app.post('/api/v1/customers/orders'"),server.indexOf("app.get('/api/v1/customers/orders'"));
+ const mcpStart=server.indexOf("app.post('/mcp/v1'");
+ const mcpEnd=server.indexOf("app.post('/api/v1/mcp/connections'",mcpStart);
+ const mcp=server.slice(mcpStart,mcpEnd);
+ assert.match(purchase,/marketplace_wallet_payment_holds WHERE customer_id=\$1 AND currency=\$2 AND status='active'/);
+ assert.match(purchase,/reply\.code\(423\)/);
+ assert.match(mcp,/marketplace_wallet_payment_holds WHERE customer_id=\$1 AND currency=\$2 AND status='active'/);
+ assert.match(mcp,/code:-32007/);
+});
