@@ -62,3 +62,37 @@ test('payout request availability excludes pending requests and never goes negat
  assert.equal(calculatePayoutRequestAvailability('100000','125000'),0n);
  assert.throws(()=>calculatePayoutRequestAvailability('-1','0'),/cannot be negative/);
 });
+
+
+test('ledger idempotency rejects a key reused for different postings',async()=>{
+ const client={query:async(sql)=>{
+  if(sql.includes('INSERT INTO marketplace_ledger_transactions'))return {rows:[]};
+  if(sql.includes('SELECT id,source,description'))return {rows:[{id:'ledger-existing',source:'manual_adjustment',description:'original'}]};
+  if(sql.includes('SELECT account_id,debit_minor'))return {rows:[
+   {account_id:'a',debit:'100',credit:'0'},
+   {account_id:'b',debit:'0',credit:'100'}
+  ]};
+  throw new Error('Unexpected query: '+sql);
+ }};
+ await assert.rejects(()=>postBalancedTransaction(client,{
+  idempotencyKey:'same-key',source:'manual_adjustment',description:'changed',
+  postings:[{accountId:'a',debit:100},{accountId:'b',credit:100}]
+ }),/already used for a different ledger transaction/);
+});
+
+test('ledger idempotency accepts an exact replay only',async()=>{
+ const client={query:async(sql)=>{
+  if(sql.includes('INSERT INTO marketplace_ledger_transactions'))return {rows:[]};
+  if(sql.includes('SELECT id,source,description'))return {rows:[{id:'ledger-existing',source:'manual_adjustment',description:'original'}]};
+  if(sql.includes('SELECT account_id,debit_minor'))return {rows:[
+   {account_id:'b',debit:'0',credit:'100'},
+   {account_id:'a',debit:'100',credit:'0'}
+  ]};
+  throw new Error('Unexpected query: '+sql);
+ }};
+ const result=await postBalancedTransaction(client,{
+  idempotencyKey:'same-key',source:'manual_adjustment',description:'original',
+  postings:[{accountId:'a',debit:100},{accountId:'b',credit:100}]
+ });
+ assert.deepEqual(result,{id:'ledger-existing',duplicate:true});
+});
