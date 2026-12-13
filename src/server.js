@@ -23,7 +23,7 @@ import { scoreCommunityFit, validateResearchUrl } from './marketing/research.js'
 import { calculatePerformance, validateMetricInput } from './analytics/performance.js';
 import { verifyBridgeSignature, validateTelegramBridgeEvent, payloadHash } from './integrations/telegram-bridge.js';
 import { validateClaimRequest, validatePublishResult, deriveClaimToken } from './integrations/telegram-dispatch.js';
-import { openApiTools, callOpenApiTool, validateOpenApiToolArgs } from './marketplace/buyer-mcp.js';
+import { openApiTools, callOpenApiTool, validateBuyerToolArgs } from './marketplace/buyer-mcp.js';
 import { encryptBankAccount, bankAccountFingerprint, ensureBillingAccount, postBalancedTransaction, getBillingBalance, buildUsageLedgerPostings, calculatePayoutRequestAvailability, verifyXenditCallbackToken, validateXenditPaymentSessionEvent } from './marketplace/billing.js';
 import { createPayPalOrder, capturePayPalOrder, verifyBep20Payment, verifySolanaPayment, uniqueStablecoinAmount } from './marketplace/alternative-payments.js';
 import { calculateRevenueSplit, subscriptionExpiry, decideUsageCharge } from './marketplace/purchases.js';
@@ -544,7 +544,7 @@ app.post('/mcp/v1',async(req,reply)=>{
   const tools=await buyerTools(key.customer_id,req),tool=tools.find(item=>item.name===name);
   const safeArgs=validateToolRequest(name,args);
   if(!safeArgs.ok)return {jsonrpc:'2.0',id,error:{code:-32602,message:safeArgs.error}};
-  if(tool){const valid=validateOpenApiToolArgs(tool,args);if(!valid.ok)return {jsonrpc:'2.0',id,error:{code:-32602,message:valid.error}};}
+  if(tool){const valid=validateBuyerToolArgs(tool,args);if(!valid.ok)return {jsonrpc:'2.0',id,error:{code:-32602,message:valid.error}};}
   if(!tool)return {jsonrpc:'2.0',id,error:{code:-32602,message:'Tool is unavailable or not purchased'}};
   const listingForLimits=tool.listing|| (await getBuyerEntitledListings(key.customer_id)).find(item=>item.id===tool.listingId);
   const limit=Number(listingForLimits?.rate_limit_per_minute||60);
