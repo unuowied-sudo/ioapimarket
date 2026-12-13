@@ -281,6 +281,7 @@ app.post('/api/v1/customers/orders',{schema:{body:{type:'object',additionalPrope
   await client.query("INSERT INTO marketplace_orders(id,customer_id,status,currency,total_minor,provider,provider_reference,idempotency_key,request_hash,paid_at) VALUES($1,$2,'paid',$3,$4,$5,$6,$7,$8,now())",[orderId,customer.id,pricing.currency,amount.toString(),provider,providerReference,req.body.idempotencyKey,requestHash]);
   const item=(await client.query("INSERT INTO marketplace_order_items(order_id,listing_id,quantity,pricing_model,billing_interval,unit_amount_minor,platform_fee_minor,developer_earning_minor,currency,plan_id,plan_tier,charge_model,included_calls,max_calls,overage_enabled,overage_price_minor,per_call_price_minor) VALUES($1,$2,1,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id",[orderId,listing.id,pricing.model,pricing.billing_interval||null,amount.toString(),split.platformFeeMinor,split.developerEarningMinor,pricing.currency,pricing.plan_id||null,pricing.plan_tier||null,pricing.charge_model||null,Number(pricing.included_calls||0),pricing.max_calls,Boolean(pricing.overage_enabled),String(pricing.overage_price_minor||0),String(pricing.price_per_call_minor||0)])).rows[0];
   if(amount>0){
+   if(BigInt(split.platformFeeMinor)>0n)await client.query("SELECT pg_advisory_xact_lock(hashtext('owner-commission-allocation'),hashtext($1))",[pricing.currency]);
    const walletId=await ensureBillingAccount(client,{type:'buyer_wallet',ownerRef:customer.id,currency:pricing.currency,normalBalance:'credit'});
    const sellerId=await ensureBillingAccount(client,{type:'seller_payable',ownerRef:listing.developer_id,currency:pricing.currency,normalBalance:'credit'});
    const platformId=await ensureBillingAccount(client,{type:'platform_revenue',currency:pricing.currency,normalBalance:'credit'});
@@ -581,7 +582,9 @@ app.post('/mcp/v1',async(req,reply)=>{
    const charge=BigInt(usageDecision.chargeMinor);
    usageId=randomUUID();
    if(charge>0n){
-    const currency=ent.currency||'IDR',walletId=await ensureBillingAccount(reservation,{type:'buyer_wallet',ownerRef:key.customer_id,currency,normalBalance:'credit'});
+    const currency=ent.currency||'IDR';
+    await reservation.query("SELECT pg_advisory_xact_lock(hashtext('owner-commission-allocation'),hashtext($1))",[currency]);
+    const walletId=await ensureBillingAccount(reservation,{type:'buyer_wallet',ownerRef:key.customer_id,currency,normalBalance:'credit'});
     const sellerId=await ensureBillingAccount(reservation,{type:'seller_payable',ownerRef:ent.developer_id,currency,normalBalance:'credit'});
     const platformId=await ensureBillingAccount(reservation,{type:'platform_revenue',currency,normalBalance:'credit'});
     await reservation.query('SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))',[key.customer_id,currency]);
@@ -1610,6 +1613,8 @@ app.post('/api/v1/admin/finance/owner-commission-reconciliation',{schema:{body:{
  const client=await pool.connect();
  try{
   await client.query('BEGIN');
+  const commissionCurrencies=(await client.query("SELECT currency FROM marketplace_billing_accounts WHERE account_type='platform_revenue' UNION SELECT 'IDR'::text UNION SELECT 'USD'::text ORDER BY currency")).rows;
+  for(const item of commissionCurrencies)await client.query("SELECT pg_advisory_xact_lock(hashtext('owner-commission-allocation'),hashtext($1))",[item.currency]);
   const owners=(await client.query("SELECT id FROM admin_users WHERE role='owner' ORDER BY id FOR UPDATE")).rows;
   if(owners.length!==1){await client.query('ROLLBACK');return reply.code(409).send({error:'Exactly one owner account is required for commission reconciliation',ownerCount:owners.length});}
   const ownerId=owners[0].id;
