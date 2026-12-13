@@ -60,3 +60,10 @@ test('Lemon Squeezy rejects an order when test/live mode evidence is missing',()
  delete payload.data.attributes.first_order_item.test_mode;
  assert.equal(validateLemonSqueezyWalletOrder(payload,{storeId:base.storeId,variantId:base.variantId,amountMinor:base.amountMinor,intentId:base.intentId,testMode:true}).reason,'test_mode_mismatch');
 });
+
+test('Lemon Squeezy checkout uses the exact stored intent expiry and rejects stale expiry',()=>{
+ const expiresAt=new Date(Date.now()+60000).toISOString();
+ const payload=buildLemonSqueezyCheckoutPayload({...base,expiresAt});
+ assert.equal(payload.data.attributes.expires_at,expiresAt);
+ assert.throws(()=>buildLemonSqueezyCheckoutPayload({...base,expiresAt:new Date(Date.now()-1000).toISOString()}),/expiry must be in the future/);
+});
