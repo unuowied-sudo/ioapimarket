@@ -119,14 +119,15 @@
     }
     async function loadPayoutDestinationQueue(){
       if(currentUser?.role!=='admin')return;
-      const result=await api('/api/v1/admin/payout-destinations?status=pending&beneficiaryType=owner');
+      const result=await api('/api/v1/admin/payout-destinations?status=pending');
       const items=result.items||[];
-      $('payout-destination-review-items').innerHTML=items.filter(x=>['paypal','crypto'].includes(x.destination_kind)).map(item=>{
-        const isPaypal=item.destination_kind==='paypal';
-        const proof=isPaypal?'<label>PayPal ownership evidence reference (required)</label><input maxlength="500" data-destination-proof="'+esc(item.id)+'" placeholder="External verification record / evidence URL">':'<p class="muted small">Wallet signature proof: '+(item.ownership_proof_verified_at?'verified':'missing')+'</p>';
-        const canVerify=isPaypal||item.ownership_proof_method==='wallet_signature'&&item.ownership_proof_verified_at;
-        return '<article class="item"><div class="row"><strong>'+esc(item.provider)+' · '+esc(item.payout_identifier_masked||'masked destination')+'</strong>'+statusPill(item.status)+'</div><p class="muted small">'+esc(item.beneficiary_name||'Owner')+' · '+esc(item.payout_asset||'USD')+' · '+esc(item.payout_network||'PayPal')+'</p>'+proof+'<label>Review note</label><input maxlength="500" data-destination-note="'+esc(item.id)+'" placeholder="Independent verification notes"><div class="actions">'+(canVerify?'<button data-destination-review="verified" data-id="'+esc(item.id)+'">Verify destination</button>':'<button disabled>Wallet proof required</button>')+'<button class="danger" data-destination-review="disabled" data-id="'+esc(item.id)+'">Disable</button></div></article>';
-      }).join('')||'<p class="muted small">No pending owner PayPal / crypto destinations.</p>';
+      $('payout-destination-review-items').innerHTML=items.filter(x=>(x.beneficiary_type==='owner'&&['paypal','crypto'].includes(x.destination_kind))||(x.beneficiary_type==='developer'&&x.destination_kind==='bank')).map(item=>{
+        const isPaypal=item.destination_kind==='paypal',isCrypto=item.destination_kind==='crypto',isSellerBank=item.beneficiary_type==='developer'&&item.destination_kind==='bank';
+        const proof=isPaypal?'<label>PayPal ownership evidence reference (required)</label><input maxlength="500" data-destination-proof="'+esc(item.id)+'" placeholder="External verification record / evidence URL">':isCrypto?'<p class="muted small">Wallet signature proof: '+(item.ownership_proof_verified_at?'verified':'missing')+'</p>':'<p class="muted small">Seller bank destination · '+esc(item.bank_code||'')+' · '+esc(item.account_name||'')+' · •••• '+esc(item.account_last4||'')+'</p>';
+        const canVerify=isPaypal||isCrypto&&item.ownership_proof_method==='wallet_signature'&&item.ownership_proof_verified_at||isSellerBank;
+        const beneficiaryLabel=item.beneficiary_type==='developer'?'Seller':'Owner';
+        return '<article class="item"><div class="row"><strong>'+esc(item.provider)+' · '+esc(item.payout_identifier_masked||item.account_last4&&('•••• '+item.account_last4)||'masked destination')+'</strong>'+statusPill(item.status)+'</div><p class="muted small">'+esc(beneficiaryLabel)+' · '+esc(item.beneficiary_name||beneficiaryLabel)+' · '+esc(item.payout_asset||item.payout_currency||'USD')+' · '+esc(item.payout_network||item.destination_kind)+'</p>'+proof+'<label>Review note</label><input maxlength="500" data-destination-note="'+esc(item.id)+'" placeholder="Independent verification notes"><div class="actions">'+(canVerify?'<button data-destination-review="verified" data-id="'+esc(item.id)+'">Verify destination</button>':'<button disabled>Wallet proof required</button>')+'<button class="danger" data-destination-review="disabled" data-id="'+esc(item.id)+'">Disable</button></div></article>';
+      }).join('')||'<p class="muted small">No pending owner alternative-rail or seller bank destinations.</p>';
     }
     function renderPayoutQueue(items) {
       const amount = item => new Intl.NumberFormat('id-ID',{style:'currency',currency:item.currency||'IDR',maximumFractionDigits:item.currency==='IDR'?0:2}).format(Number(item.amount_minor||0)/(item.currency==='IDR'?1:100));
