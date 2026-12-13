@@ -9,7 +9,7 @@ WHERE j.usage_id=u.id AND u.entitlement_id IS NULL;
 -- covered the call timestamp. Ambiguous histories remain NULL and fail closed
 -- during quota restoration rather than decrementing the wrong subscription.
 WITH candidates AS (
- SELECT u.id AS usage_id,MIN(e.id) AS entitlement_id
+ SELECT u.id AS usage_id,(ARRAY_AGG(e.id))[1] AS entitlement_id
  FROM marketplace_buyer_tool_usage u
  JOIN api_purchase_entitlements e
   ON e.customer_id=u.customer_id
