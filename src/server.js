@@ -1957,7 +1957,7 @@ app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additio
   }
   const clearingId=await ensureBillingAccount(client,{type:'payout_clearing',currency:payout.currency,normalBalance:'credit'});
   if(req.body.status==='paid'){
-   const cashId=await ensureBillingAccount(client,{type:'psp_clearing',currency:payout.currency,normalBalance:'debit'});
+   const cashId=await ensureBillingAccount(client,{type:'psp_clearing',ownerRef:providerClearingOwnerRef(payout.payout_provider),currency:payout.currency,normalBalance:'debit'});
    await postBalancedTransaction(client,{idempotencyKey:'payout-paid:'+payout.id,source:payout.beneficiary_type==='owner'?'owner_payout':'seller_payout',description:'Payout settled '+payout.id,metadata:{providerReference:settlementReference,payoutAsset:payout.payout_asset||null,payoutNetwork:payout.payout_network||null,transactionHash:verifiedTxHash},createdBy:req.user.id,postings:[{accountId:clearingId,debit:payout.amount_minor},{accountId:cashId,credit:payout.amount_minor}]});
    await client.query("UPDATE marketplace_payout_requests SET status='paid',provider_reference=$1,payout_transaction_hash=$2,payout_transaction_verified_at=CASE WHEN $2 IS NOT NULL THEN now() ELSE NULL END,settlement_evidence_reference=$3,settled_by=$4,processed_at=now() WHERE id=$5",[settlementReference,verifiedTxHash,req.body.evidenceReference,req.user.id,payout.id]);
   }else{
