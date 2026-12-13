@@ -1,4 +1,4 @@
-import { createPinnedFetch } from '../mcp/policy.js';
+import { createPinnedFetch, validateRemoteEndpoint } from '../mcp/policy.js';
 
 const HTTP_METHODS = new Set(['get','post','put','patch','delete']);
 const safeName = value => String(value).replace(/[^a-zA-Z0-9_.-]/g,'_').slice(0,96);
@@ -128,8 +128,9 @@ export function validateBuyerToolArgs(tool,args={}) {
 }
 
 export async function callOpenApiTool(listing, tool, args = {}) {
-  const pinned = await createPinnedFetch(listing.base_url, process.env.MARKETPLACE_UPSTREAM_ALLOWED_HOSTS || '');
-  const safeBase = pinned.url;
+  const endpoint = validateRemoteEndpoint(listing.base_url, process.env.MARKETPLACE_UPSTREAM_ALLOWED_HOSTS || '');
+  if (!endpoint.ok) throw new Error(endpoint.error);
+  const safeBase = endpoint.url;
   const path = tool.path.replace(/\{([^}]+)\}/g, (_, key) => {
     const value = args[key];
     if (value === undefined || value === null) throw new Error('Missing path parameter: ' + key);
@@ -155,6 +156,7 @@ export async function callOpenApiTool(listing, tool, args = {}) {
     if (!secret) throw new Error('Seller upstream credential is not configured');
     headers.set('Authorization','Bearer ' + secret);
   }
+  const pinned = await createPinnedFetch(listing.base_url, process.env.MARKETPLACE_UPSTREAM_ALLOWED_HOSTS || '');
   try {
     const response = await pinned.fetch(url, {
       method:tool.method, headers, body:['GET','HEAD'].includes(tool.method)?undefined:body,
