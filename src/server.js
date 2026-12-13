@@ -1547,7 +1547,7 @@ app.post('/api/v1/owner/payouts',{schema:{body:{type:'object',additionalProperti
    await client.query('COMMIT');return reply.code(200).send({...prior,replayed:true});
   }
   if(profile.payout_kyc_status!=='verified'||profile.merchant_verification_status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'PT Perorangan merchant KYC is not verified'});}
-  const destination=(await client.query("SELECT id FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='owner' AND beneficiary_id=$2 AND status='verified' FOR UPDATE",[req.body.destinationId,req.user.id])).rows[0];
+  const destination=(await client.query("SELECT id FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='owner' AND beneficiary_id=$2 AND destination_kind='bank' AND payout_currency='IDR' AND provider IN ('bank_transfer','wise_business') AND status='verified' FOR UPDATE",[req.body.destinationId,req.user.id])).rows[0];
   if(!destination){await client.query('ROLLBACK');return reply.code(400).send({error:'Verified owner bank destination required'});}
   const balance=BigInt(await getBillingBalance(client,{type:'owner_payable',ownerRef:req.user.id,currency:'IDR'}));
   const pending=(await client.query("SELECT COALESCE(sum(amount_minor),0)::text AS amount FROM marketplace_payout_requests WHERE beneficiary_type='owner' AND beneficiary_id=$1 AND currency='IDR' AND status='requested'",[req.user.id])).rows[0];
@@ -1753,7 +1753,7 @@ app.post('/api/v1/admin/payouts/:id/review',{schema:{body:{type:'object',additio
     if(!profile||profile.entity_type!=='perseroan_perorangan'||profile.payout_kyc_status!=='verified'||profile.merchant_verification_status!=='verified'){
      await client.query('ROLLBACK');return reply.code(409).send({error:'Owner merchant KYC must remain verified at payout approval'});
     }
-    const destination=(await client.query("SELECT id FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='owner' AND beneficiary_id=$2 AND status='verified' FOR UPDATE",[payout.destination_id,payout.beneficiary_id])).rows[0];
+    const destination=(await client.query("SELECT id FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='owner' AND beneficiary_id=$2 AND destination_kind='bank' AND payout_currency='IDR' AND provider IN ('bank_transfer','wise_business') AND status='verified' FOR UPDATE",[payout.destination_id,payout.beneficiary_id])).rows[0];
     if(!destination){
      await client.query('ROLLBACK');return reply.code(409).send({error:'Payout destination is no longer verified'});
     }
@@ -1797,7 +1797,7 @@ app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additio
    if(payout.beneficiary_type==='owner'){
     const profile=(await client.query("SELECT entity_type,payout_kyc_status,merchant_verification_status FROM marketplace_owner_profiles WHERE owner_user_id=$1 FOR UPDATE",[payout.beneficiary_id])).rows[0];
     if(!profile||profile.entity_type!=='perseroan_perorangan'||profile.payout_kyc_status!=='verified'||profile.merchant_verification_status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Owner merchant KYC must remain verified at payout settlement'});}
-    const destination=(await client.query("SELECT id FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='owner' AND beneficiary_id=$2 AND status='verified' FOR UPDATE",[payout.destination_id,payout.beneficiary_id])).rows[0];
+    const destination=(await client.query("SELECT id FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='owner' AND beneficiary_id=$2 AND destination_kind='bank' AND payout_currency='IDR' AND provider IN ('bank_transfer','wise_business') AND status='verified' FOR UPDATE",[payout.destination_id,payout.beneficiary_id])).rows[0];
     if(!destination){await client.query('ROLLBACK');return reply.code(409).send({error:'Owner payout destination is no longer verified'});}
    }else if(payout.beneficiary_type==='developer'){
     const profile=(await client.query("SELECT id,verification_status FROM developer_profiles WHERE id=$1 FOR UPDATE",[payout.beneficiary_id])).rows[0];
