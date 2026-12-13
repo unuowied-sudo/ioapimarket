@@ -345,7 +345,9 @@ app.get('/api/v1/customers/wallet',async(req,reply)=>{
  const customer=await getMarketplaceCustomer(req);if(!customer)return reply.code(401).send({error:'Customer authentication required'});
  const balance=await getBillingBalance(pool,{type:'buyer_wallet',ownerRef:customer.id,currency:'IDR'});
  const usdBalance=await getBillingBalance(pool,{type:'buyer_wallet',ownerRef:customer.id,currency:'USD'});
- const topups=(await pool.query("SELECT id,amount_minor,currency,status,provider_reference,checkout_url,expires_at,paid_at,created_at FROM marketplace_payment_intents WHERE customer_id=$1 ORDER BY created_at DESC LIMIT 50",[customer.id])).rows;
+ const legacyTopups=(await pool.query("SELECT id,amount_minor,currency,status,provider_reference,checkout_url,expires_at,paid_at,created_at FROM marketplace_payment_intents WHERE customer_id=$1 ORDER BY created_at DESC LIMIT 50",[customer.id])).rows;
+ const alternativeTopups=(await pool.query("SELECT id,payment_method,amount_minor,wallet_currency AS currency,asset_code,asset_amount,deposit_address,network,transaction_reference,status,provider_reference,checkout_url,expires_at,paid_at,created_at FROM marketplace_alt_payment_intents WHERE customer_id=$1 ORDER BY created_at DESC LIMIT 50",[customer.id])).rows;
+ const topups=[...legacyTopups,...alternativeTopups].sort((a,b)=>new Date(b.created_at)-new Date(a.created_at)).slice(0,50);
  return {availableBalanceMinor:balance,currency:'IDR',balances:{IDR:balance,USD:usdBalance},topups};
 });
 app.get('/api/v1/customers/wallet/payment-methods',async(req,reply)=>{
