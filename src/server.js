@@ -1868,8 +1868,37 @@ app.post('/api/v1/admin/payouts/:id/review',{schema:{body:{type:'object',additio
   await client.query('COMMIT');return {id:payout.id,status:req.body.decision==='approve'?'approved':'cancelled'};
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
+async function verifyOwnerCryptoPayoutOnChain(payoutId,transactionHash,adminId){
+ const payout=(await pool.query("SELECT p.id,p.beneficiary_type,p.beneficiary_id,p.destination_id,p.amount_minor,p.currency,p.payout_asset,p.payout_network,p.payout_amount_units,p.status,p.reviewed_by,d.provider,d.destination_kind,d.payout_currency,d.payout_asset AS destination_asset,d.payout_network AS destination_network,d.payout_identifier_ciphertext,d.status AS destination_status,d.ownership_proof_method,d.ownership_proof_verified_at,op.entity_type,op.payout_kyc_status,op.merchant_verification_status FROM marketplace_payout_requests p JOIN marketplace_payout_destinations d ON d.id=p.destination_id LEFT JOIN marketplace_owner_profiles op ON p.beneficiary_type='owner' AND op.owner_user_id=p.beneficiary_id WHERE p.id=$1",[payoutId])).rows[0];
+ if(!payout)return {ok:false,status:404,error:'Payout request not found'};
+ if(!payout.payout_asset)return {ok:false,status:400,error:'Blockchain transaction hashes are accepted only for crypto payouts'};
+ if(payout.status!=='approved'||payout.beneficiary_type!=='owner'||payout.currency!=='USD'||payout.destination_kind!=='crypto'||payout.destination_status!=='verified')return {ok:false,status:409,error:'Approved owner crypto payout and verified destination are required'};
+ if(payout.reviewed_by===adminId)return {ok:false,status:403,error:'A different administrator must settle a payout approved by another administrator'};
+ if(payout.entity_type!=='perseroan_perorangan'||payout.payout_kyc_status!=='verified'||payout.merchant_verification_status!=='verified')return {ok:false,status:409,error:'Owner merchant KYC must remain verified at payout settlement'};
+ const rails={usdt_trc20:{asset:'USDT',network:'TRC20',decimals:6},usdt_bep20:{asset:'USDT',network:'BEP20',decimals:18},usdc_solana:{asset:'USDC',network:'SOLANA',decimals:6}};
+ const rail=rails[payout.provider];
+ if(!rail||payout.payout_currency!=='USD'||payout.destination_asset!==rail.asset||payout.destination_network!==rail.network||payout.payout_asset!==rail.asset||payout.payout_network!==rail.network||payout.ownership_proof_method!=='wallet_signature'||!payout.ownership_proof_verified_at||!payout.payout_amount_units||String(payout.payout_amount_units)!==amountMinorToTokenUnits(Number(payout.amount_minor),rail.decimals))return {ok:false,status:409,error:'Crypto payout rail, token amount or wallet ownership proof is invalid'};
+ const recipient=decryptPayoutIdentifier(payout.payout_identifier_ciphertext),expectedUnits=String(payout.payout_amount_units);
+ let verification;
+ try{
+  if(payout.provider==='usdt_bep20'){
+   if(!/^0x[0-9a-f]{40}$/i.test(process.env.BEP20_PAYOUT_TREASURY_ADDRESS||''))throw new Error('BEP20 payout treasury address is not configured');
+   verification=await verifyBep20Payment(transactionHash,{rpcUrl:process.env.BEP20_RPC_URL,contractAddress:'0x55d398326f99059fF775485246999027B3197955',recipientAddress:recipient,senderAddress:process.env.BEP20_PAYOUT_TREASURY_ADDRESS,expectedUnits});
+  }else if(payout.provider==='usdt_trc20'){
+   if(!process.env.TRON_PAYOUT_TREASURY_ADDRESS||!/^https:\/\//i.test(process.env.TRON_SOLIDITY_API_URL||''))throw new Error('TRON mainnet payout treasury and solidified API must be configured');
+   verification=await verifyTrc20Payment(transactionHash,{apiUrl:process.env.TRON_SOLIDITY_API_URL,contractAddress:'TXLAQ63Xg1NAzckPwKHvzw7CSEmLMEqcdj',recipientAddress:recipient,senderAddress:process.env.TRON_PAYOUT_TREASURY_ADDRESS,expectedUnits});
+  }else{
+   if(!process.env.SOLANA_PAYOUT_TREASURY_OWNER||!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(process.env.SOLANA_PAYOUT_TREASURY_OWNER))throw new Error('Solana mainnet payout treasury owner is not configured');
+   verification=await verifySolanaPayment(transactionHash,{rpcUrl:process.env.SOLANA_RPC_URL,mintAddress:'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',recipientOwner:recipient,senderOwner:process.env.SOLANA_PAYOUT_TREASURY_OWNER,expectedUnits});
+  }
+ }catch(error){return {ok:false,status:503,error:'Blockchain payout verification is unavailable; configure the correct mainnet RPC and treasury addresses'};}
+ if(!verification?.verified)return {ok:false,status:409,error:'Blockchain transaction does not prove the exact outgoing payout',reason:verification?.reason||'verification_failed'};
+ return {ok:true,transactionHash};
+}
 app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additionalProperties:false,required:['status','evidenceReference'],properties:{status:{type:'string',enum:['paid','failed']},providerReference:{type:'string',minLength:3,maxLength:200},transactionHash:{type:'string',minLength:32,maxLength:120},evidenceReference:{type:'string',minLength:8,maxLength:500},failureCode:{type:'string',minLength:3,maxLength:80}}}}},async(req,reply)=>{
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
+ let preverifiedTxHash=null;
+ if(req.body.status==='paid'&&req.body.transactionHash){const checked=await verifyOwnerCryptoPayoutOnChain(req.params.id,req.body.transactionHash,req.user.id);if(!checked.ok)return reply.code(checked.status).send({error:checked.error,reason:checked.reason});preverifiedTxHash=checked.transactionHash;}
  const client=await pool.connect();
  try{
   await client.query('BEGIN');
@@ -1894,23 +1923,8 @@ app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additio
      const rails={usdt_trc20:{asset:'USDT',network:'TRC20',decimals:6},usdt_bep20:{asset:'USDT',network:'BEP20',decimals:18},usdc_solana:{asset:'USDC',network:'SOLANA',decimals:6}};
      const rail=rails[destination.provider];
      if(!rail||destination.payout_asset!==rail.asset||destination.payout_network!==rail.network||payout.payout_asset!==rail.asset||payout.payout_network!==rail.network||destination.payout_currency!=='USD'||destination.ownership_proof_method!=='wallet_signature'||!destination.ownership_proof_verified_at||!payout.payout_amount_units||String(payout.payout_amount_units)!==amountMinorToTokenUnits(Number(payout.amount_minor),rail.decimals)){await client.query('ROLLBACK');return reply.code(409).send({error:'Crypto payout rail or wallet ownership proof is invalid'});}
-     if(!req.body.transactionHash){await client.query('ROLLBACK');return reply.code(400).send({error:'Blockchain transaction hash / signature is required'});}
-     const recipient=decryptPayoutIdentifier(destination.payout_identifier_ciphertext),expectedUnits=String(payout.payout_amount_units);
-     let verification;
-     try{
-      if(destination.provider==='usdt_bep20'){
-       if(!/^0x[0-9a-f]{40}$/i.test(process.env.BEP20_PAYOUT_TREASURY_ADDRESS||''))throw new Error('BEP20 payout treasury address is not configured');
-       verification=await verifyBep20Payment(req.body.transactionHash,{rpcUrl:process.env.BEP20_RPC_URL,contractAddress:'0x55d398326f99059fF775485246999027B3197955',recipientAddress:recipient,senderAddress:process.env.BEP20_PAYOUT_TREASURY_ADDRESS,expectedUnits});
-      }else if(destination.provider==='usdt_trc20'){
-       if(!process.env.TRON_PAYOUT_TREASURY_ADDRESS||!/^https:\/\//i.test(process.env.TRON_SOLIDITY_API_URL||''))throw new Error('TRON mainnet payout treasury and solidified API must be configured');
-       verification=await verifyTrc20Payment(req.body.transactionHash,{apiUrl:process.env.TRON_SOLIDITY_API_URL,contractAddress:'TXLAQ63Xg1NAzckPwKHvzw7CSEmLMEqcdj',recipientAddress:recipient,senderAddress:process.env.TRON_PAYOUT_TREASURY_ADDRESS,expectedUnits});
-      }else{
-       if(!process.env.SOLANA_PAYOUT_TREASURY_OWNER||!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(process.env.SOLANA_PAYOUT_TREASURY_OWNER))throw new Error('Solana mainnet payout treasury owner is not configured');
-       verification=await verifySolanaPayment(req.body.transactionHash,{rpcUrl:process.env.SOLANA_RPC_URL,mintAddress:'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',recipientOwner:recipient,senderOwner:process.env.SOLANA_PAYOUT_TREASURY_OWNER,expectedUnits});
-      }
-     }catch(error){await client.query('ROLLBACK');req.log.error({err:error,provider:destination.provider},'Crypto payout verification provider error');return reply.code(503).send({error:'Blockchain payout verification is unavailable; configure the correct mainnet RPC and treasury addresses'});}
-     if(!verification?.verified){await client.query('ROLLBACK');return reply.code(409).send({error:'Blockchain transaction does not prove the exact outgoing payout',reason:verification?.reason||'verification_failed'});}
-     verifiedTxHash=req.body.transactionHash;settlementReference=req.body.transactionHash;
+     if(!req.body.transactionHash||!preverifiedTxHash){await client.query('ROLLBACK');return reply.code(400).send({error:'A verified outgoing blockchain transaction hash / signature is required'});}
+     verifiedTxHash=preverifiedTxHash;settlementReference=preverifiedTxHash;
     }else{await client.query('ROLLBACK');return reply.code(409).send({error:'Owner payout currency does not match the selected destination rail'});}
    }else if(payout.beneficiary_type==='developer'){
     const profile=(await client.query("SELECT id,verification_status FROM developer_profiles WHERE id=$1 FOR UPDATE",[payout.beneficiary_id])).rows[0];
