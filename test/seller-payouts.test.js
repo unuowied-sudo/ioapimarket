@@ -99,3 +99,11 @@ test('paid payout settlement revalidates owner and seller identity plus verified
  assert.match(settle,/beneficiary_type='developer' AND beneficiary_id=\$2 AND status='verified' FOR UPDATE/);
  assert.match(settle,/Unsupported payout beneficiary type/);
 });
+
+
+test('seller payout request locks its verified destination against concurrent disable or re-verification',()=>{
+  const requestStart=routes.indexOf("app.post('/api/v1/publisher/payouts'");
+  const requestEnd=routes.indexOf("app.post('/api/v1/admin/owner-profiles",requestStart);
+  const request=routes.slice(requestStart,requestEnd);
+  assert.match(request,/beneficiary_type='developer' AND beneficiary_id=\$2 AND status='verified' FOR UPDATE/);
+});
