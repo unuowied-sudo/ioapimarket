@@ -20,3 +20,13 @@ test('every metered or unbilled usage record retains the exact entitlement for s
   assert.ok(usageMigration.includes('ADD COLUMN IF NOT EXISTS entitlement_id uuid REFERENCES api_purchase_entitlements(id) ON DELETE RESTRICT'));
   assert.ok(server.includes("duration_ms,entitlement_id) VALUES($1,$2,$3,$4,$5,'pending',0,$6)"));
 });
+
+const usageBackfill = await readFile(new URL('../sql/migrations/041_backfill_marketplace_usage_entitlements.sql', import.meta.url), 'utf8');
+
+test('historical usage entitlement backfill uses authoritative billing links and leaves ambiguous free-call history untouched', () => {
+  assert.match(usageBackfill, /SET entitlement_id=j\\.entitlement_id/);
+  assert.match(usageBackfill, /HAVING COUNT\\(e\\.id\\)=1/);
+  assert.match(usageBackfill, /e\\.granted_at<=u\\.occurred_at/);
+  assert.match(usageBackfill, /e\\.expires_at>u\\.occurred_at/);
+  assert.match(usageBackfill, /NOT EXISTS \\(SELECT 1 FROM marketplace_call_refund_jobs/);
+});
