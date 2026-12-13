@@ -44,7 +44,7 @@ test('a successful payout is not treated as failed when the balance refresh fail
 test('an identical payout retry replays before rechecking mutable KYC status', () => {
   const profile = route.indexOf('const profile=');
   const prior = route.indexOf('const prior=');
-  const kyc = route.indexOf("if(profile.payout_kyc_status!=='verified'");
+  const kyc = route.indexOf("if(profile.entity_type!=='perseroan_perorangan'||profile.payout_kyc_status!=='verified'");
   assert.ok(profile >= 0 && prior > profile && kyc > prior);
 });
 
