@@ -56,3 +56,13 @@ test('admin payout UI exposes claim, release, reveal and settlement only in the 
  assert.match(adminJs,/item\.status==='processing'&&!isExecutionOwner/);
  assert.match(adminJs,/execution_claimed_by/);
 });
+
+test('failed payout settlement requires a specific failure code and reconciliation evidence',()=>{
+ const start=server.indexOf("app.post('/api/v1/admin/payouts/:id/settle'");
+ const end=server.indexOf("app.post('/api/v1/owner/settlement-accounts'",start);
+ const route=server.slice(start,end);
+ assert.match(route,/req\.body\.status==='failed'&&\(!req\.body\.failureCode\|\|req\.body\.failureCode\.trim\(\)\.length<3\)/);
+ assert.match(route,/independently reconciled provider\/bank evidence/);
+ assert.match(route,/failureCode must not contain surrounding whitespace/);
+ assert.match(route,/settlement_evidence_reference=\$2/);
+});
