@@ -423,6 +423,12 @@ html[data-theme="dark"] .portal-login-links{
       <section class="card hidden" id="payout-review-card">
         <div class="row"><strong>Owner & Seller payout review</strong><button id="payout-refresh" class="secondary" type="button">Refresh queue</button></div>
         <p class="muted small">Admin-only. Verify beneficiary, destination and supporting evidence before approval or settlement. Approval and settlement must be performed by different administrators.</p>
+        <div class="item" id="owner-commission-reconciliation">
+          <div class="row"><strong>Historical owner commission</strong><button id="owner-commission-preview" class="secondary" type="button">Preview balances</button></div>
+          <p class="muted small">Preview residual platform commission by currency. Reconciliation transfers only positive residual balances to the single Owner payable ledger; it does not initiate a bank or Wise transfer.</p>
+          <div id="owner-commission-preview-results" class="stack"><p class="muted small">Preview not loaded.</p></div>
+          <button id="owner-commission-reconcile" type="button" disabled>Reconcile historical commission</button>
+        </div>
         <div class="row"><select id="payout-status"><option value="">All statuses</option><option value="requested">Requested</option><option value="approved">Approved</option><option value="paid">Paid</option><option value="failed">Failed</option><option value="cancelled">Cancelled</option></select><select id="payout-beneficiary"><option value="">All beneficiaries</option><option value="owner">Owner</option><option value="developer">Seller</option></select></div>
         <div id="payout-review-items" class="stack"><p class="muted small">Queue not loaded.</p></div>
       </section>
