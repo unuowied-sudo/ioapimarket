@@ -41,9 +41,13 @@ export async function lockBillingAccounts(client,accountIds) {
  await client.query("SELECT id FROM marketplace_billing_accounts WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE",[ids]);
 }
 function stableJson(value) {
- if(Array.isArray(value))return '['+value.map(stableJson).join(',')+']';
- if(value&&typeof value==='object')return '{'+Object.keys(value).sort().map(key=>JSON.stringify(key)+':'+stableJson(value[key])).join(',')+'}';
- return JSON.stringify(value);
+ const normalized=JSON.parse(JSON.stringify(value??{}));
+ const canonical=item=>{
+  if(Array.isArray(item))return '['+item.map(canonical).join(',')+']';
+  if(item&&typeof item==='object')return '{'+Object.keys(item).sort().map(key=>JSON.stringify(key)+':'+canonical(item[key])).join(',')+'}';
+  return JSON.stringify(item);
+ };
+ return canonical(normalized);
 }
 
 export async function postBalancedTransaction(client,{idempotencyKey,source,description,metadata={},createdBy=null,postings}) {
