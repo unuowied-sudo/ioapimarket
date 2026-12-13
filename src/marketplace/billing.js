@@ -1,5 +1,20 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
+export const PROVIDER_CLEARING_OWNER_REFS = Object.freeze({
+ paypal:'00000000-0000-4000-8000-000000000001',
+ lemon_squeezy:'00000000-0000-4000-8000-000000000002',
+ usdt_trc20:'00000000-0000-4000-8000-000000000003',
+ usdt_bep20:'00000000-0000-4000-8000-000000000004',
+ usdc_solana:'00000000-0000-4000-8000-000000000005',
+ wise_transfer:'00000000-0000-4000-8000-000000000006'
+});
+export function providerClearingOwnerRef(provider) {
+ const ownerRef=PROVIDER_CLEARING_OWNER_REFS[String(provider||'')];
+ if(!ownerRef)throw new Error('Unsupported payment provider clearing account');
+ return ownerRef;
+}
+
+
 function encryptionKey() {
   const raw=process.env.MARKETPLACE_PAYOUT_ENCRYPTION_KEY||'';
   const key=Buffer.from(raw,'base64');
