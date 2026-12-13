@@ -471,6 +471,11 @@ app.post('/api/v1/customers/wallet/paypal/capture',{schema:{body:{type:'object',
   await client.query('COMMIT');return {success:true,status:'paid',walletCurrency:'USD',amountMinor:intent.amount_minor};
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
+app.get('/api/v1/admin/wallet-payments',async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
+ const items=(await pool.query("SELECT i.id,i.customer_id,c.email,i.amount_minor,i.wallet_currency,i.provider_reference,i.status,i.created_at,i.expires_at FROM marketplace_alt_payment_intents i JOIN marketplace_customers c ON c.id=i.customer_id WHERE i.payment_method='wise_transfer' AND i.status='awaiting_payment' ORDER BY i.created_at ASC LIMIT 100")).rows;
+ return {items};
+});
 app.post('/api/v1/admin/wallet-payments/:id/confirm',{schema:{body:{type:'object',additionalProperties:false,required:['bankStatementReference'],properties:{bankStatementReference:{type:'string',minLength:3,maxLength:200},note:{type:'string',maxLength:500}}}}},async(req,reply)=>{
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin confirmation required'});
  const client=await pool.connect();
