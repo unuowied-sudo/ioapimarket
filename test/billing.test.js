@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calculatePayoutRequestAvailability, encryptBankAccount, decryptBankAccount, bankAccountFingerprint, postBalancedTransaction, buildUsageLedgerPostings, buildOwnerRevenueAllocationPostings, verifyXenditCallbackToken, validateXenditPaymentSessionEvent } from '../src/marketplace/billing.js';
+import { calculatePayoutRequestAvailability, encryptBankAccount, decryptBankAccount, bankAccountFingerprint, encryptPayoutIdentifier, decryptPayoutIdentifier, payoutIdentifierFingerprint, postBalancedTransaction, buildUsageLedgerPostings, buildOwnerRevenueAllocationPostings, verifyXenditCallbackToken, validateXenditPaymentSessionEvent } from '../src/marketplace/billing.js';
 
 test('encrypts and decrypts a bank account using AES-256-GCM',()=>{
  process.env.MARKETPLACE_PAYOUT_ENCRYPTION_KEY=Buffer.alloc(32,7).toString('base64');
@@ -208,4 +208,16 @@ test('owner commission allocation is balanced and reverses exactly on metered-ca
  assert.deepEqual(reversal.map(p=>[p.accountId,p.debit,p.credit]),[['platform','0','1500'],['owner','1500','0']]);
  assert.throws(()=>buildOwnerRevenueAllocationPostings({platformId:'same',ownerPayableId:'same',amountMinor:'1'}),/Invalid owner revenue allocation/);
  assert.throws(()=>buildOwnerRevenueAllocationPostings({platformId:'platform',ownerPayableId:'owner',amountMinor:'0'}),/Invalid owner revenue allocation/);
+});
+
+test('payout identifiers are encrypted and crypto fingerprints preserve base58 case',()=>{
+ process.env.MARKETPLACE_PAYOUT_ENCRYPTION_KEY=Buffer.alloc(32,9).toString('base64');
+ const address='TAbcdefghijkmnopqrstuvwxyz123456789';
+ const encrypted=encryptPayoutIdentifier(address);
+ assert.notEqual(encrypted,address);
+ assert.equal(decryptPayoutIdentifier(encrypted),address);
+ assert.equal(payoutIdentifierFingerprint(address,{caseSensitive:true}),payoutIdentifierFingerprint(address,{caseSensitive:true}));
+ assert.notEqual(payoutIdentifierFingerprint(address,{caseSensitive:true}),payoutIdentifierFingerprint(address.toLowerCase(),{caseSensitive:true}));
+ assert.equal(payoutIdentifierFingerprint('Owner@Example.com'),payoutIdentifierFingerprint('owner@example.com'));
+ assert.throws(()=>decryptPayoutIdentifier(encrypted.slice(0,-2)+'xx'),/Unsupported state|authentication|Invalid payout/);
 });
