@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 const server = await readFile(new URL('../src/server.js', import.meta.url), 'utf8');
+const billing = await readFile(new URL('../src/marketplace/billing.js', import.meta.url), 'utf8');
 const migration = await readFile(new URL('../sql/migrations/044_retire_xendit_payment_provider.sql', import.meta.url), 'utf8');
 const trc20Migration = await readFile(new URL('../sql/migrations/045_add_trc20_buyer_wallet_rail.sql', import.meta.url), 'utf8');
 
@@ -11,6 +12,7 @@ test('Xendit is not exposed as an active runtime payment provider', () => {
   assert.equal(server.includes('/api/v1/integrations/xendit/payment-sessions'), false);
   assert.equal(server.includes('api.xendit.co'), false);
   assert.doesNotMatch(server, /provider='xendit'/);
+  assert.doesNotMatch(billing, /verifyXenditCallbackToken|validateXenditPaymentSessionEvent/i);
 });
 
 test('retirement preserves history and expires only pending Xendit intents', () => {
