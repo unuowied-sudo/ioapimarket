@@ -2022,7 +2022,7 @@ app.post('/api/v1/admin/settlement-records',{schema:{body:{type:'object',additio
 });
 app.post('/api/v1/admin/settlement-records/:id/reconcile',{schema:{body:{type:'object',additionalProperties:false,required:['bankStatementReference'],properties:{bankStatementReference:{type:'string',minLength:3,maxLength:200},settledAt:{type:'string',format:'date-time'}}}}},async(req,reply)=>{
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin reconciliation required'});
- const bankReference=req.body.bankStatementReference.trim();
+ const bankReference=String(req.body.bankStatementReference||'').trim();
  if(bankReference.length<3)return reply.code(400).send({error:'A non-empty bank statement line reference is required'});
  const client=await pool.connect();
  try{
@@ -2030,14 +2030,26 @@ app.post('/api/v1/admin/settlement-records/:id/reconcile',{schema:{body:{type:'o
   const record=(await client.query("SELECT * FROM marketplace_owner_settlement_records WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
   if(!record||!['reported','in_transit'].includes(record.status)){await client.query('ROLLBACK');return reply.code(409).send({error:'Settlement record is not reconcilable'});}
   await client.query("SELECT pg_advisory_xact_lock(hashtext('owner-settlement'),hashtext($1))",[record.owner_user_id]);
-  const receivableId=await ensureBillingAccount(client,{type:'settlement_receivable',ownerRef:record.owner_user_id,currency:record.currency,normalBalance:'debit'});
+  const account=(await client.query("SELECT id,owner_user_id,provider,settlement_currency,eligibility_status,verification_status FROM marketplace_owner_settlement_accounts WHERE id=$1 FOR UPDATE",[record.settlement_account_id])).rows[0];
+  if(!account||account.owner_user_id!==record.owner_user_id||account.provider!==record.provider||account.settlement_currency!==record.currency||account.eligibility_status!=='eligible'||account.verification_status!=='verified'){
+   await client.query('ROLLBACK');return reply.code(409).send({error:'Provider settlement account must remain eligible, verified and currency-matched'});
+  }
+  const gross=BigInt(record.gross_amount_minor),fee=BigInt(record.fee_amount_minor),net=BigInt(record.net_amount_minor);
+  if(gross<=0n||fee<0n||gross-fee!==net||net<=0n){await client.query('ROLLBACK');return reply.code(409).send({error:'Settlement gross, fee and net amounts are inconsistent'});}
+  const providerRef=providerClearingOwnerRef(record.provider);
+  const clearingId=await ensureBillingAccount(client,{type:'psp_clearing',ownerRef:providerRef,currency:record.currency,normalBalance:'debit'});
   const bankId=await ensureBillingAccount(client,{type:'bank_cash',ownerRef:record.owner_user_id,currency:record.currency,normalBalance:'debit'});
-  const receivable=BigInt(await getBillingBalance(client,{type:'settlement_receivable',ownerRef:record.owner_user_id,currency:record.currency}));
-  if(receivable<BigInt(record.net_amount_minor)){await client.query('ROLLBACK');return reply.code(409).send({error:'Insufficient recorded provider receivable; do not reconcile funds that have not been recognized'});}
-  await postBalancedTransaction(client,{idempotencyKey:'settlement-reconciled:'+record.id,source:'manual_adjustment',description:'Provider payout reconciled to PT bank account',metadata:{provider:record.provider,externalPayoutReference:record.external_payout_reference,bankStatementReference:bankReference},createdBy:req.user.id,postings:[{accountId:bankId,debit:record.net_amount_minor},{accountId:receivableId,credit:record.net_amount_minor}]});
+  const clearingBalance=BigInt(await getBillingBalance(client,{type:'psp_clearing',ownerRef:providerRef,currency:record.currency}));
+  if(clearingBalance<gross){await client.query('ROLLBACK');return reply.code(409).send({error:'Insufficient verified provider clearing balance; do not reconcile funds that have not been received'});}
+  const postings=[{accountId:bankId,debit:net},{accountId:clearingId,credit:gross}];
+  if(fee>0n){
+   const feeId=await ensureBillingAccount(client,{type:'provider_fee_expense',ownerRef:providerRef,currency:record.currency,normalBalance:'debit'});
+   postings.splice(1,0,{accountId:feeId,debit:fee});
+  }
+  await postBalancedTransaction(client,{idempotencyKey:'settlement-reconciled:'+record.id,source:'provider_settlement',description:'Provider settlement reconciled to PT bank account',metadata:{provider:record.provider,externalPayoutReference:record.external_payout_reference,grossAmountMinor:String(gross),feeAmountMinor:String(fee),netAmountMinor:String(net),bankStatementReference:bankReference},createdBy:req.user.id,postings});
   await client.query("UPDATE marketplace_owner_settlement_records SET status='reconciled',bank_statement_reference=$1,settled_at=$2,updated_at=now() WHERE id=$3",[bankReference,req.body.settledAt||new Date().toISOString(),record.id]);
-  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.settlement_reconciled','owner_settlement_record',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({bankStatementReference:bankReference})]);
-  await client.query('COMMIT');return {id:record.id,status:'reconciled'};
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.settlement_reconciled','owner_settlement_record',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({provider:record.provider,grossAmountMinor:String(gross),feeAmountMinor:String(fee),netAmountMinor:String(net),bankStatementReference:bankReference})]);
+  await client.query('COMMIT');return {id:record.id,status:'reconciled',grossAmountMinor:String(gross),feeAmountMinor:String(fee),netAmountMinor:String(net)};
  }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Bank statement reference has already been used for another settlement'});throw error;}finally{client.release();}
 });
 app.post('/api/v1/integrations/lemon-squeezy/buyer-webhook',{config:{rawBody:true}},async(req,reply)=>{
