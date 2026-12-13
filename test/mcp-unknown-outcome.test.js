@@ -22,14 +22,15 @@ test('remote MCP and OpenAPI transport or provider errors remain unresolved unti
   assert.match(refunds, /i\.usage_id=j\.usage_id AND i\.status='unknown'/);
 });
 
-test('manual refund decision safely resolves unknown outcomes and retries exhausted confirmed refunds', () => {
-  assert.match(server, /SELECT id,outcome FROM marketplace_buyer_tool_usage WHERE id=\$1 FOR UPDATE/);
-  assert.match(server, /if\(usage\.outcome==='pending'\)/);
-  assert.match(server, /decision==='refund'\?'failure':'success'/);
-  assert.match(server, /else if\(usage\.outcome==='failure'\)/);
-  assert.match(server, /A confirmed failed call must be refunded; only retrying the refund is permitted/);
-  assert.match(server, /status='pending'/);
-  assert.match(server, /UPDATE api_purchase_entitlements SET calls_used=GREATEST\(calls_used-1,0\)/);
+test('admin reconciliation supports billable and unbilled calls without repeating upstream execution',()=>{
+ assert.match(server,/LEFT JOIN marketplace_call_refund_jobs j ON j\\.usage_id=u\\.id/);
+ assert.match(server,/i\\.status='unknown' AND u\\.outcome='pending'/);
+ assert.match(server,/j\\.status='manual_review' AND u\\.outcome='failure'/);
+ assert.match(server,/enum:\['refund','no_refund','failure','success'\]/);
+ assert.match(server,/const billable=Boolean\\(job\\)/);
+ assert.match(server,/UPDATE api_purchase_entitlements SET calls_used=GREATEST\\(calls_used-1,0\\) WHERE id=\\$1 AND calls_used>0 RETURNING id/);
+ assert.match(server,/UPDATE marketplace_mcp_call_idempotency SET status='completed',response=\\$1::jsonb,updated_at=now\\(\\) WHERE id=\\$2 AND status='unknown'/);
+ assert.match(server,/original upstream response is unavailable/);
 });
 
 test('metered Skill commission is allocated to the verified owner and retained for exact refund reversal',()=>{
