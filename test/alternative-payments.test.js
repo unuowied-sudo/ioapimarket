@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { verifyBep20Receipt, verifySolanaTokenTransaction, verifyTrc20Receipt, amountMinorToTokenUnits, uniqueStablecoinAmount } from '../src/marketplace/alternative-payments.js';
+import { verifyBep20Receipt, verifySolanaTokenTransaction, verifyTrc20Receipt, tronAddressHex, amountMinorToTokenUnits, uniqueStablecoinAmount } from '../src/marketplace/alternative-payments.js';
 
 const contract='0x55d398326f99059ff775485246999027b3197955';
 const recipient='0x1111111111111111111111111111111111111111';
