@@ -607,7 +607,7 @@ app.post('/mcp/v1',async(req,reply)=>{
     chargeContext={amount:charge.toString(),walletId,sellerId,platformId,ownerAccountId,developerEarningMinor:split.developerEarningMinor,platformFeeMinor:split.platformFeeMinor,currency,usageId,entitlementId};
    }
    await reservation.query("UPDATE api_purchase_entitlements SET calls_used=calls_used+1 WHERE id=$1",[entitlementId]);
-   await reservation.query("INSERT INTO marketplace_buyer_tool_usage(id,buyer_api_key_id,customer_id,listing_id,tool_name,outcome,duration_ms) VALUES($1,$2,$3,$4,$5,'pending',0)",[usageId,key.id,key.customer_id,tool.listingId,name]);
+   await reservation.query("INSERT INTO marketplace_buyer_tool_usage(id,buyer_api_key_id,customer_id,listing_id,tool_name,outcome,duration_ms,entitlement_id) VALUES($1,$2,$3,$4,$5,'pending',0,$6)",[usageId,key.id,key.customer_id,tool.listingId,name,entitlementId]);
    await reservation.query("UPDATE marketplace_mcp_call_idempotency SET usage_id=$1,updated_at=now() WHERE id=$2",[usageId,idempotencyRecordId]);
    if(chargeContext)await reservation.query(
     "INSERT INTO marketplace_call_refund_jobs(usage_id,entitlement_id,wallet_account_id,seller_account_id,platform_account_id,owner_account_id,amount_minor,platform_fee_minor,developer_earning_minor,currency,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'awaiting_result')",
@@ -2091,50 +2091,67 @@ app.post('/api/v1/integrations/settlements/wise-business/webhook',{config:{rawBo
 });
 app.get('/api/v1/admin/marketplace-refunds',async(req,reply)=>{
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
- const jobs=(await pool.query("SELECT usage_id,entitlement_id,amount_minor,currency,status,attempts,last_error,created_at,updated_at FROM marketplace_call_refund_jobs WHERE status IN ('awaiting_result','manual_review','pending') ORDER BY CASE status WHEN 'manual_review' THEN 1 WHEN 'awaiting_result' THEN 2 ELSE 3 END,created_at ASC LIMIT 100")).rows;
+ const jobs=(await pool.query(
+  "SELECT u.id AS usage_id,j.entitlement_id,j.amount_minor,j.currency, " +
+  "CASE WHEN j.status='manual_review' THEN j.status ELSE 'manual_review' END AS status, " +
+  "COALESCE(j.attempts,0) AS attempts,COALESCE(j.last_error,'Upstream outcome unknown; manual reconciliation required') AS last_error, " +
+  "u.occurred_at AS created_at,COALESCE(j.updated_at,i.updated_at) AS updated_at,(j.usage_id IS NOT NULL) AS billable " +
+  "FROM marketplace_mcp_call_idempotency i JOIN marketplace_buyer_tool_usage u ON u.id=i.usage_id " +
+  "LEFT JOIN marketplace_call_refund_jobs j ON j.usage_id=u.id " +
+  "WHERE (i.status='unknown' AND u.outcome='pending' AND (j.usage_id IS NULL OR j.status='manual_review')) " +
+  "OR (j.status='manual_review' AND u.outcome='failure') " +
+  "ORDER BY COALESCE(j.updated_at,i.updated_at) ASC LIMIT 100"
+ )).rows;
  return {jobs};
 });
-app.post('/api/v1/admin/marketplace-refunds/:usageId/resolve',{schema:{body:{type:'object',additionalProperties:false,required:['decision','note'],properties:{decision:{type:'string',enum:['refund','no_refund']},note:{type:'string',minLength:8,maxLength:500}}}}},async(req,reply)=>{
+app.post('/api/v1/admin/marketplace-refunds/:usageId/resolve',{schema:{body:{type:'object',additionalProperties:false,required:['decision','note'],properties:{decision:{type:'string',enum:['refund','no_refund','failure','success']},note:{type:'string',minLength:8,maxLength:500}}}}},async(req,reply)=>{
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
  const client=await pool.connect();
  try{
   await client.query('BEGIN');
-  const job=(await client.query("SELECT usage_id,status FROM marketplace_call_refund_jobs WHERE usage_id=$1 FOR UPDATE",[req.params.usageId])).rows[0];
-  if(!job||job.status!=='manual_review'){await client.query('ROLLBACK');return reply.code(409).send({error:'Only refunds escalated to manual review can be resolved'});}
-  const usage=(await client.query("SELECT id,outcome FROM marketplace_buyer_tool_usage WHERE id=$1 FOR UPDATE",[job.usage_id])).rows[0];
-  if(!usage){await client.query('ROLLBACK');return reply.code(409).send({error:'Usage record is missing; reconcile the ledger before resolving'});}
-  let status;
-  if(usage.outcome==='pending'){
-   // Unknown upstream result: admin decides whether the call failed or succeeded.
-   status=req.body.decision==='refund'?'pending':'not_required';
-   const outcome=req.body.decision==='refund'?'failure':'success';
-   await client.query("UPDATE marketplace_buyer_tool_usage SET outcome=$1 WHERE id=$2 AND outcome='pending'",[outcome,job.usage_id]);
-   if(outcome==='failure')await client.query("UPDATE api_purchase_entitlements SET calls_used=GREATEST(calls_used-1,0) WHERE id=(SELECT entitlement_id FROM marketplace_call_refund_jobs WHERE usage_id=$1)",[job.usage_id]);
-  }else if(usage.outcome==='failure'){
-   // The call is already confirmed failed and usage allowance was already restored.
-   // A refund posting that exhausted retries must remain refundable; no_refund is unsafe.
-   if(req.body.decision!=='refund'){await client.query('ROLLBACK');return reply.code(409).send({error:'A confirmed failed call must be refunded; only retrying the refund is permitted'});}
-   status='pending';
+  const usage=(await client.query(
+   "SELECT u.id,u.outcome,u.entitlement_id,i.id AS idempotency_id,i.status AS idempotency_status " +
+   "FROM marketplace_buyer_tool_usage u JOIN marketplace_mcp_call_idempotency i ON i.usage_id=u.id " +
+   "WHERE u.id=$1 FOR UPDATE OF u,i",[req.params.usageId]
+  )).rows[0];
+  if(!usage){await client.query('ROLLBACK');return reply.code(409).send({error:'Usage or idempotency record is missing; reconcile before resolving'});}
+  const job=(await client.query("SELECT usage_id,status,entitlement_id FROM marketplace_call_refund_jobs WHERE usage_id=$1 FOR UPDATE",[usage.id])).rows[0]||null;
+  const isUnknown=usage.idempotency_status==='unknown'&&usage.outcome==='pending';
+  const retryFailedRefund=Boolean(job&&job.status==='manual_review'&&usage.outcome==='failure');
+  if(!isUnknown&&!retryFailedRefund){await client.query('ROLLBACK');return reply.code(409).send({error:'Only unresolved calls or exhausted confirmed refunds can be resolved'});}
+  const billable=Boolean(job);
+  let status=job?.status||'not_required';
+  let outcome=usage.outcome;
+  if(isUnknown){
+   if(billable&& !['refund','no_refund'].includes(req.body.decision)){await client.query('ROLLBACK');return reply.code(400).send({error:'Billable calls require a refund or no_refund decision'});}
+   if(!billable&& !['failure','success'].includes(req.body.decision)){await client.query('ROLLBACK');return reply.code(400).send({error:'Unbilled calls require a failure or success decision'});}
+   const failedOutcome=billable?req.body.decision==='refund':req.body.decision==='failure';
+   outcome=failedOutcome?'failure':'success';
+   status=billable?(failedOutcome?'pending':'not_required'):'not_required';
+   if(outcome==='failure'){
+    const entitlementId=job?.entitlement_id||usage.entitlement_id;
+    if(!entitlementId){await client.query('ROLLBACK');return reply.code(409).send({error:'The consumed entitlement is missing; quota restoration is blocked pending ledger review'});}
+    const restored=await client.query("UPDATE api_purchase_entitlements SET calls_used=GREATEST(calls_used-1,0) WHERE id=$1 AND calls_used>0 RETURNING id",[entitlementId]);
+    if(!restored.rowCount){await client.query('ROLLBACK');return reply.code(409).send({error:'Entitlement quota was already restored or is inconsistent; manual accounting review required'});}
+   }
+   await client.query("UPDATE marketplace_buyer_tool_usage SET outcome=$1 WHERE id=$2 AND outcome='pending'",[outcome,usage.id]);
+   await client.query(
+    "UPDATE marketplace_mcp_call_idempotency SET status='completed',response=$1::jsonb,updated_at=now() WHERE id=$2 AND status='unknown'",
+    [JSON.stringify(outcome==='failure'
+      ?{jsonrpc:'2.0',id:null,error:{code:-32007,message:billable?'Administrator confirmed failure; refund processing has been initiated.':'Administrator confirmed failure; the included/free quota has been restored.'}}
+      :{jsonrpc:'2.0',id:null,result:{content:[{type:'text',text:'Administrator reconciled this call as successful. The original upstream response is unavailable.'}],reconciled:true}}),usage.idempotency_id]
+   );
   }else{
-   await client.query('ROLLBACK');return reply.code(409).send({error:'Only pending unknown outcomes or confirmed failed calls can be resolved'});
+   if(req.body.decision!=='refund'){await client.query('ROLLBACK');return reply.code(409).send({error:'A confirmed failed billable call must be refunded; only retrying the refund is permitted'});}
+   status='pending';
   }
-  await client.query("UPDATE marketplace_call_refund_jobs SET status=$1,attempts=0,next_attempt_at=now(),last_error=$2,updated_at=now() WHERE usage_id=$3",[status,'Admin review: '+req.body.note,job.usage_id]);
-  // Resolve the buyer's idempotency key in the same transaction. Otherwise the
-  // buyer would receive an eternal "unknown" response even after manual review.
-  // The original upstream payload cannot be reconstructed; return an explicit
-  // reconciliation result instead of fabricating it.
-  const replayResponse=req.body.decision==='refund'
-   ?{jsonrpc:'2.0',id:null,error:{code:-32007,message:'Administrator confirmed the upstream call failed; refund processing has been initiated.'}}
-   :{jsonrpc:'2.0',id:null,result:{content:[{type:'text',text:'Administrator reconciled this call as successful. The original upstream response is unavailable.'}],reconciled:true}};
-  const resolvedIdempotency=await client.query(
-   "UPDATE marketplace_mcp_call_idempotency SET status='completed',response=$1::jsonb,updated_at=now() WHERE usage_id=$2 AND status='unknown' RETURNING id",
-   [JSON.stringify(replayResponse),job.usage_id]
-  );
-  if(!resolvedIdempotency.rowCount){await client.query('ROLLBACK');return reply.code(409).send({error:'The buyer idempotency record is not in an unknown state; reconcile the call record before resolving'});}
-  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.marketplace_refund_reviewed','marketplace_call_refund',$2,$3::jsonb)",[req.user.id,job.usage_id,JSON.stringify({decision:req.body.decision,note:req.body.note,usageOutcome:usage.outcome})]);
+  if(job){
+   await client.query("UPDATE marketplace_call_refund_jobs SET status=$1,attempts=0,next_attempt_at=now(),last_error=$2,updated_at=now() WHERE usage_id=$3",[status,'Admin review: '+req.body.note,usage.id]);
+  }
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.marketplace_call_reconciled','marketplace_buyer_tool_usage',$2,$3::jsonb)",[req.user.id,usage.id,JSON.stringify({decision:req.body.decision,note:req.body.note,previousOutcome:usage.outcome,resolvedOutcome:outcome,billable})]);
   await client.query('COMMIT');
-  if(status==='pending')processDueMarketplaceRefunds(pool,req.log,{limit:1}).catch(error=>req.log.error({err:error,usageId:job.usage_id},'Admin-approved refund attempt failed'));
-  return {usageId:job.usage_id,status};
+  if(status==='pending')processDueMarketplaceRefunds(pool,req.log,{limit:1}).catch(error=>req.log.error({err:error,usageId:usage.id},'Admin-approved refund attempt failed'));
+  return {usageId:usage.id,status,outcome,billable};
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
 app.setNotFoundHandler((req,reply)=>req.url.startsWith('/api/')?reply.code(404).send({error:'Not found'}):reply.code(404).type('text/plain').send('Not found'));
