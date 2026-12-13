@@ -1,0 +1,35 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+const html=await readFile(new URL('../public/index.html',import.meta.url),'utf8');
+const app=await readFile(new URL('../public/app.js',import.meta.url),'utf8');
+const server=await readFile(new URL('../src/server.js',import.meta.url),'utf8');
+
+test('payout review controls are admin-only and backed by admin payout endpoints',()=>{
+ assert.match(html,/id="payout-review-card"/);
+ assert.match(app,/currentUser\?\.role !== 'admin'/);
+ assert.match(app,/api\('\/api\/v1\/admin\/payouts'/);
+ assert.match(app,/\/api\/v1\/admin\/payouts\/'.*\/review/);
+ assert.match(app,/\/api\/v1\/admin\/payouts\/'.*\/settle/);
+ assert.match(app,/payout-review-card'\)\.classList\.toggle\('hidden', user\.role !== 'admin'\)/);
+});
+
+test('payout queue UI filters beneficiary and status, escapes API data, and masks bank details',()=>{
+ assert.match(html,/id="payout-status"/);
+ assert.match(html,/id="payout-beneficiary"/);
+ assert.match(app,/esc\(item\.account_last4/);
+ assert.match(app,/account_last4/);
+ assert.doesNotMatch(app,/account_number_ciphertext/);
+ assert.match(app,/esc\(item\.beneficiary_name/);
+ assert.match(app,/esc\(item\.settlement_evidence_reference/);
+});
+
+test('payout approval and settlement require explicit confirmations and evidence validation',()=>{
+ assert.match(app,/Approve this payout and reserve the funds/);
+ assert.match(app,/Record payout failure and release reserved funds/);
+ assert.match(app,/evidenceReference\.length<8/);
+ assert.match(app,/providerReference\.length<3/);
+ assert.match(server,/payout\.reviewed_by===req\.user\.id/);
+ assert.match(server,/evidenceReference/);
+});
