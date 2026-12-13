@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 const server=await readFile(new URL('../src/server.js',import.meta.url),'utf8');
+const migration=await readFile(new URL('../sql/migrations/042_owner_settlement_bank_reference_integrity.sql',import.meta.url),'utf8');
 const start=server.indexOf("app.post('/api/v1/admin/settlement-records',{");
 const end=server.indexOf("\napp.post('/api/v1/admin/settlement-records/:id/reconcile'",start);
 const route=server.slice(start,end);
@@ -61,6 +62,7 @@ test('settlement reconciliation trims and rejects empty bank statement reference
 });
 
 test('settlement reconciliation enforces unique bank statement evidence at the database layer',()=>{
- assert.match(server,/CREATE UNIQUE INDEX IF NOT EXISTS marketplace_owner_settlement_bank_reference_uq/);
- assert.match(server,/ON marketplace_owner_settlement_records\(owner_user_id,currency,bank_statement_reference\)/);
+ assert.match(migration,/CREATE UNIQUE INDEX IF NOT EXISTS marketplace_owner_settlement_bank_reference_uq/);
+ assert.match(migration,/ON marketplace_owner_settlement_records\(owner_user_id,currency,bank_statement_reference\)/);
+ assert.match(reconcileRoute,/error\.code==='23505'/);
 });
