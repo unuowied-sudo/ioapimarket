@@ -60,3 +60,8 @@ test('IDR and USD payout retries use separate durable idempotency slots', () => 
   assert.match(owner, /payoutRetryStorageKey\('usd-alternative'\)/);
   assert.doesNotMatch(owner, /let payoutRetry=null/);
 });
+
+test('IDR owner payout requests require a verified PT Perorangan entity before creation', () => {
+  assert.match(route, /SELECT entity_type,payout_kyc_status,merchant_verification_status FROM marketplace_owner_profiles/);
+  assert.match(route, /profile\.entity_type!=='perseroan_perorangan'\|\|profile\.payout_kyc_status!=='verified'/);
+});
