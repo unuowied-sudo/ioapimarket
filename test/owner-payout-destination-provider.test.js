@@ -12,14 +12,20 @@ const start = server.indexOf("app.post('/api/v1/owner/payout-destinations'");
 const end = server.indexOf("app.get('/api/v1/owner/finance'", start);
 const route = server.slice(start, end);
 
-test('Owner payout destination accepts only direct bank or Wise Business transfer rails', () => {
-  assert.match(route, /provider:\{type:'string',enum:\['bank_transfer','wise_business'\]/);
-  assert.match(route, /req\.body\.provider\|\|'bank_transfer'/);
-  assert.match(route, /VALUES\('owner',\$1,\$2,\$3,\$4,\$5,\$6,\$7,'pending'\)/);
+test('Owner payout destination API supports bank, PayPal and exact crypto network rails', () => {
+  assert.match(route, /'bank_transfer','wise_business','paypal_business','usdt_trc20','usdt_bep20','usdc_solana'/);
   assert.match(route, /encryptBankAccount\(req\.body\.accountNumber\)/);
   assert.match(route, /bankAccountFingerprint\(req\.body\.accountNumber\)/);
+  assert.match(route, /encryptPayoutIdentifier\(value\)/);
+  assert.match(route, /payoutIdentifierFingerprint\(value,\{caseSensitive:provider==='usdt_trc20'\|\|provider==='usdc_solana'\}\)/);
+  assert.match(route, /USDT TRC-20 requires a valid TRON mainnet address/);
+  assert.match(route, /USDT BEP-20 requires a valid EVM address/);
+  assert.match(route, /USDC Solana requires a valid Solana address/);
+  assert.match(route, /PayPal Business payout identifier must be a valid email address/);
+  assert.match(route, /destinationKind=provider==='paypal_business'\?'paypal':'crypto'/);
+  assert.match(route, /payout_currency,payout_asset,payout_network,payout_identifier_ciphertext,payout_identifier_fingerprint,payout_identifier_masked/);
   assert.match(route, /Bank account holder name must match verified owner legal name/);
-  assert.match(route, /RETURNING id,provider,bank_code,account_name,account_last4,status,created_at/);
+  assert.match(route, /ON CONFLICT DO NOTHING RETURNING id,provider,destination_kind,payout_currency,payout_asset,payout_network,payout_identifier_masked/);
 });
 
 test('Owner finance and admin payout queue return the payout rail without exposing bank account numbers', () => {
@@ -29,7 +35,7 @@ test('Owner finance and admin payout queue return the payout rail without exposi
   const adminQueueStart = server.indexOf("app.get('/api/v1/admin/payouts'");
   const adminQueueEnd = server.indexOf("app.post('/api/v1/admin/payouts/:id/reveal-destination'", adminQueueStart);
   const adminQueueRoute = server.slice(adminQueueStart, adminQueueEnd);
-  assert.ok(ownerFinanceRoute.includes("SELECT id,provider,bank_code,account_name,account_last4,status,is_default,created_at FROM marketplace_payout_destinations"));
+  assert.ok(ownerFinanceRoute.includes("SELECT id,provider,destination_kind,payout_currency,payout_asset,payout_network,payout_identifier_masked,bank_code,account_name,account_last4,status,is_default,created_at FROM marketplace_payout_destinations"));
   assert.ok(ownerFinanceRoute.includes("d.provider AS payout_provider"));
   assert.ok(adminQueueRoute.includes("d.provider AS payout_provider"));
   assert.ok(ownerJs.includes("x.payout_provider||'bank_transfer'"));
