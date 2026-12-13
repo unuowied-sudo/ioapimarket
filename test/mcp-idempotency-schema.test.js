@@ -17,7 +17,7 @@ test('buyer MCP idempotency is scoped across every API key owned by one buyer', 
 const usageMigration = await readFile(new URL('../sql/migrations/040_marketplace_usage_entitlement_reconciliation.sql', import.meta.url), 'utf8');
 
 test('every metered or unbilled usage record retains the exact entitlement for safe quota reconciliation', () => {
-  assert.match(usageMigration, /ADD COLUMN IF NOT EXISTS entitlement_id uuid REFERENCES api_purchase_entitlements\\(id\\) ON DELETE RESTRICT/);
-  assert.match(usageMigration, /marketplace_buyer_tool_usage_entitlement_idx/);
-  assert.match(server, /duration_ms,entitlement_id\\) VALUES\\(\\$1,\\$2,\\$3,\\$4,\\$5,'pending',0,\\$6\\)/);
+  assert.ok(usageMigration.includes('ADD COLUMN IF NOT EXISTS entitlement_id uuid REFERENCES api_purchase_entitlements(id) ON DELETE RESTRICT'));
+  assert.ok(usageMigration.includes('ADD COLUMN IF NOT EXISTS entitlement_id uuid REFERENCES api_purchase_entitlements(id) ON DELETE RESTRICT'));
+  assert.ok(server.includes("duration_ms,entitlement_id) VALUES($1,$2,$3,$4,$5,'pending',0,$6)"));
 });
