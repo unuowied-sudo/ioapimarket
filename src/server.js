@@ -33,6 +33,9 @@ import { calculateRevenueSplit, subscriptionExpiry, decideUsageCharge } from './
 import { processDueMarketplaceRefunds } from './marketplace/refunds.js';
 import { verifyLemonSqueezyWebhook, verifyWiseWebhook, providerWebhookPayloadHash, settlementEventIdentity } from './integrations/settlement-webhooks.js';
 import { createLemonSqueezyCheckout, validateLemonSqueezyWalletOrder } from './integrations/lemon-squeezy.js';
+const OFFICIAL_USDT_BEP20_CONTRACT='0x55d398326f99059ff775485246999027b3197955';
+const OFFICIAL_USDC_SOLANA_MINT='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+const SOLANA_ADDRESS_PATTERN=/^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const runtimeConfig = getRuntimeConfig(process.env);
@@ -356,8 +359,8 @@ app.get('/api/v1/customers/wallet/payment-methods',async(req,reply)=>{
   {id:'paypal',label:'PayPal',currency:'USD',enabled:Boolean(process.env.PAYPAL_CLIENT_ID&&process.env.PAYPAL_CLIENT_SECRET&&/^https:\/\//i.test(publicUrl)),settlement:'automatic'},
   {id:'lemon_squeezy',label:'Lemon Squeezy',currency:'USD',enabled:Boolean(process.env.LEMON_SQUEEZY_API_KEY&&process.env.LEMON_SQUEEZY_STORE_ID&&process.env.LEMON_SQUEEZY_VARIANT_ID&&String(process.env.LEMON_SQUEEZY_WEBHOOK_SECRET||'').length>=16&&/^https:\/\//i.test(process.env.LEMON_SQUEEZY_CHECKOUT_REDIRECT_URL||publicUrl)),settlement:'webhook_verified'},
   {id:'usdt_trc20',label:'USDT (TRC-20)',currency:'USD',network:'TRON',enabled:Boolean(tronAddressHex(process.env.USDT_TRC20_DEPOSIT_ADDRESS)&&/^https:\/\//i.test(process.env.TRON_SOLIDITY_API_URL||'')),settlement:'on_chain'},
-  {id:'usdt_bep20',label:'USDT (BEP-20)',currency:'USD',network:'BSC',enabled:Boolean(process.env.USDT_BEP20_DEPOSIT_ADDRESS&&process.env.USDT_BEP20_RPC_URL&&process.env.USDT_BEP20_CONTRACT_ADDRESS),settlement:'on_chain'},
-  {id:'usdc_solana',label:'USDC (Solana)',currency:'USD',network:'Solana',enabled:Boolean(process.env.USDC_SOLANA_DEPOSIT_ADDRESS&&process.env.USDC_SOLANA_RPC_URL&&process.env.USDC_SOLANA_MINT_ADDRESS),settlement:'on_chain'},
+  {id:'usdt_bep20',label:'USDT (BEP-20)',currency:'USD',network:'BSC',enabled:Boolean(/^0x[0-9a-f]{40}$/i.test(process.env.USDT_BEP20_DEPOSIT_ADDRESS||'')&&/^https:\/\//i.test(process.env.USDT_BEP20_RPC_URL||'')&&String(process.env.USDT_BEP20_CONTRACT_ADDRESS||'').toLowerCase()===OFFICIAL_USDT_BEP20_CONTRACT&&Number.parseInt(process.env.USDT_BEP20_DECIMALS||'18',10)===18),settlement:'on_chain'},
+  {id:'usdc_solana',label:'USDC (Solana)',currency:'USD',network:'Solana',enabled:Boolean(SOLANA_ADDRESS_PATTERN.test(process.env.USDC_SOLANA_DEPOSIT_ADDRESS||'')&&/^https:\/\//i.test(process.env.USDC_SOLANA_RPC_URL||'')&&process.env.USDC_SOLANA_MINT_ADDRESS===OFFICIAL_USDC_SOLANA_MINT&&Number.parseInt(process.env.USDC_SOLANA_DECIMALS||'6',10)===6),settlement:'on_chain'},
   {id:'wise_transfer',label:'Wise bank transfer',currency:'IDR',enabled:Boolean(process.env.WISE_RECEIVING_BANK_NAME&&process.env.WISE_RECEIVING_ACCOUNT_NAME&&process.env.WISE_RECEIVING_ACCOUNT_NUMBER),settlement:'manual_bank_review'}
  ]};
 });
@@ -377,12 +380,12 @@ app.post('/api/v1/customers/wallet/alternative-topups',{schema:{body:{type:'obje
   config={address:process.env.USDT_TRC20_DEPOSIT_ADDRESS,contract:'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',network:'TRON'};
  }
  if(method==='usdt_bep20'){
-  if(!process.env.USDT_BEP20_DEPOSIT_ADDRESS||!process.env.USDT_BEP20_RPC_URL||!process.env.USDT_BEP20_CONTRACT_ADDRESS)return reply.code(503).send({error:'USDT BEP-20 is not configured'});
-  config={address:process.env.USDT_BEP20_DEPOSIT_ADDRESS,contract:process.env.USDT_BEP20_CONTRACT_ADDRESS,network:'BSC'};
+  if(!/^0x[0-9a-f]{40}$/i.test(process.env.USDT_BEP20_DEPOSIT_ADDRESS||'')||!/^https:\/\//i.test(process.env.USDT_BEP20_RPC_URL||'')||String(process.env.USDT_BEP20_CONTRACT_ADDRESS||'').toLowerCase()!==OFFICIAL_USDT_BEP20_CONTRACT||Number.parseInt(process.env.USDT_BEP20_DECIMALS||'18',10)!==18)return reply.code(503).send({error:'USDT BEP-20 requires a valid BSC address, HTTPS mainnet RPC, official Tether contract and 18 decimals'});
+  config={address:process.env.USDT_BEP20_DEPOSIT_ADDRESS,contract:OFFICIAL_USDT_BEP20_CONTRACT,network:'BSC'};
  }
  if(method==='usdc_solana'){
-  if(!process.env.USDC_SOLANA_DEPOSIT_ADDRESS||!process.env.USDC_SOLANA_RPC_URL||!process.env.USDC_SOLANA_MINT_ADDRESS)return reply.code(503).send({error:'USDC Solana is not configured'});
-  config={address:process.env.USDC_SOLANA_DEPOSIT_ADDRESS,mint:process.env.USDC_SOLANA_MINT_ADDRESS,network:'Solana'};
+  if(!SOLANA_ADDRESS_PATTERN.test(process.env.USDC_SOLANA_DEPOSIT_ADDRESS||'')||!/^https:\/\//i.test(process.env.USDC_SOLANA_RPC_URL||'')||process.env.USDC_SOLANA_MINT_ADDRESS!==OFFICIAL_USDC_SOLANA_MINT||Number.parseInt(process.env.USDC_SOLANA_DECIMALS||'6',10)!==6)return reply.code(503).send({error:'USDC Solana requires a valid mainnet wallet, HTTPS RPC, official Circle mint and 6 decimals'});
+  config={address:process.env.USDC_SOLANA_DEPOSIT_ADDRESS,mint:OFFICIAL_USDC_SOLANA_MINT,network:'Solana'};
  }
  if(isWise&&(!process.env.WISE_RECEIVING_BANK_NAME||!process.env.WISE_RECEIVING_ACCOUNT_NAME||!process.env.WISE_RECEIVING_ACCOUNT_NUMBER))return reply.code(503).send({error:'Wise bank transfer instructions are not configured'});
  const {rows}=await pool.query("INSERT INTO marketplace_alt_payment_intents(customer_id,payment_method,wallet_currency,amount_minor,asset_code,asset_amount,provider_reference,status,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,payment_method,wallet_currency,amount_minor,asset_code,asset_amount,status,expires_at",
