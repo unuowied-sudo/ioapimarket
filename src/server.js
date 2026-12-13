@@ -1520,7 +1520,7 @@ app.post('/api/v1/owner/payout-destinations',{schema:{body:{type:'object',additi
  if(!rows[0])return reply.code(409).send({error:'Payout destination already exists or could not be registered'});
  return reply.code(201).send(rows[0]);
 });
-app.post('/api/v1/owner/payout-destinations/:id/ownership-challenge',async(req,reply)=>{
+app.post('/api/v1/owner/payout-destinations/:id/ownership-challenge',{config:{rateLimit:{max:10,timeWindow:'15 minutes'}}},async(req,reply)=>{
  if(req.user.role!=='owner')return reply.code(403).send({error:'Owner role required'});
  const client=await pool.connect();
  try{
@@ -1536,7 +1536,7 @@ app.post('/api/v1/owner/payout-destinations/:id/ownership-challenge',async(req,r
   return {message,expiresAt,network:destination.payout_network,provider:destination.provider};
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
-app.post('/api/v1/owner/payout-destinations/:id/verify-signature',{schema:{body:{type:'object',additionalProperties:false,required:['message','signature'],properties:{message:{type:'string',minLength:40,maxLength:1200},signature:{type:'string',minLength:80,maxLength:300}}}}},async(req,reply)=>{
+app.post('/api/v1/owner/payout-destinations/:id/verify-signature',{config:{rateLimit:{max:10,timeWindow:'15 minutes'}},schema:{body:{type:'object',additionalProperties:false,required:['message','signature'],properties:{message:{type:'string',minLength:40,maxLength:1200},signature:{type:'string',minLength:80,maxLength:300}}}}},async(req,reply)=>{
  if(req.user.role!=='owner')return reply.code(403).send({error:'Owner role required'});
  const client=await pool.connect();
  try{
@@ -1605,12 +1605,13 @@ app.post('/api/v1/owner/payouts/alternative',{schema:{body:{type:'object',additi
  try{
   await client.query('BEGIN');
   const profile=(await client.query("SELECT entity_type,payout_kyc_status,merchant_verification_status FROM marketplace_owner_profiles WHERE owner_user_id=$1 FOR UPDATE",[req.user.id])).rows[0];
-  if(!profile||profile.entity_type!=='perseroan_perorangan'||profile.payout_kyc_status!=='verified'||profile.merchant_verification_status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Verified PT Perorangan owner KYC is required'});}
+  if(!profile){await client.query('ROLLBACK');return reply.code(409).send({error:'PT Perorangan owner profile is required'});}
   const prior=(await client.query("SELECT id,beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,payout_asset,payout_network,payout_amount_units,status,requested_at FROM marketplace_payout_requests WHERE idempotency_key=$1",[idempotencyKey])).rows[0];
   if(prior){
    if(prior.beneficiary_type!=='owner'||prior.beneficiary_id!==req.user.id||prior.destination_id!==req.body.destinationId||Number(prior.amount_minor)!==req.body.amountMinor||prior.currency!=='USD'){await client.query('ROLLBACK');return reply.code(409).send({error:'Idempotency-Key was already used for a different payout request'});}
    await client.query('COMMIT');return reply.code(200).send({...prior,replayed:true});
   }
+  if(profile.entity_type!=='perseroan_perorangan'||profile.payout_kyc_status!=='verified'||profile.merchant_verification_status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Verified PT Perorangan owner KYC is required'});}
   const destination=(await client.query("SELECT id,provider,destination_kind,payout_currency,payout_asset,payout_network,status,ownership_proof_verified_at,ownership_proof_method FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='owner' AND beneficiary_id=$2 FOR UPDATE",[req.body.destinationId,req.user.id])).rows[0];
   if(!destination||destination.status!=='verified'||destination.payout_currency!=='USD'||!['paypal','crypto'].includes(destination.destination_kind)||!destination.ownership_proof_verified_at){await client.query('ROLLBACK');return reply.code(400).send({error:'Verified PayPal or crypto destination with completed ownership proof required'});}
   const cryptoRails={usdt_trc20:{asset:'USDT',network:'TRC20',decimals:6},usdt_bep20:{asset:'USDT',network:'BEP20',decimals:18},usdc_solana:{asset:'USDC',network:'SOLANA',decimals:6}};
@@ -1809,7 +1810,7 @@ app.post('/api/v1/admin/payout-destinations/:id/review',{schema:{body:{type:'obj
   let proofMethod=destination.ownership_proof_method,proofVerifiedAt=destination.ownership_proof_verified_at,proofReference=null;
   if(req.body.decision==='verified'&&destination.destination_kind==='paypal'){
    if(destination.beneficiary_type!=='owner'||destination.provider!=='paypal_business'||!req.body.proofReference){await client.query('ROLLBACK');return reply.code(400).send({error:'PayPal requires an independently checked PayPal account ownership proof reference'});}
-   proofMethod='manual_paypal_review';proofVerifiedAt=new Date().toISOString();proofReference=req.body.proofReference.trim();
+   proofReference=req.body.proofReference.trim();if(proofReference.length<8){await client.query('ROLLBACK');return reply.code(400).send({error:'PayPal ownership evidence reference must contain at least 8 non-space characters'});}proofMethod='manual_paypal_review';proofVerifiedAt=new Date().toISOString();
   }else if(req.body.decision==='verified'&&destination.destination_kind==='crypto'){
    if(destination.beneficiary_type!=='owner'||destination.ownership_proof_method!=='wallet_signature'||!destination.ownership_proof_verified_at){await client.query('ROLLBACK');return reply.code(409).send({error:'A valid signed wallet ownership challenge is required before admin review'});}
   }
@@ -1836,9 +1837,9 @@ app.post('/api/v1/admin/payouts/:id/review',{schema:{body:{type:'object',additio
     const destination=(await client.query("SELECT id,provider,destination_kind,payout_currency,payout_asset,payout_network,ownership_proof_method,ownership_proof_verified_at FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='owner' AND beneficiary_id=$2 AND status='verified' FOR UPDATE",[payout.destination_id,payout.beneficiary_id])).rows[0];
     const bankOk=destination&&payout.currency==='IDR'&&destination.destination_kind==='bank'&&destination.payout_currency==='IDR'&&['bank_transfer','wise_business'].includes(destination.provider);
     const paypalOk=destination&&payout.currency==='USD'&&destination.destination_kind==='paypal'&&destination.provider==='paypal_business'&&destination.payout_currency==='USD'&&destination.ownership_proof_method==='manual_paypal_review'&&destination.ownership_proof_verified_at;
-    const cryptoRails={usdt_trc20:['USDT','TRC20'],usdt_bep20:['USDT','BEP20'],usdc_solana:['USDC','SOLANA']};
+    const cryptoRails={usdt_trc20:['USDT','TRC20',6],usdt_bep20:['USDT','BEP20',18],usdc_solana:['USDC','SOLANA',6]};
     const cryptoExpected=destination&&cryptoRails[destination.provider];
-    const cryptoOk=destination&&payout.currency==='USD'&&destination.destination_kind==='crypto'&&destination.payout_currency==='USD'&&cryptoExpected&&destination.payout_asset===cryptoExpected[0]&&destination.payout_network===cryptoExpected[1]&&payout.payout_asset===cryptoExpected[0]&&payout.payout_network===cryptoExpected[1]&&destination.ownership_proof_method==='wallet_signature'&&destination.ownership_proof_verified_at&&payout.payout_amount_units;
+    const cryptoOk=destination&&payout.currency==='USD'&&destination.destination_kind==='crypto'&&destination.payout_currency==='USD'&&cryptoExpected&&destination.payout_asset===cryptoExpected[0]&&destination.payout_network===cryptoExpected[1]&&payout.payout_asset===cryptoExpected[0]&&payout.payout_network===cryptoExpected[1]&&destination.ownership_proof_method==='wallet_signature'&&destination.ownership_proof_verified_at&&payout.payout_amount_units&&String(payout.payout_amount_units)===amountMinorToTokenUnits(Number(payout.amount_minor),cryptoExpected[2]);
     if(!bankOk&&!paypalOk&&!cryptoOk){
      await client.query('ROLLBACK');return reply.code(409).send({error:'Payout destination rail, currency or ownership proof is no longer valid'});
     }
@@ -1890,9 +1891,9 @@ app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additio
      if(destination.provider!=='paypal_business'||destination.payout_currency!=='USD'||destination.ownership_proof_method!=='manual_paypal_review'||!destination.ownership_proof_verified_at||payout.payout_asset){await client.query('ROLLBACK');return reply.code(409).send({error:'PayPal destination proof or payout currency is invalid'});}
      if(!req.body.providerReference){await client.query('ROLLBACK');return reply.code(400).send({error:'PayPal Payouts transaction reference is required'});}
     }else if(payout.currency==='USD'&&destination.destination_kind==='crypto'&&payout.payout_asset){
-     const rails={usdt_trc20:{asset:'USDT',network:'TRC20'},usdt_bep20:{asset:'USDT',network:'BEP20'},usdc_solana:{asset:'USDC',network:'SOLANA'}};
+     const rails={usdt_trc20:{asset:'USDT',network:'TRC20',decimals:6},usdt_bep20:{asset:'USDT',network:'BEP20',decimals:18},usdc_solana:{asset:'USDC',network:'SOLANA',decimals:6}};
      const rail=rails[destination.provider];
-     if(!rail||destination.payout_asset!==rail.asset||destination.payout_network!==rail.network||payout.payout_asset!==rail.asset||payout.payout_network!==rail.network||destination.payout_currency!=='USD'||destination.ownership_proof_method!=='wallet_signature'||!destination.ownership_proof_verified_at||!payout.payout_amount_units){await client.query('ROLLBACK');return reply.code(409).send({error:'Crypto payout rail or wallet ownership proof is invalid'});}
+     if(!rail||destination.payout_asset!==rail.asset||destination.payout_network!==rail.network||payout.payout_asset!==rail.asset||payout.payout_network!==rail.network||destination.payout_currency!=='USD'||destination.ownership_proof_method!=='wallet_signature'||!destination.ownership_proof_verified_at||!payout.payout_amount_units||String(payout.payout_amount_units)!==amountMinorToTokenUnits(Number(payout.amount_minor),rail.decimals)){await client.query('ROLLBACK');return reply.code(409).send({error:'Crypto payout rail or wallet ownership proof is invalid'});}
      if(!req.body.transactionHash){await client.query('ROLLBACK');return reply.code(400).send({error:'Blockchain transaction hash / signature is required'});}
      const recipient=decryptPayoutIdentifier(destination.payout_identifier_ciphertext),expectedUnits=String(payout.payout_amount_units);
      let verification;
