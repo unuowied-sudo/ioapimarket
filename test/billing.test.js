@@ -68,7 +68,7 @@ test('ledger idempotency rejects a key reused for different postings',async()=>{
  const client={query:async(sql)=>{
   if(sql.includes('SELECT id FROM marketplace_billing_accounts WHERE id=ANY'))return {rows:[]};
   if(sql.includes('INSERT INTO marketplace_ledger_transactions'))return {rows:[]};
-  if(sql.includes('SELECT id,source,description'))return {rows:[{id:'ledger-existing',source:'manual_adjustment',description:'original'}]};
+  if(sql.includes('SELECT id,source,description,metadata'))return {rows:[{id:'ledger-existing',source:'manual_adjustment',description:'original',metadata:{}}]};
   if(sql.includes('SELECT account_id,debit_minor'))return {rows:[
    {account_id:'a',debit:'100',credit:'0'},
    {account_id:'b',debit:'0',credit:'100'}
@@ -78,6 +78,24 @@ test('ledger idempotency rejects a key reused for different postings',async()=>{
  await assert.rejects(()=>postBalancedTransaction(client,{
   idempotencyKey:'same-key',source:'manual_adjustment',description:'changed',
   postings:[{accountId:'a',debit:100},{accountId:'b',credit:100}]
+ }),/already used for a different ledger transaction/);
+});
+
+test('ledger idempotency rejects the same postings when transaction metadata differs',async()=>{
+ const client={query:async(sql)=>{
+  if(sql.includes('SELECT id FROM marketplace_billing_accounts WHERE id=ANY'))return {rows:[]};
+  if(sql.includes('INSERT INTO marketplace_ledger_transactions'))return {rows:[]};
+  if(sql.includes('SELECT id,source,description,metadata'))return {rows:[{id:'ledger-existing',source:'seller_payout',description:'Payout settled payout-1',metadata:{providerReference:'provider-old'}}]};
+  if(sql.includes('SELECT account_id,debit_minor'))return {rows:[
+   {account_id:'clearing',debit:'100',credit:'0'},
+   {account_id:'cash',debit:'0',credit:'100'}
+  ]};
+  throw new Error('Unexpected query: '+sql);
+ }};
+ await assert.rejects(()=>postBalancedTransaction(client,{
+  idempotencyKey:'payout-paid:payout-1',source:'seller_payout',description:'Payout settled payout-1',
+  metadata:{providerReference:'provider-new'},
+  postings:[{accountId:'clearing',debit:100},{accountId:'cash',credit:100}]
  }),/already used for a different ledger transaction/);
 });
 
