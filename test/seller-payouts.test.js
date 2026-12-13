@@ -96,7 +96,7 @@ test('paid payout settlement revalidates owner and seller identity plus verified
  assert.match(settle,/payout_kyc_status,merchant_verification_status FROM marketplace_owner_profiles WHERE owner_user_id=\$1 FOR UPDATE/);
  assert.match(settle,/profile\.entity_type!=='perseroan_perorangan'/);
  assert.match(settle,/profile\.payout_kyc_status!=='verified'/);
- assert.match(settle,/beneficiary_type='owner' AND beneficiary_id=\$2 AND status='verified' FOR UPDATE/);
+ assert.match(settle,/beneficiary_type='owner' AND beneficiary_id=\$2 AND destination_kind='bank' AND payout_currency='IDR' AND provider IN \('bank_transfer','wise_business'\) AND status='verified' FOR UPDATE/);
  assert.match(settle,/FROM developer_profiles WHERE id=\$1 FOR UPDATE/);
  assert.match(settle,/profile\.verification_status!=='verified'/);
  assert.match(settle,/beneficiary_type='developer' AND beneficiary_id=\$2 AND status='verified' FOR UPDATE/);
