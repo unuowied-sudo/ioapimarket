@@ -11,12 +11,15 @@ async function rpc(url,method,params) {
 const TRANSFER_TOPIC='0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 export function verifyBep20Receipt(receipt,{contractAddress,recipientAddress,expectedUnits,senderAddress=null}) {
  if(!receipt||receipt.status!=='0x1'||!/^0x[0-9a-f]{40}$/i.test(contractAddress)||!/^0x[0-9a-f]{40}$/i.test(recipientAddress))return false;
+ if(senderAddress&&!/^0x[0-9a-f]{40}$/i.test(senderAddress))return false;
  const recipientTopic='0x'+recipientAddress.slice(2).toLowerCase().padStart(64,'0');
+ const senderTopic=senderAddress?'0x'+senderAddress.slice(2).toLowerCase().padStart(64,'0'):null;
  let total=0n;
  for(const log of receipt.logs||[]) {
   if(String(log.address).toLowerCase()!==contractAddress.toLowerCase())continue;
   if(String(log.topics?.[0]).toLowerCase()!==TRANSFER_TOPIC)continue;
   if(String(log.topics?.[2]).toLowerCase()!==recipientTopic)continue;
+  if(senderTopic&&String(log.topics?.[1]).toLowerCase()!==senderTopic)continue;
   if(!/^0x[0-9a-f]+$/i.test(log.data||''))continue;
   total+=BigInt(log.data);
  }
@@ -35,13 +38,21 @@ export async function verifyBep20Payment(txHash,{rpcUrl,contractAddress,recipien
  return {verified:true,confirmations:Number(confirmations),blockNumber:receipt.blockNumber};
 }
 export function verifySolanaTokenTransaction(tx,{mintAddress,recipientOwner,expectedUnits,senderOwner=null}) {
- if(!tx||tx.meta?.err!==null||!tx.meta)return false;
+ if(!tx||tx.meta?.err!==null||!tx.meta||!mintAddress||!recipientOwner||recipientOwner===senderOwner)return false;
  const before=(tx.meta.preTokenBalances||[]).filter(x=>x.mint===mintAddress&&x.owner===recipientOwner).reduce((n,x)=>n+BigInt(x.uiTokenAmount?.amount||0),0n);
  const after=(tx.meta.postTokenBalances||[]).filter(x=>x.mint===mintAddress&&x.owner===recipientOwner).reduce((n,x)=>n+BigInt(x.uiTokenAmount?.amount||0),0n);
- return after-before===BigInt(expectedUnits);
+ if(after-before!==BigInt(expectedUnits))return false;
+ if(senderOwner){
+  const senderBefore=(tx.meta.preTokenBalances||[]).filter(x=>x.mint===mintAddress&&x.owner===senderOwner).reduce((n,x)=>n+BigInt(x.uiTokenAmount?.amount||0),0n);
+  const senderAfter=(tx.meta.postTokenBalances||[]).filter(x=>x.mint===mintAddress&&x.owner===senderOwner).reduce((n,x)=>n+BigInt(x.uiTokenAmount?.amount||0),0n);
+  if(senderBefore-senderAfter!==BigInt(expectedUnits))return false;
+ }
+ return true;
 }
 export async function verifySolanaPayment(signature,{rpcUrl,mintAddress,recipientOwner,expectedUnits,senderOwner=null}) {
  if(typeof signature!=='string'||!/^[1-9A-HJ-NP-Za-km-z]{64,100}$/.test(signature))return {verified:false,reason:'invalid_signature'};
+ const genesis=await rpc(rpcUrl,'getGenesisHash',[]);
+ if(genesis!=='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp')return {verified:false,reason:'wrong_network'};
  const result=await rpc(rpcUrl,'getTransaction',[signature,{encoding:'jsonParsed',commitment:'finalized',maxSupportedTransactionVersion:0}]);
  if(!result)return {verified:false,reason:'not_finalized_or_not_found'};
  if(!verifySolanaTokenTransaction(result,{mintAddress,recipientOwner,expectedUnits,senderOwner}))return {verified:false,reason:'token_transfer_mismatch'};
@@ -103,13 +114,14 @@ export function tronAddressHex(address) {
  return payload.subarray(1).toString('hex');
 }
 export function verifyTrc20Receipt(info,{contractAddress,recipientAddress,expectedUnits,senderAddress=null}) {
- const contract=tronAddressHex(contractAddress),recipient=tronAddressHex(recipientAddress);
- if(!info||info.receipt?.result!=='SUCCESS'||!contract||!recipient)return false;
+ const contract=tronAddressHex(contractAddress),recipient=tronAddressHex(recipientAddress),sender=senderAddress?tronAddressHex(senderAddress):null;
+ if(!info||info.receipt?.result!=='SUCCESS'||!contract||!recipient||(senderAddress&&!sender))return false;
  let total=0n;
  for(const log of info.log||[]) {
   const logAddress=String(log.address||'').replace(/^41/i,'').toLowerCase();
   if(logAddress!==contract||('0x'+String(log.topics?.[0]||'').replace(/^0x/i,'')).toLowerCase()!==TRANSFER_TOPIC)continue;
   if(String(log.topics?.[2]||'').slice(-40).toLowerCase()!==recipient)continue;
+  if(sender&&String(log.topics?.[1]||'').slice(-40).toLowerCase()!==sender)continue;
   const data=String(log.data||'').replace(/^0x/i,'');
   if(!/^[0-9a-f]{64}$/i.test(data))continue;
   total+=BigInt('0x'+data);
