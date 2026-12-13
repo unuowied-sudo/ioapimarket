@@ -2123,11 +2123,13 @@ app.post('/api/v1/integrations/lemon-squeezy/buyer-webhook',{config:{rawBody:tru
    const customIntentId=String(body?.meta?.custom_data?.wallet_topup_intent_id||'');
    if(/^[0-9a-f-]{36}$/i.test(customIntentId))linkedIntent=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE id=$1 AND payment_method='lemon_squeezy' FOR UPDATE",[customIntentId])).rows[0];
    if(!linkedIntent&&requiresPaymentReview)linkedIntent=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE payment_method='lemon_squeezy' AND transaction_reference=$1 FOR UPDATE",[linkedOrderId])).rows[0];
+   let walletHoldCreated=false;
    if(linkedIntent&&requiresPaymentReview&&String(linkedIntent.transaction_reference||'')===linkedOrderId){
     await client.query("SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))",[linkedIntent.customer_id,linkedIntent.wallet_currency||'USD']);
     await client.query("UPDATE marketplace_alt_payment_intents SET status='manual_review',updated_at=now() WHERE id=$1 AND status IN ('pending','paid','awaiting_payment')",[linkedIntent.id]);
     await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,'lemon_squeezy',$2,$3,'lemon_squeezy_webhook','pending') ON CONFLICT(provider,external_event_id) DO NOTHING",[linkedIntent.id,eventName+':'+linkedOrderId,hash]);
-    await client.query("INSERT INTO marketplace_wallet_payment_holds(customer_id,payment_intent_id,provider,external_event_id,currency,amount_minor,reason,status) VALUES($1,$2,'lemon_squeezy',$3,$4,$5,$6,'active') ON CONFLICT(provider,external_event_id) DO NOTHING",[linkedIntent.customer_id,linkedIntent.id,eventId,linkedIntent.wallet_currency||'USD',linkedIntent.amount_minor,eventName]);
+    const holdInsert=await client.query("INSERT INTO marketplace_wallet_payment_holds(customer_id,payment_intent_id,provider,external_event_id,currency,amount_minor,reason,status) VALUES($1,$2,'lemon_squeezy',$3,$4,$5,$6,'active') ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[linkedIntent.customer_id,linkedIntent.id,eventId,linkedIntent.wallet_currency||'USD',linkedIntent.amount_minor,eventName]);
+    walletHoldCreated=Boolean(holdInsert.rowCount);
    }
    const webhookInsert=await client.query("INSERT INTO marketplace_provider_webhook_events(provider,external_event_id,event_type,payload_hash,signature_scheme,signature_valid,processing_status) VALUES('lemon_squeezy',$1,$2,$3,'hmac_sha256',true,'manual_review') ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[eventId,eventName,hash]);
    if(!webhookInsert.rowCount){
@@ -2135,7 +2137,7 @@ app.post('/api/v1/integrations/lemon-squeezy/buyer-webhook',{config:{rawBody:tru
     const incoming=Buffer.from(hash,'hex'),stored=Buffer.from(priorWebhook?.payload_hash||'','hex');
     if(!priorWebhook||priorWebhook.event_type!==eventName||incoming.length!==stored.length||!timingSafeEqual(incoming,stored)){await client.query('ROLLBACK');return reply.code(409).send({error:'Lemon Squeezy event identity was reused with a different payload'});}
    }
-   await client.query('COMMIT');return {accepted:true,processing:'manual_review',walletHoldCreated:Boolean(linkedIntent&&requiresPaymentReview)};
+   await client.query('COMMIT');return {accepted:true,processing:'manual_review',walletHoldCreated};
   }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
  }
  const orderId=String(body?.data?.id||''),intentId=String(body?.meta?.custom_data?.wallet_topup_intent_id||'');
