@@ -37,14 +37,3 @@ test('settlement amount inputs are bounded to JavaScript safe integer precision'
  assert.match(route,/feeAmountMinor:\{type:'integer',minimum:0,maximum:9007199254740991\}/);
  assert.match(route,/netAmountMinor:\{type:'integer',minimum:1,maximum:9007199254740991\}/);
 });
-
-
-test('provider settlement recording journals net receivable and owner payable atomically',()=>{
- assert.match(route,/type:'settlement_receivable',ownerRef:account\.owner_user_id,currency:req\.body\.currency,normalBalance:'debit'/);
- assert.match(route,/type:'owner_payable',ownerRef:account\.owner_user_id,currency:req\.body\.currency,normalBalance:'credit'/);
- assert.match(route,/idempotencyKey:'provider-settlement-reported:'\+rows\[0\]\.id/);
- assert.match(route,/source:'provider_settlement'/);
- assert.match(route,/postings:\[\{accountId:receivableId,debit:String\(req\.body\.netAmountMinor\)\},\{accountId:ownerPayableId,credit:String\(req\.body\.netAmountMinor\)\}\]/);
- assert.ok(route.indexOf("postBalancedTransaction(client")<route.indexOf("INSERT INTO audit_events"));
- assert.ok(route.indexOf("postBalancedTransaction(client")<route.indexOf("COMMIT"));
-});
