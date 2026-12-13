@@ -59,3 +59,15 @@ test('remote MCP calls use bounded SDK request timeouts and propagate configured
   assert.match(runtimeSource, /Math\.min\(Math\.max\(Number\(timeoutMs\) \|\| 30_000, 1_000\), 120_000\)/);
   assert.match(serverSource, /runtime\.callTool\(tool\.remoteConnectionId,tool\.remoteToolName,args,\{timeoutMs:tool\.listing\?\.timeout_ms\}\)/);
 });
+
+
+test('remote MCP listing timeout is retained on the discovered buyer tool',()=>{
+ const serverSource = readFile(new URL('../src/server.js', import.meta.url), 'utf8');
+ return serverSource.then(source=>{
+  const start=source.indexOf('async function buyerTools');
+  const end=source.indexOf("app.get('/api/v1/customers/orders'",start);
+  const buyerToolsSource=source.slice(start,end);
+  assert.match(buyerToolsSource,/listing,remoteConnectionId:connectionId/);
+  assert.match(source,/runtime\.callTool\(tool\.remoteConnectionId,tool\.remoteToolName,args,\{timeoutMs:tool\.listing\?\.timeout_ms\}\)/);
+ });
+});
