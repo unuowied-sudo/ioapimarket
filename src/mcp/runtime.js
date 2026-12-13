@@ -59,7 +59,6 @@ export class McpRuntime {
     if (!item) throw new Error('Connection not found');
     // Resolve once, reject every non-public answer, and pin the validated set
     // into the actual TCP connector. TLS still validates against the URL hostname.
-    const pinned = await createPinnedFetch(item.endpoint, process.env.MCP_ALLOWED_HOSTS || '');
     await this.disconnect(id);
 
     const headers = new Headers();
@@ -70,15 +69,17 @@ export class McpRuntime {
       if (typeof secret !== 'string' || !secret.length) throw new Error('MCP server secret reference is not configured');
       headers.set('Authorization', `Bearer ${secret}`);
     }
-    const transport = new StreamableHTTPClientTransport(pinned.url, {
-      requestInit: { headers },
-      fetch: pinned.fetch
-    });
-    const client = new Client(
-      { name: 'ioapimarket', version: '0.2.0' },
-      { versionNegotiation: { mode: 'auto' } }
-    );
+    const pinned = await createPinnedFetch(item.endpoint, process.env.MCP_ALLOWED_HOSTS || '');
+    let client;
     try {
+      const transport = new StreamableHTTPClientTransport(pinned.url, {
+        requestInit: { headers },
+        fetch: pinned.fetch
+      });
+      client = new Client(
+        { name: 'ioapimarket', version: '0.2.0' },
+        { versionNegotiation: { mode: 'auto' } }
+      );
       await client.connect(transport);
       const discovered = await client.listTools();
       const tools = Array.isArray(discovered.tools) ? discovered.tools : [];
@@ -91,7 +92,7 @@ export class McpRuntime {
       item.lastConnectedAt = new Date().toISOString();
       return { connection: this.#public(item), tools: this.getTools(id) };
     } catch (error) {
-      await client.close().catch(() => {});
+      await client?.close().catch(() => {});
       await pinned.close().catch(() => {});
       item.status = 'error';
       item.enabled = false;
