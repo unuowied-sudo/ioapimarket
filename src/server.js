@@ -1618,12 +1618,12 @@ app.post('/api/v1/admin/finance/owner-commission-reconciliation',{schema:{body:{
    await client.query('COMMIT');
    return reply.code(200).send({replayed:true,ownerId,reconciledCurrencies:prior.map(row=>row.idempotency_key.slice(batchPrefix.length+1))});
   }
-  const platformAccounts=(await client.query("SELECT id,currency,normal_balance FROM marketplace_billing_accounts WHERE account_type='platform_revenue' ORDER BY currency FOR UPDATE")).rows;
+  const platformAccounts=(await client.query("SELECT id,currency,normal_balance FROM marketplace_billing_accounts WHERE account_type='platform_revenue' ORDER BY currency")).rows;
   if(platformAccounts.some(account=>account.normal_balance!=='credit')){await client.query('ROLLBACK');return reply.code(409).send({error:'Platform revenue account has an unexpected normal balance'});}
   const pairs=[];
   for(const platform of platformAccounts){
    const ownerAccountId=await ensureBillingAccount(client,{type:'owner_payable',ownerRef:ownerId,currency:platform.currency,normalBalance:'credit'});
-   const ownerAccount=(await client.query("SELECT id,normal_balance FROM marketplace_billing_accounts WHERE id=$1 FOR UPDATE",[ownerAccountId])).rows[0];
+   const ownerAccount=(await client.query("SELECT id,normal_balance FROM marketplace_billing_accounts WHERE id=$1",[ownerAccountId])).rows[0];
    if(!ownerAccount||ownerAccount.normal_balance!=='credit'){await client.query('ROLLBACK');return reply.code(409).send({error:'Owner payable account has an unexpected normal balance',currency:platform.currency});}
    pairs.push({platform,ownerAccount});
   }
