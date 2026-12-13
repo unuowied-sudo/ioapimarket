@@ -5,12 +5,14 @@ function positiveId(value) {
  return /^[1-9][0-9]{0,15}$/.test(text)&&Number.isSafeInteger(Number(text))?text:null;
 }
 
-export function buildLemonSqueezyCheckoutPayload({storeId,variantId,amountMinor,intentId,email,redirectUrl,testMode=false}) {
+export function buildLemonSqueezyCheckoutPayload({storeId,variantId,amountMinor,intentId,email,redirectUrl,testMode=false,expiresAt}) {
  const store=positiveId(storeId),variant=positiveId(variantId);
  if(!store||!variant)throw new Error('Lemon Squeezy store and variant IDs must be positive numeric IDs');
  if(!Number.isSafeInteger(amountMinor)||amountMinor<1000||amountMinor>1000000000)throw new Error('Lemon Squeezy checkout amount is outside the permitted range');
  if(typeof intentId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(intentId))throw new Error('A valid internal payment intent ID is required');
  const redirect=new URL(redirectUrl);
+ const expires=new Date(expiresAt||Date.now()+30*60*1000);
+ if(!Number.isFinite(expires.getTime())||expires.getTime()<=Date.now())throw new Error('Lemon Squeezy checkout expiry must be in the future');
  if(redirect.protocol!=='https:'||redirect.username||redirect.password||redirect.hash)throw new Error('Lemon Squeezy redirect URL must be a credential-free HTTPS URL');
  return {data:{
   type:'checkouts',
@@ -19,16 +21,16 @@ export function buildLemonSqueezyCheckoutPayload({storeId,variantId,amountMinor,
    product_options:{enabled_variants:[Number(variant)],redirect_url:redirect.toString(),receipt_button_text:'Return to IO API Market'},
    checkout_options:{embed:false,discount:false,locale:'en'},
    checkout_data:{email:String(email||'').slice(0,254),custom:{wallet_topup_intent_id:intentId}},
-   expires_at:new Date(Date.now()+30*60*1000).toISOString(),
+   expires_at:expires.toISOString(),
    test_mode:Boolean(testMode)
   },
   relationships:{store:{data:{type:'stores',id:store}},variant:{data:{type:'variants',id:variant}}}
  }};
 }
 
-export async function createLemonSqueezyCheckout({apiKey,storeId,variantId,amountMinor,intentId,email,redirectUrl,testMode=false,fetchImpl=fetch}) {
+export async function createLemonSqueezyCheckout({apiKey,storeId,variantId,amountMinor,intentId,email,redirectUrl,testMode=false,expiresAt,fetchImpl=fetch}) {
  if(typeof apiKey!=='string'||apiKey.length<20)throw new Error('Lemon Squeezy API key is not configured');
- const payload=buildLemonSqueezyCheckoutPayload({storeId,variantId,amountMinor,intentId,email,redirectUrl,testMode});
+ const payload=buildLemonSqueezyCheckoutPayload({storeId,variantId,amountMinor,intentId,email,redirectUrl,testMode,expiresAt});
  const response=await fetchImpl(API_URL,{method:'POST',headers:{accept:'application/vnd.api+json','content-type':'application/vnd.api+json',authorization:'Bearer '+apiKey},body:JSON.stringify(payload),signal:AbortSignal.timeout(12000)});
  if(!response.ok)throw new Error('Lemon Squeezy checkout creation failed with HTTP '+response.status);
  const body=await response.json();
