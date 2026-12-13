@@ -515,7 +515,7 @@ app.post('/api/v1/admin/wallet-payment-holds/:id/release',{schema:{params:{type:
 app.get('/api/v1/admin/wallet-payments',async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
- const items=(await pool.query("SELECT i.id,i.customer_id,c.email,i.amount_minor,i.wallet_currency,i.provider_reference,i.status,i.created_at,i.expires_at FROM marketplace_alt_payment_intents i JOIN marketplace_customers c ON c.id=i.customer_id WHERE i.payment_method='wise_transfer' AND i.status='awaiting_payment' ORDER BY i.created_at ASC LIMIT 100")).rows;
+ const items=(await pool.query("SELECT i.id,i.customer_id,c.email,i.amount_minor,i.wallet_currency,i.provider_reference,i.status,i.created_at,i.expires_at FROM marketplace_alt_payment_intents i JOIN marketplace_customers c ON c.id=i.customer_id WHERE i.payment_method='wise_transfer' AND i.status IN ('awaiting_payment','manual_review') ORDER BY i.created_at ASC LIMIT 100")).rows;
  return {items};
 });
 app.post('/api/v1/admin/wallet-payments/:id/confirm',{schema:{params:{type:'object',additionalProperties:false,required:['id'],properties:{id:{type:'string',format:'uuid'}}},body:{type:'object',additionalProperties:false,required:['bankStatementReference','note'],properties:{bankStatementReference:{type:'string',minLength:3,maxLength:200,pattern:'.*\\S.*'},note:{type:'string',minLength:8,maxLength:500,pattern:'.*\\S.*'}}}}},async(req,reply)=>{
@@ -526,6 +526,11 @@ app.post('/api/v1/admin/wallet-payments/:id/confirm',{schema:{params:{type:'obje
   await client.query('BEGIN');
   const intent=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
   if(!intent||intent.payment_method!=='wise_transfer'||intent.status!=='awaiting_payment'){await client.query('ROLLBACK');return reply.code(409).send({error:'Wise transfer intent is not awaiting confirmation'});}
+  if(new Date(intent.expires_at).getTime()<Date.now()){
+   await client.query("UPDATE marketplace_alt_payment_intents SET status='manual_review',updated_at=now() WHERE id=$1",[intent.id]);
+   await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.wise_transfer_late_review_required','wallet_payment_intent',$2,$3::jsonb)",[req.user.id,intent.id,JSON.stringify({reason:'expired_before_admin_confirmation'})]);
+   await client.query('COMMIT');return reply.code(409).send({error:'Wise transfer intent has expired; payment requires manual reconciliation and was not credited'});
+  }
   const bankReference=String(req.body.bankStatementReference||'').trim();if(bankReference.length<3){await client.query('ROLLBACK');return reply.code(400).send({error:'Bank statement reference must contain at least three non-space characters'});}
   const duplicateWiseReference=(await client.query("SELECT payment_intent_id FROM marketplace_alt_payment_events WHERE provider='wise_transfer' AND external_event_id=$1",[bankReference])).rows[0];if(duplicateWiseReference){await client.query('ROLLBACK');return reply.code(409).send({error:'Wise bank statement reference has already been used'});}
   const walletId=await ensureBillingAccount(client,{type:'buyer_wallet',ownerRef:intent.customer_id,currency:'IDR',normalBalance:'credit'});
