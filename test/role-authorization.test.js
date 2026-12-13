@@ -10,6 +10,8 @@ test('role access matrix protects seller, owner/admin operations and MCP managem
   ['seller','POST','/api/v1/mcp/connections',false],
   ['owner','GET','/api/v1/owner/finance',true],
   ['owner','POST','/api/v1/mcp/connections',true],
+  ['owner','POST','/api/v1/admin/finance/owner-commission-reconciliation',false],
+  ['admin','POST','/api/v1/admin/finance/owner-commission-reconciliation',true],
   ['admin','POST','/api/v1/campaigns/123/review',true],
   ['operator','POST','/api/v1/campaigns/123/review',false],
   ['viewer','GET','/api/v1/owner/finance',false],
