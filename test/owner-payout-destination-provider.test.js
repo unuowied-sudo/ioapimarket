@@ -29,8 +29,8 @@ test('Owner finance and admin payout queue return the payout rail without exposi
   const adminQueueEnd = server.indexOf("app.post('/api/v1/admin/payouts/:id/reveal-destination'", adminQueueStart);
   const adminQueueRoute = server.slice(adminQueueStart, adminQueueEnd);
   assert.match(ownerFinanceRoute, /SELECT id,provider,bank_code,account_name,account_last4,status,is_default,created_at FROM marketplace_payout_destinations WHERE beneficiary_type='owner'/);
-  assert.match(ownerFinanceRoute, /d\\.provider AS payout_provider FROM marketplace_payout_requests/);
-  assert.match(adminQueueRoute, /d\\.provider AS payout_provider/);
+  assert.match(ownerFinanceRoute, /d\.provider AS payout_provider marketplace_payout_requests/);
+  assert.match(adminQueueRoute, /d\.provider AS payout_provider/);
   assert.match(ownerJs, /x\\.payout_provider\\|\\|'bank_transfer'/);
   assert.doesNotMatch(ownerFinanceRoute, /account_number_ciphertext/);
   assert.doesNotMatch(adminQueueRoute, /account_number_ciphertext/);
