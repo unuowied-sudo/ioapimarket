@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { verifyBep20Receipt, verifySolanaTokenTransaction, verifyTrc20Receipt, tronAddressHex, amountMinorToTokenUnits, uniqueStablecoinAmount } from '../src/marketplace/alternative-payments.js';
+import { verifyBep20Receipt, verifySolanaTokenTransaction, verifyTrc20Receipt, tronAddressHex, amountMinorToTokenUnits, uniqueStablecoinAmount, createPayPalOrder } from '../src/marketplace/alternative-payments.js';
 
 const contract='0x55d398326f99059ff775485246999027b3197955';
 const recipient='0x1111111111111111111111111111111111111111';
@@ -67,4 +67,21 @@ test('outgoing TRC20 verifier binds the transfer to the configured treasury send
  const info={id:'a'.repeat(64),receipt:{result:'SUCCESS'},log:[{address:tronContract.slice(2),topics:[topic,senderTopic,'0x'+tronRecipient.slice(2).padStart(64,'0')],data:'0x'+'0'.repeat(60)+'2710'}]};
  assert.equal(verifyTrc20Receipt(info,{contractAddress:tronContract,recipientAddress:tronRecipient,senderAddress:sender,expectedUnits:'10000'}),true);
  assert.equal(verifyTrc20Receipt(info,{contractAddress:tronContract,recipientAddress:tronRecipient,senderAddress:'41'+'44'.repeat(20),expectedUnits:'10000'}),false);
+});
+
+test('PayPal checkout binds signed return and cancel URLs to the internal payment intent',async()=>{
+ process.env.PAYPAL_CLIENT_ID='test-client';process.env.PAYPAL_CLIENT_SECRET='test-secret';process.env.PAYPAL_ENV='sandbox';process.env.APP_PUBLIC_URL='https://market.example';
+ const calls=[];const fetchImpl=async(url,options)=>{
+  calls.push({url,options});
+  if(String(url).endsWith('/v1/oauth2/token'))return {ok:true,json:async()=>({access_token:'access-token'})};
+  return {ok:true,json:async()=>({id:'ORDER-12345678',links:[{rel:'approve',href:'https://www.sandbox.paypal.com/checkoutnow?token=ORDER-12345678'}]})};
+ };
+ const referenceId='123e4567-e89b-42d3-a456-426614174000';
+ const result=await createPayPalOrder({amountMinor:2500,referenceId,fetchImpl});
+ assert.equal(result.orderId,'ORDER-12345678');
+ const request=JSON.parse(calls[1].options.body);
+ assert.equal(request.purchase_units[0].reference_id,referenceId);
+ assert.equal(request.application_context.return_url,'https://market.example/marketplace?paypal=return&intent='+referenceId);
+ assert.equal(request.application_context.cancel_url,'https://market.example/marketplace?paypal=cancel&intent='+referenceId);
+ assert.equal(request.application_context.shipping_preference,'NO_SHIPPING');
 });
