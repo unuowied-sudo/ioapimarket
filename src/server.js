@@ -621,16 +621,21 @@ app.post('/mcp/v1',async(req,reply)=>{
    // A remote tool's isError response does not prove that no side effect occurred.
    // Keep the charge unresolved until an operator reconciles the upstream outcome.
    if(result?.isError){
-    outcome=tool.remoteConnectionId?'unknown':'failure';
-    if(tool.remoteConnectionId)unknownReason='Remote MCP tool reported an error; upstream side effects cannot be confirmed.';
+    // HTTP/API error responses can follow a committed upstream side effect (for
+    // example, a gateway timeout after the provider completed a POST). Never
+    // auto-refund solely because an outbound provider returned a non-2xx result.
+    outcome='unknown';
+    unknownReason='Upstream API or MCP tool reported an error; side effects cannot be confirmed and require reconciliation.';
    }
   } catch(error) {
-   const timeout=tool.remoteConnectionId&&['REQUEST_TIMEOUT','RequestTimeout'].includes(String(error?.code||''));
-   outcome=tool.remoteConnectionId?'unknown':'failure';
-   if(tool.remoteConnectionId)unknownReason=timeout
-    ?'Upstream MCP call timed out; outcome requires reconciliation.'
-    :'Remote MCP request failed without a trustworthy execution result; upstream side effects cannot be confirmed.';
-   result={isError:true,content:[{type:'text',text:(unknownReason||'Upstream tool call failed: ')+String(error.message||'unknown error').slice(0,300)}]};
+   // Transport failures and timeouts are ambiguous for both remote MCP and
+   // OpenAPI calls: the upstream may have committed before the response was lost.
+   outcome='unknown';
+   const timeout=['REQUEST_TIMEOUT','RequestTimeout','UND_ERR_CONNECT_TIMEOUT','UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT','TimeoutError'].includes(String(error?.code||error?.name||''));
+   unknownReason=timeout
+    ?'Upstream call timed out; outcome requires reconciliation.'
+    :'Upstream request failed without a trustworthy execution result; side effects cannot be confirmed.';
+   result={isError:true,content:[{type:'text',text:unknownReason+' '+String(error.message||'unknown error').slice(0,300)}]};
   }
   const duration=Math.max(0,Date.now()-started);
   const resultClient=await pool.connect();
