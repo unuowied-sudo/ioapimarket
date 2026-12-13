@@ -171,28 +171,4 @@ Promise.all([loadCategories(),loadListings()]).catch(e=>notice(e.message));
 const params=new URLSearchParams(location.search);if(params.get('login')==='success'){history.replaceState({},'',location.pathname);notice('Google sign-in successful.');}restoreBuyer();
 
 
-/* Shared theme preference: Pure Daylight by default, Obsidian optional. */
-(function initTheme(){
- const root=document.documentElement;
- let saved='light';
- try{saved=localStorage.getItem('ioapimarket-theme')||'light';}catch{}
- const apply=theme=>{
-  const dark=theme==='dark';
-  root.dataset.theme=dark?'dark':'light';
-  /* Keep mobile browser chrome synchronized with the active theme. */
-const themeColorMeta=document.querySelector('meta[name="theme-color"]');
-if(themeColorMeta)themeColorMeta.setAttribute('content',dark?'#09090b':'#fafafa');
-  const toggle=document.getElementById('theme-toggle');
-  if(toggle){toggle.classList.toggle('is-dark',dark);toggle.setAttribute('aria-checked',String(dark));toggle.setAttribute('aria-label',dark?'Switch to light mode':'Switch to dark mode');toggle.title=dark?'Switch to light mode':'Switch to dark mode';}
- };
- apply(saved);
- document.addEventListener('DOMContentLoaded',()=>{
-  const toggle=document.getElementById('theme-toggle');
-  if(!toggle)return;
-  toggle.addEventListener('click',()=>{
-   const next=root.dataset.theme==='dark'?'light':'dark';
-   apply(next);
-   try{localStorage.setItem('ioapimarket-theme',next);}catch{}
-  });
- });
-})();
+
