@@ -71,16 +71,22 @@
     }
     function renderRefundQueue(items) {
       $('refund-review-items').innerHTML = items.length ? items.map(job => {
+        const billable = job.billable !== false;
         const amount = Number(job.amount_minor || 0) / (job.currency === 'IDR' ? 1 : 100);
-        const amountLabel = new Intl.NumberFormat('en-US',{style:'currency',currency:job.currency,minimumFractionDigits:job.currency === 'IDR' ? 0 : 2,maximumFractionDigits:job.currency === 'IDR' ? 0 : 2}).format(amount);
+        const amountLabel = billable
+          ? new Intl.NumberFormat('en-US',{style:'currency',currency:job.currency,minimumFractionDigits:job.currency === 'IDR' ? 0 : 2,maximumFractionDigits:job.currency === 'IDR' ? 0 : 2}).format(amount)
+          : 'No charge · included/free call';
         const reviewable = job.status === 'manual_review';
+        const actions = billable
+          ? '<button data-refund-decision="refund" data-usage="' + esc(job.usage_id) + '">Approve refund</button><button class="danger" data-refund-decision="no_refund" data-usage="' + esc(job.usage_id) + '">Confirm success · no refund</button>'
+          : '<button data-refund-decision="failure" data-usage="' + esc(job.usage_id) + '">Confirm failure · restore quota</button><button class="danger" data-refund-decision="success" data-usage="' + esc(job.usage_id) + '">Confirm success</button>';
         return '<article class="item"><div class="row"><strong>' + esc(amountLabel) + '</strong>' + statusPill(job.status) + '</div>' +
-          '<p class="muted small">Usage ' + esc(job.usage_id) + ' · Entitlement ' + esc(job.entitlement_id) + '</p>' +
+          '<p class="muted small">Usage ' + esc(job.usage_id) + ' · Entitlement ' + esc(job.entitlement_id || 'Not linked') + '</p>' +
           '<p class="muted small">Attempts: ' + esc(job.attempts) + ' · Updated: ' + esc(job.updated_at) + '</p>' +
           (job.last_error ? '<p class="muted small">Review context: ' + esc(job.last_error) + '</p>' : '') +
-          (reviewable ? '<label for="refund-note-' + esc(job.usage_id) + '">Evidence / decision note (minimum 8 characters)</label><textarea id="refund-note-' + esc(job.usage_id) + '" maxlength="500" rows="2" placeholder="Record provider verification and reason…"></textarea><div class="actions"><button data-refund-decision="refund" data-usage="' + esc(job.usage_id) + '">Approve refund</button><button class="danger" data-refund-decision="no_refund" data-usage="' + esc(job.usage_id) + '">Do not refund</button></div>' : '<p class="muted small">No manual decision available for this status.</p>') +
+          (reviewable ? '<label for="refund-note-' + esc(job.usage_id) + '">Evidence / decision note (minimum 8 characters)</label><textarea id="refund-note-' + esc(job.usage_id) + '" maxlength="500" rows="2" placeholder="Record provider verification and reason…"></textarea><div class="actions">' + actions + '</div>' : '<p class="muted small">No manual decision available for this status.</p>') +
           '</article>';
-      }).join('') : '<p class="muted small">No refund cases require attention.</p>';
+      }).join('') : '<p class="muted small">No refund or call-outcome cases require attention.</p>';
     }
     let ownerReconciliationRetryKey=null;
     function formatLedgerBalance(value,currency) {
@@ -314,9 +320,9 @@
       const button=event.target.closest('button[data-refund-decision]');if(!button)return;
       const usageId=button.dataset.usage,decision=button.dataset.refundDecision,note=$('refund-note-'+usageId)?.value.trim()||'';
       if(note.length<8){$('message').textContent='Add a meaningful evidence note (at least 8 characters).';return;}
-      if(!window.confirm(decision==='refund'?'Approve and process this refund?':'Confirm that no refund is required?'))return;
+      if(!window.confirm(({refund:'Approve and process this refund?',no_refund:'Confirm successful execution and no refund?',failure:'Confirm failed execution and restore included/free quota?',success:'Confirm successful execution?'}[decision]||'Confirm reconciliation decision?')))return;
       button.disabled=true;
-      try{await api('/api/v1/admin/marketplace-refunds/'+encodeURIComponent(usageId)+'/resolve',{method:'POST',body:JSON.stringify({decision,note})});await loadRefundQueue();$('message').textContent='Refund review decision recorded.';}
+      try{await api('/api/v1/admin/marketplace-refunds/'+encodeURIComponent(usageId)+'/resolve',{method:'POST',body:JSON.stringify({decision,note})});await loadRefundQueue();$('message').textContent='Call reconciliation decision recorded.';}
       catch(error){$('message').textContent=error.message;button.disabled=false;}
     });
     $('mcp-approval-status').addEventListener('change',async()=>{try{await loadMcpApprovals();}catch(error){$('message').textContent=error.message;}});
