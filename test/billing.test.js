@@ -18,6 +18,17 @@ test('rejects invalid bank account input and tampered ciphertext',()=>{
  assert.throws(()=>decryptBankAccount([iv,tag,data.slice(0,-2)+'AA'].join('.')));
 });
 
+test('ledger transactions reject duplicate account postings',async()=>{
+ const client={query:async()=>({rows:[]})};
+ await assert.rejects(()=>postBalancedTransaction(client,{
+  idempotencyKey:'duplicate-account',source:'manual_adjustment',description:'duplicate account',
+  postings:[
+   {accountId:'same-account',debit:100},
+   {accountId:'same-account',credit:100}
+  ]
+ }),/duplicate account postings/);
+});
+
 test('ledger posting helper refuses unbalanced entries before writing',async()=>{
  const client={query:async()=>({rows:[]})};
  await assert.rejects(()=>postBalancedTransaction(client,{idempotencyKey:'x',source:'manual_adjustment',description:'test',postings:[
