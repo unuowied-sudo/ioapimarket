@@ -116,6 +116,10 @@ test('Owner payout UI offers only verified IDR bank rails and safely labels othe
 });
 
 
+test('PayPal destination masking never returns the raw email, including a one-character local part',()=>{
+ assert.match(route,/value\\.replace\\(\\/\\^\\(\\[\\^@\\]\\{1,2\\}\\)\\[\\^@\\]\\*\\(@\\.\\*\\)\\$\\//);
+});
+
 test('crypto owner destination requires a fresh signed wallet challenge before admin verification',()=>{
  const challengeStart=server.indexOf("app.post('/api/v1/owner/payout-destinations/:id/ownership-challenge'");
  const proofStart=server.indexOf("app.post('/api/v1/owner/payout-destinations/:id/verify-signature'");
