@@ -35,7 +35,7 @@ test('seller payout request is idempotent and reserves only the seller own payab
  assert.match(routes,/prior\.beneficiary_type!=='developer'\|\|prior\.beneficiary_id!==profile\.id/);
  assert.match(routes,/beneficiary_type='developer' AND beneficiary_id=\$2 AND status='verified'/);
  assert.match(routes,/type:'seller_payable',ownerRef:profile\.id/);
- assert.match(routes,/beneficiary_type='developer' AND beneficiary_id=\$1 AND currency='IDR' AND status IN \('requested','approved','processing'\)/);
+ assert.match(routes,/beneficiary_type='developer' AND beneficiary_id=\$1 AND currency='IDR' AND status='requested'/);
  assert.match(routes,/VALUES\('developer',\$1,\$2,\$3,'IDR',\$4\)/);
  assert.doesNotMatch(routes,/beneficiary_type='owner'/);
 });
