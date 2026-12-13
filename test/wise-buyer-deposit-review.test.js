@@ -33,3 +33,12 @@ test('admin portal loads and submits Wise deposit evidence',()=>{
  assert.match(app,/data-wallet-payment-confirm/);
  assert.match(app,/reference\.length<3\|\|note\.length<8/);
 });
+
+test('expired Wise transfer intents are sent to manual review and never credited automatically',()=>{
+ assert.match(confirmRoute,/new Date\(intent\.expires_at\)\.getTime\(\)<Date\.now\(\)/);
+ assert.match(confirmRoute,/status='manual_review'/);
+ assert.match(confirmRoute,/billing\.wise_transfer_late_review_required/);
+ assert.match(confirmRoute,/payment requires manual reconciliation and was not credited/);
+ assert.match(listRoute,/status IN \('awaiting_payment','manual_review'\)/);
+ assert.match(app,/Expired transfer intent: do not credit automatically/);
+});
