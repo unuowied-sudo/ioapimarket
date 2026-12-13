@@ -94,7 +94,7 @@ try {
           && storedChecksum === 'd7a48984517c9a2d8e946a3b7914d0f182b4ca786d8a60f1d8302a730d58a3df'
           && migration.checksum === 'b3bfe4918e67ea3365034f7866479548482e8eec3c9259296161d5b46a7b96ac';
         if (existing.name !== migration.name || (storedChecksum !== migration.checksum && !legacy028)) {
-          throw new Error('Applied migration was modified: ' + migration.name + '. Stored checksum=' + storedChecksum + '; repository checksum=' + migration.checksum + '. Restore the original file and add a new forward migration.');
+          throw new Error('Applied migration was modified: ' + migration.name + '. Stored name=' + existing.name + '; repository name=' + migration.name + '; stored checksum=' + storedChecksum + '; repository checksum=' + migration.checksum + '. Restore the original file and add a new forward migration.');
         }
         if (legacy028) {
           console.warn('LEGACY COMPATIBILITY: preserving the previously applied 028 migration checksum; buyer usage indexes are reconciled by migration 032.');
