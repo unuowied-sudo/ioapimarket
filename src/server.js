@@ -2057,7 +2057,7 @@ app.post('/api/v1/admin/settlement-records',{schema:{body:{type:'object',additio
   const ownerPayableId=await ensureBillingAccount(client,{type:'owner_payable',ownerRef:account.owner_user_id,currency:req.body.currency,normalBalance:'credit'});
   await postBalancedTransaction(client,{
    idempotencyKey:'provider-settlement-reported:'+rows[0].id,
-   source:'manual_adjustment',
+   source:'provider_settlement',
    description:'Recognize net provider settlement payable to company owner',
    metadata:{settlementRecordId:rows[0].id,provider:account.provider,externalPayoutReference:req.body.externalPayoutReference,grossAmountMinor:String(req.body.grossAmountMinor),feeAmountMinor:String(req.body.feeAmountMinor),netAmountMinor:String(req.body.netAmountMinor),currency:req.body.currency},
    createdBy:req.user.id,
