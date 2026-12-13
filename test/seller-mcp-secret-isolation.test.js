@@ -6,12 +6,12 @@ const server = await readFile(new URL('../src/server.js', import.meta.url), 'utf
 
 test('seller MCP registration does not accept shared platform secret references',()=>{
  const route=server.slice(server.indexOf("app.post('/api/v1/publisher/mcp-servers',"),server.indexOf("app.get('/api/v1/publisher/mcp-servers'"));
- assert.doesNotMatch(route,/secretRef/);
- assert.match(route,/VALUES\\(\\$1,\\$2,\\$3,NULL,\\$4,\\$5,\\$6,\\$7,\\$8\\)/);
- assert.match(route,/hasCredential:Boolean\\(encrypted\\)/);
+ assert.equal(route.includes('secretRef'),false);
+ assert.ok(route.includes('VALUES($1,$2,$3,NULL,$4,$5,$6,$7,$8)'));
+ assert.ok(route.includes('hasCredential:Boolean(encrypted)'));
 });
 
 test('seller MCP runtime never resolves seller credentials from process-wide secret references',()=>{
- assert.doesNotMatch(server,/secretEnv:server\\.secret_ref/);
- assert.match(server,/authToken=decryptMcpCredential/);
+ assert.equal(server.includes('secretEnv:server.secret_ref'),false);
+ assert.ok(server.includes('authToken=decryptMcpCredential'));
 });
