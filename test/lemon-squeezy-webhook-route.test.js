@@ -63,3 +63,36 @@ test('Lemon Squeezy refund and dispute webhooks flag the linked wallet intent fo
  assert.match(route,/lemon_squeezy_webhook','pending'/);
  assert.match(route,/processing_status\) VALUES\('lemon_squeezy'/);
 });
+
+test('Lemon Squeezy refund/dispute events create a persistent Buyer wallet hold and serialize against spending',()=>{
+ assert.match(route,/disputeOrderId=String\(body\?\.data\?\.attributes\?\.order_id/);
+ assert.match(route,/linkedOrderId=resourceType==='orders'\?resourceId:disputeOrderId/);
+ assert.match(route,/pg_advisory_xact_lock\(hashtext\(\$1\),hashtext\(\$2\)\)/);
+ assert.match(route,/INSERT INTO marketplace_wallet_payment_holds/);
+ assert.match(route,/ON CONFLICT\(provider,external_event_id\) DO NOTHING/);
+});
+
+test('wallet purchase and paid MCP calls reject active provider holds under the same customer/currency lock',()=>{
+ const purchaseStart=server.indexOf("app.post('/api/v1/customers/orders'");
+ const purchaseEnd=server.indexOf("app.get('/api/v1/customers/orders'",purchaseStart);
+ const purchase=server.slice(purchaseStart,purchaseEnd);
+ const meteringStart=server.indexOf("app.post('/mcp/v1'");
+ const meteringEnd=server.indexOf("app.post('/api/v1/mcp/connections'",meteringStart);
+ const metering=server.slice(meteringStart,meteringEnd);
+ assert.match(purchase,/marketplace_wallet_payment_holds WHERE customer_id=\$1 AND currency=\$2 AND status='active'/);
+ assert.match(purchase,/reply\.code\(423\)/);
+ assert.match(metering,/marketplace_wallet_payment_holds WHERE customer_id=\$1 AND currency=\$2 AND status='active'/);
+ assert.match(metering,/code:-32007/);
+});
+
+test('wallet hold can only be released by an admin with documented resolution evidence and audit trail',()=>{
+ const start=server.indexOf("app.post('/api/v1/admin/wallet-payment-holds/:id/release'");
+ const end=server.indexOf("app.get('/api/v1/admin/wallet-payments'",start);
+ const release=server.slice(start,end);
+ assert.match(release,/req\.user\.role!=='admin'/);
+ assert.match(release,/resolutionReference/);
+ assert.match(release,/resolutionNote/);
+ assert.match(release,/FOR UPDATE/);
+ assert.match(release,/billing\.wallet_payment_hold_released/);
+ assert.match(release,/status='released'/);
+});
