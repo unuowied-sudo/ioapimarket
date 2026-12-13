@@ -52,3 +52,15 @@ test('recording a provider payout report alone does not credit owner payable',()
  assert.doesNotMatch(route,/type:'owner_payable'/);
  assert.doesNotMatch(route,/postBalancedTransaction\(client/);
 });
+
+test('settlement reconciliation trims and rejects empty bank statement references',()=>{
+ assert.match(reconcileRoute,/const bankReference=req\.body\.bankStatementReference\.trim\(\)/);
+ assert.match(reconcileRoute,/if\(bankReference\.length<3\)/);
+ assert.match(reconcileRoute,/bank_statement_reference=\$1/);
+ assert.match(reconcileRoute,/\[bankReference,/);
+});
+
+test('settlement reconciliation enforces unique bank statement evidence at the database layer',()=>{
+ assert.match(server,/CREATE UNIQUE INDEX IF NOT EXISTS marketplace_owner_settlement_bank_reference_uq/);
+ assert.match(server,/ON marketplace_owner_settlement_records\(owner_user_id,currency,bank_statement_reference\)/);
+});
