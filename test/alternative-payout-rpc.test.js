@@ -79,7 +79,7 @@ test('Solana payout requires mainnet genesis, matching signature and exact final
             err: null,
             preTokenBalances: [
               { mint, owner: 'recipient', uiTokenAmount: { amount: '100' } },
-              { mint, owner: 'treasury', uiTokenAmount: { amount: '900' } }
+              { mint, owner: 'treasury', uiTokenAmount: { amount: '1000' } }
             ],
             postTokenBalances: [
               { mint, owner: 'recipient', uiTokenAmount: { amount: '1100' } },
