@@ -1513,7 +1513,7 @@ app.post('/api/v1/owner/payouts',{schema:{body:{type:'object',additionalProperti
    await client.query('COMMIT');return reply.code(200).send({...prior,replayed:true});
   }
   if(profile.payout_kyc_status!=='verified'||profile.merchant_verification_status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'PT Perorangan merchant KYC is not verified'});}
-  const destination=(await client.query("SELECT id FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='owner' AND beneficiary_id=$2 AND status='verified'",[req.body.destinationId,req.user.id])).rows[0];
+  const destination=(await client.query("SELECT id FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='owner' AND beneficiary_id=$2 AND status='verified' FOR UPDATE",[req.body.destinationId,req.user.id])).rows[0];
   if(!destination){await client.query('ROLLBACK');return reply.code(400).send({error:'Verified owner bank destination required'});}
   const balance=BigInt(await getBillingBalance(client,{type:'owner_payable',ownerRef:req.user.id,currency:'IDR'}));
   const pending=(await client.query("SELECT COALESCE(sum(amount_minor),0)::text AS amount FROM marketplace_payout_requests WHERE beneficiary_type='owner' AND beneficiary_id=$1 AND currency='IDR' AND status='requested'",[req.user.id])).rows[0];
@@ -1563,7 +1563,7 @@ app.post('/api/v1/publisher/payouts',{schema:{body:{type:'object',additionalProp
    await client.query('COMMIT');return reply.code(200).send({...prior,replayed:true});
   }
   if(profile.verification_status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Seller identity verification is not complete'});}
-  const destination=(await client.query("SELECT id FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='developer' AND beneficiary_id=$2 AND status='verified'",[req.body.destinationId,profile.id])).rows[0];
+  const destination=(await client.query("SELECT id FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='developer' AND beneficiary_id=$2 AND status='verified' FOR UPDATE",[req.body.destinationId,profile.id])).rows[0];
   if(!destination){await client.query('ROLLBACK');return reply.code(400).send({error:'Verified seller bank destination required'});}
   await client.query("SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))",['developer',profile.id]);
   const balance=BigInt(await getBillingBalance(client,{type:'seller_payable',ownerRef:profile.id,currency:'IDR'}));
@@ -1716,15 +1716,18 @@ app.post('/api/v1/admin/settlement-accounts/:id/review',{schema:{body:{type:'obj
 app.post('/api/v1/admin/settlement-records',{schema:{body:{type:'object',additionalProperties:false,required:['settlementAccountId','externalPayoutReference','grossAmountMinor','feeAmountMinor','netAmountMinor','currency','idempotencyKey'],properties:{settlementAccountId:{type:'string',format:'uuid'},externalPayoutReference:{type:'string',minLength:2,maxLength:200},grossAmountMinor:{type:'integer',minimum:1},feeAmountMinor:{type:'integer',minimum:0},netAmountMinor:{type:'integer',minimum:1},currency:{type:'string',pattern:'^[A-Z]{3}$'},idempotencyKey:{type:'string',minLength:8,maxLength:200},expectedArrivalAt:{type:'string',format:'date-time'},evidenceReference:{type:'string',maxLength:500}}}}},async(req,reply)=>{
  if(req.user.role!=='admin')return reply.code(403).send({error:'Admin role required'});
  if(req.body.grossAmountMinor-req.body.feeAmountMinor!==req.body.netAmountMinor)return reply.code(400).send({error:'Net settlement must equal gross less fees'});
- const account=(await pool.query("SELECT id,owner_user_id,provider,settlement_currency,eligibility_status,verification_status FROM marketplace_owner_settlement_accounts WHERE id=$1",[req.body.settlementAccountId])).rows[0];
- if(!account)return reply.code(404).send({error:'Settlement account not found'});
- if(account.eligibility_status!=='eligible'||account.verification_status!=='verified')return reply.code(409).send({error:'Settlement account is not eligible and verified'});
- 
- if(account.settlement_currency!==req.body.currency)return reply.code(400).send({error:'Settlement currency mismatch'});
- const {rows}=await pool.query("INSERT INTO marketplace_owner_settlement_records(owner_user_id,settlement_account_id,provider,external_payout_reference,gross_amount_minor,fee_amount_minor,net_amount_minor,currency,status,expected_arrival_at,evidence_reference,idempotency_key,recorded_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'reported',$9,$10,$11,$12) ON CONFLICT(idempotency_key) DO NOTHING RETURNING id,provider,external_payout_reference,gross_amount_minor,fee_amount_minor,net_amount_minor,currency,status,created_at",[account.owner_user_id,account.id,account.provider,req.body.externalPayoutReference,req.body.grossAmountMinor,req.body.feeAmountMinor,req.body.netAmountMinor,req.body.currency,req.body.expectedArrivalAt||null,req.body.evidenceReference||null,req.body.idempotencyKey,req.user.id]);
- if(!rows[0])return reply.code(409).send({error:'Duplicate settlement record or idempotency key'});
- await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.settlement_recorded','owner_settlement_record',$2,$3::jsonb)",[req.user.id,rows[0].id,JSON.stringify({provider:account.provider,externalPayoutReference:req.body.externalPayoutReference,netAmountMinor:req.body.netAmountMinor,currency:req.body.currency})]);
- return reply.code(201).send(rows[0]);
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const account=(await client.query("SELECT id,owner_user_id,provider,settlement_currency,eligibility_status,verification_status FROM marketplace_owner_settlement_accounts WHERE id=$1 FOR UPDATE",[req.body.settlementAccountId])).rows[0];
+  if(!account){await client.query('ROLLBACK');return reply.code(404).send({error:'Settlement account not found'});}
+  if(account.eligibility_status!=='eligible'||account.verification_status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Settlement account is not eligible and verified'});}
+  if(account.settlement_currency!==req.body.currency){await client.query('ROLLBACK');return reply.code(400).send({error:'Settlement currency mismatch'});}
+  const {rows}=await client.query("INSERT INTO marketplace_owner_settlement_records(owner_user_id,settlement_account_id,provider,external_payout_reference,gross_amount_minor,fee_amount_minor,net_amount_minor,currency,status,expected_arrival_at,evidence_reference,idempotency_key,recorded_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'reported',$9,$10,$11,$12) ON CONFLICT(idempotency_key) DO NOTHING RETURNING id,provider,external_payout_reference,gross_amount_minor,fee_amount_minor,net_amount_minor,currency,status,created_at",[account.owner_user_id,account.id,account.provider,req.body.externalPayoutReference,req.body.grossAmountMinor,req.body.feeAmountMinor,req.body.netAmountMinor,req.body.currency,req.body.expectedArrivalAt||null,req.body.evidenceReference||null,req.body.idempotencyKey,req.user.id]);
+  if(!rows[0]){await client.query('ROLLBACK');return reply.code(409).send({error:'Duplicate settlement record or idempotency key'});}
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.settlement_recorded','owner_settlement_record',$2,$3::jsonb)",[req.user.id,rows[0].id,JSON.stringify({provider:account.provider,externalPayoutReference:req.body.externalPayoutReference,netAmountMinor:req.body.netAmountMinor,currency:req.body.currency})]);
+  await client.query('COMMIT');return reply.code(201).send(rows[0]);
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
 app.post('/api/v1/admin/settlement-records/:id/reconcile',{schema:{body:{type:'object',additionalProperties:false,required:['bankStatementReference'],properties:{bankStatementReference:{type:'string',minLength:3,maxLength:200},settledAt:{type:'string',format:'date-time'}}}}},async(req,reply)=>{
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin reconciliation required'});
