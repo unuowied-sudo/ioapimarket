@@ -99,6 +99,25 @@ test('ledger idempotency rejects the same postings when transaction metadata dif
  }),/already used for a different ledger transaction/);
 });
 
+test('ledger idempotency treats metadata JSON key order and omitted undefined values consistently',async()=>{
+ const client={query:async(sql)=>{
+  if(sql.includes('SELECT id FROM marketplace_billing_accounts WHERE id=ANY'))return {rows:[]};
+  if(sql.includes('INSERT INTO marketplace_ledger_transactions'))return {rows:[]};
+  if(sql.includes('SELECT id,source,description,metadata'))return {rows:[{id:'ledger-existing',source:'seller_payout',description:'Payout settled',metadata:{providerReference:'provider-1',details:{currency:'IDR',amount:100}}}]};
+  if(sql.includes('SELECT account_id,debit_minor'))return {rows:[
+   {account_id:'clearing',debit:'100',credit:'0'},
+   {account_id:'cash',debit:'0',credit:'100'}
+  ]};
+  throw new Error('Unexpected query: '+sql);
+ }};
+ const result=await postBalancedTransaction(client,{
+  idempotencyKey:'payout-paid:metadata-normalization',source:'seller_payout',description:'Payout settled',
+  metadata:{details:{amount:100,currency:'IDR'},providerReference:'provider-1',transient:undefined},
+  postings:[{accountId:'clearing',debit:100},{accountId:'cash',credit:100}]
+ });
+ assert.deepEqual(result,{id:'ledger-existing',duplicate:true});
+});
+
 test('ledger idempotency accepts an exact replay only',async()=>{
  const client={query:async(sql)=>{
   if(sql.includes('SELECT id FROM marketplace_billing_accounts WHERE id=ANY'))return {rows:[]};
