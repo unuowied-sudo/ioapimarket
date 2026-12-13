@@ -23,7 +23,7 @@ test('retirement preserves history and expires only pending Xendit intents', () 
 
 test('Buyer wallet exposes TRC-20 only through the configured official-rail verifier', () => {
   assert.match(server, /id:'usdt_trc20',label:'USDT \(TRC-20\)'/);
-  assert.match(server, /verifyTrc20Payment\(req\.body\.transactionReference/);
+  assert.match(server, /verifyTrc20Payment\(transactionReference/);
   assert.match(server, /TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t/);
   assert.match(trc20Migration, /'usdt_trc20'/);
   assert.match(trc20Migration, /'tron_rpc'/);
