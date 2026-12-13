@@ -1,5 +1,5 @@
 const privileged=['owner','admin'];
-const adminOnlyPrefixes=['/api/v1/admin/wallet-payments/','/api/v1/admin/owner-profiles/','/api/v1/admin/payout-destinations/','/api/v1/admin/payouts/','/api/v1/admin/settlement-accounts/','/api/v1/admin/settlement-records'];
+const adminOnlyPrefixes=['/api/v1/admin/wallet-payments/','/api/v1/admin/owner-profiles/','/api/v1/admin/payout-destinations/','/api/v1/admin/payouts/','/api/v1/admin/settlement-accounts/','/api/v1/admin/settlement-records','/api/v1/admin/finance/owner-commission-reconciliation'];
 export function roleAccessDenial({role,method='GET',path='',canReadRegistry=false}){
  if(path.startsWith('/api/v1/publisher/')&&role!=='seller')return 'Seller role required';
  if(role==='seller'&&!path.startsWith('/api/v1/publisher/'))return 'Seller accounts may only access seller portal resources';
