@@ -42,7 +42,8 @@ test('full payout destination reveal is audited, no-store and requires dual cont
  const route=server.slice(start,end);
  assert.ok(start>=0&&end>start);
  assert.match(route,/req\.user\.role!=='admin'/);
- assert.match(route,/payout\.status!=='approved'/);
+ assert.match(route,/payout\.status!=='processing'/);
+ assert.match(route,/payout\.execution_claimed_by!==req\.user\.id/);
  assert.match(route,/!payout\.reviewed_by\|\|payout\.reviewed_by===req\.user\.id/);
  assert.match(route,/payout_destination_revealed/);
  assert.match(route,/decryptBankAccount\(destination\.account_number_ciphertext\)/);
