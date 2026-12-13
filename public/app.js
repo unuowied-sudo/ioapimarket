@@ -18,7 +18,7 @@
         api('/api/v1/overview'), api('/api/v1/campaigns'), api('/api/v1/marketing/channels'), api('/api/v1/content/drafts'), api('/api/v1/research/communities'), api('/api/v1/analytics/summary')
       ]);
       if (currentUser.role === 'viewer') $('mcp-skills-card').classList.add('hidden');
-      if (currentUser.role === 'admin') { await Promise.all([loadRefundQueue(),loadPayoutQueue()]); }
+      if (currentUser.role === 'admin') { await Promise.all([loadRefundQueue(),loadPayoutQueue(),loadOwnerCommissionReconciliation()]); }
       else { const mcpData = await api('/api/v1/mcp/connections'); await loadMcpWorkspace(mcpData.items); }
       $('mcps').textContent = overview.mcpConnections;
       $('drafts').textContent = overview.campaigns.drafts;
@@ -81,6 +81,27 @@
           (reviewable ? '<label for="refund-note-' + esc(job.usage_id) + '">Evidence / decision note (minimum 8 characters)</label><textarea id="refund-note-' + esc(job.usage_id) + '" maxlength="500" rows="2" placeholder="Record provider verification and reason…"></textarea><div class="actions"><button data-refund-decision="refund" data-usage="' + esc(job.usage_id) + '">Approve refund</button><button class="danger" data-refund-decision="no_refund" data-usage="' + esc(job.usage_id) + '">Do not refund</button></div>' : '<p class="muted small">No manual decision available for this status.</p>') +
           '</article>';
       }).join('') : '<p class="muted small">No refund cases require attention.</p>';
+    }
+    let ownerReconciliationRetryKey=null;
+    function formatLedgerBalance(value,currency) {
+      let amount=BigInt(String(value||'0')),negative=amount<0n;if(negative)amount=-amount;
+      if(currency==='IDR')return 'IDR '+(negative?'-':'')+new Intl.NumberFormat('id-ID').format(amount);
+      const whole=amount/100n,fraction=String(amount%100n).padStart(2,'0');
+      return currency+' '+(negative?'-':'')+new Intl.NumberFormat('en-US').format(whole)+'.'+fraction;
+    }
+    async function loadOwnerCommissionReconciliation() {
+      if(currentUser?.role!=='admin')return;
+      const button=$('owner-commission-reconcile');
+      button.disabled=true;
+      const data=await api('/api/v1/admin/finance/owner-commission-reconciliation');
+      const rows=data.preview||[];
+      const hasNegative=rows.some(item=>BigInt(item.platformRevenueBalanceMinor)<0n);
+      const hasPositive=rows.some(item=>BigInt(item.platformRevenueBalanceMinor)>0n);
+      $('owner-commission-preview-results').innerHTML='<p class="muted small">Owner accounts found: '+esc(data.ownerCount)+' · Reconciliation requires exactly one Owner.</p>'+
+        (rows.length?rows.map(item=>'<article class="item"><div class="row"><strong>'+esc(item.currency)+'</strong><span>'+esc(formatLedgerBalance(item.platformRevenueBalanceMinor,item.currency))+'</span></div><p class="muted small">Residual platform revenue · Existing Owner payable: '+esc(formatLedgerBalance((data.ownerBalances||[]).find(x=>x.currency===item.currency)?.ownerPayableBalanceMinor||'0',item.currency))+'</p></article>').join(''):'<p class="muted small">No platform revenue accounts found.</p>')+
+        (hasNegative?'<p class="muted">Negative platform revenue requires manual accounting review. Reconciliation is blocked.</p>':'');
+      button.disabled=data.ownerCount!==1||!hasPositive||hasNegative;
+      button.dataset.ownerId=data.ownerId||'';
     }
     async function loadPayoutQueue() {
       if (currentUser?.role !== 'admin') return;
@@ -216,6 +237,24 @@
     $('mcp-approval-refresh').addEventListener('click',async()=>{try{await loadMcpApprovals();}catch(error){$('message').textContent=error.message;}});
     $('refund-refresh').addEventListener('click',async()=>{try{await loadRefundQueue();}catch(error){$('message').textContent=error.message;}});
     $('payout-refresh').addEventListener('click',async()=>{try{await loadPayoutQueue();}catch(error){$('message').textContent=error.message;}});
+    $('owner-commission-preview').addEventListener('click',async()=>{try{await loadOwnerCommissionReconciliation();$('message').textContent='Historical commission preview refreshed.';}catch(error){$('message').textContent=error.message;}});
+    $('owner-commission-reconcile').addEventListener('click',async event=>{
+      const button=event.currentTarget;
+      if(button.disabled)return;
+      if(!window.confirm('Transfer all positive residual platform commission balances to the single Owner payable ledger? This is a ledger reconciliation only; it does not send money.'))return;
+      button.disabled=true;
+      ownerReconciliationRetryKey=ownerReconciliationRetryKey||crypto.randomUUID();
+      try{
+        const result=await api('/api/v1/admin/finance/owner-commission-reconciliation',{method:'POST',headers:{'Idempotency-Key':ownerReconciliationRetryKey},body:JSON.stringify({confirm:true})});
+        ownerReconciliationRetryKey=null;
+        const moved=(result.reconciled||[]).map(item=>item.currency+' '+item.amountMinor).join(' · ');
+        $('message').textContent=result.replayed?'Reconciliation already completed for this request.':(moved?'Historical commission reconciled: '+moved:'No residual commission balance to reconcile.');
+        await loadOwnerCommissionReconciliation();
+      }catch(error){
+        $('message').textContent=error.message+' Retry this operation without changing its scope; the same idempotency key will be reused.';
+        button.disabled=false;
+      }
+    });
     $('payout-status').addEventListener('change',async()=>{try{await loadPayoutQueue();}catch(error){$('message').textContent=error.message;}});
     $('payout-beneficiary').addEventListener('change',async()=>{try{await loadPayoutQueue();}catch(error){$('message').textContent=error.message;}});
     $('payout-review-items').addEventListener('click',async event=>{
