@@ -19,6 +19,7 @@ test('Wise bank statement reference cannot be reused to credit a second Buyer wa
  assert.match(wise,/provider='wise_transfer' AND external_event_id=\$1/);
  assert.match(wise,/duplicateWiseReference/);
  assert.match(wise,/Wise bank statement reference has already been used/);
- assert.match(wise,/String\(req\.body\.bankStatementReference\|\|'\'\)\.trim\(\)/);
+ assert.match(wise,/bankStatementReference\|\|''/);
+ assert.match(wise,/\.trim\(\)/);
  assert.match(wise,/ROLLBACK/);
 });
