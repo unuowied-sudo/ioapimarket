@@ -28,7 +28,7 @@ test('Lemon Squeezy Buyer webhook verifies raw signature and signed event header
 test('Lemon Squeezy Buyer webhook locks the intent and checks intent/store/variant/amount/refund/test-mode/expiry before credit',()=>{
  assert.match(route,/FOR UPDATE/);
  assert.match(route,/validateLemonSqueezyWalletOrder/);
- assert.match(route,/intent\.status!=='pending'/);
+ assert.match(route,/!\['pending','awaiting_payment'\]\.includes\(intent\.status\)/);
  assert.match(route,/intent\.expires_at/);
  assert.match(route,/providerClearingOwnerRef\('lemon_squeezy'\)/);
  assert.match(route,/idempotencyKey:'alt-wallet-topup:'\+intent\.id/);
