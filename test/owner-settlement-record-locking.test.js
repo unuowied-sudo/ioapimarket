@@ -17,7 +17,7 @@ test('settlement record and audit event commit atomically',()=>{
  assert.match(route,/INSERT INTO audit_events/);
  assert.ok(route.indexOf("INSERT INTO audit_events")<route.indexOf("COMMIT"));
  assert.match(route,/catch\(error\)\{await client\.query\('ROLLBACK'\)/);
- assert.match(route,/finally\{client\.release\(\)\}/);
+ assert.match(route,/finally\{client\.release\(\);\}/);
 });
 
 test('duplicate settlement idempotency key rolls back without an orphan audit event',()=>{
