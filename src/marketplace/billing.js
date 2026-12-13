@@ -34,6 +34,12 @@ export async function ensureBillingAccount(client,{type,ownerRef=null,currency='
   if(!existing.rows[0])throw new Error('Could not initialize billing account');
   return existing.rows[0].id;
 }
+/** Lock every affected billing account in a stable order before reading balances or posting ledger entries. */
+export async function lockBillingAccounts(client,accountIds) {
+ if(!Array.isArray(accountIds)||accountIds.length===0||accountIds.some(id=>!id))throw new Error('At least one billing account is required for locking');
+ const ids=[...new Set(accountIds.map(String))].sort();
+ await client.query("SELECT id FROM marketplace_billing_accounts WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE",[ids]);
+}
 export async function postBalancedTransaction(client,{idempotencyKey,source,description,metadata={},createdBy=null,postings}) {
   if(!Array.isArray(postings)||postings.length<2)throw new Error('Ledger transaction requires at least two postings');
   for(const item of postings){
@@ -45,6 +51,7 @@ export async function postBalancedTransaction(client,{idempotencyKey,source,desc
   const totalDebit=postings.reduce((sum,item)=>sum+BigInt(item.debit||0),0n);
   const totalCredit=postings.reduce((sum,item)=>sum+BigInt(item.credit||0),0n);
   if(totalDebit<=0n||totalDebit!==totalCredit)throw new Error('Ledger transaction must have equal non-zero debit and credit totals');
+  await lockBillingAccounts(client,postings.map(item=>item.accountId));
   const inserted=await client.query(
    "INSERT INTO marketplace_ledger_transactions(idempotency_key,source,description,metadata,created_by) VALUES($1,$2,$3,$4::jsonb,$5) ON CONFLICT(idempotency_key) DO NOTHING RETURNING id",
    [idempotencyKey,source,description,JSON.stringify(metadata),createdBy]);
