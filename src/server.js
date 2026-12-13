@@ -219,7 +219,7 @@ async function buyerTools(customerId,req) {
      continue;
     }
    }
-   await runtime.sync({id:connectionId,name:'Seller MCP '+server.id,transport:'streamable-http',endpoint:server.endpoint,secretEnv:server.secret_ref,authToken});
+   await runtime.sync({id:connectionId,name:'Seller MCP '+server.id,transport:'streamable-http',endpoint:server.endpoint,authToken});
    if(!runtime.listConnections().find(item=>item.id===connectionId)?.enabled) {
     try { await runtime.connect(connectionId); } catch(error) { req.log.warn({err:error,serverId:server.id},'Seller MCP unavailable'); continue; }
    }
@@ -766,7 +766,6 @@ app.post('/api/v1/publisher/mcp-servers',{
   endpoint:{type:'string',format:'uri',maxLength:2048},
   authType:{type:'string',enum:['none','bearer']},
   bearerToken:{type:'string',minLength:1,maxLength:8192},
-  secretRef:{type:'string',maxLength:80}
  }}}
 },async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
@@ -774,28 +773,27 @@ app.post('/api/v1/publisher/mcp-servers',{
  if(!profile)return reply.code(409).send({error:'Create a seller profile first'});
  const endpoint=validateRemoteEndpoint(req.body.endpoint,process.env.MCP_ALLOWED_HOSTS||'');
  if(!endpoint.ok)return reply.code(400).send({error:endpoint.error});
- const authType=req.body.authType||(req.body.secretRef?'bearer':'none');
+ const authType=req.body.authType||'none';
  if(!['none','bearer'].includes(authType))return reply.code(400).send({error:'Unsupported MCP authentication type'});
- if(authType==='bearer'&&!req.body.bearerToken&&!req.body.secretRef)return reply.code(400).send({error:'Bearer token is required for bearer authentication'});
- if(authType==='none'&&(req.body.bearerToken||req.body.secretRef))return reply.code(400).send({error:'Credentials are not accepted when authentication is disabled'});
- if(req.body.secretRef&&!validateSecretEnvName(req.body.secretRef))return reply.code(400).send({error:'Invalid seller secret reference'});
+ if(authType==='bearer'&&!req.body.bearerToken)return reply.code(400).send({error:'Bearer token is required for bearer authentication'});
+ if(authType==='none'&&req.body.bearerToken)return reply.code(400).send({error:'Credentials are not accepted when authentication is disabled'});
  let encrypted=null;
  if(req.body.bearerToken){
   try{encrypted=encryptMcpCredential(req.body.bearerToken);}
   catch(error){req.log.error({err:error},'MCP credential encryption is unavailable');return reply.code(503).send({error:'Secure credential storage is not configured on this environment'});}
  }
  const {rows}=await pool.query(`INSERT INTO seller_mcp_servers(developer_id,name,endpoint,secret_ref,auth_type,credential_ciphertext,credential_nonce,credential_tag,credential_version)
-  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
-  ON CONFLICT(developer_id,endpoint) DO UPDATE SET name=EXCLUDED.name,secret_ref=EXCLUDED.secret_ref,auth_type=EXCLUDED.auth_type,
+  VALUES($1,$2,$3,NULL,$4,$5,$6,$7,$8)
+  ON CONFLICT(developer_id,endpoint) DO UPDATE SET name=EXCLUDED.name,secret_ref=NULL,auth_type=EXCLUDED.auth_type,
   credential_ciphertext=EXCLUDED.credential_ciphertext,credential_nonce=EXCLUDED.credential_nonce,credential_tag=EXCLUDED.credential_tag,
   credential_version=EXCLUDED.credential_version,updated_at=now()
   RETURNING id,name,endpoint,status,auth_type,discovered_tools,created_at`,
-  [profile.id,req.body.name.trim(),req.body.endpoint,req.body.secretRef||null,authType,encrypted?.ciphertext||null,encrypted?.nonce||null,encrypted?.tag||null,encrypted?.version||null]);
- return reply.code(201).send({...rows[0],hasCredential:Boolean(encrypted||req.body.secretRef),note:'Credentials are encrypted at rest. Connections remain private until platform security review approves them.'});
+  [profile.id,req.body.name.trim(),req.body.endpoint,authType,encrypted?.ciphertext||null,encrypted?.nonce||null,encrypted?.tag||null,encrypted?.version||null]);
+ return reply.code(201).send({...rows[0],hasCredential:Boolean(encrypted),note:'Credentials are encrypted at rest. Connections remain private until platform security review approves them.'});
 });
 app.get('/api/v1/publisher/mcp-servers',async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
- const {rows}=await pool.query("SELECT s.id,s.name,s.endpoint,s.status,s.auth_type,(s.credential_ciphertext IS NOT NULL OR s.secret_ref IS NOT NULL) AS has_credential,s.discovered_tools,s.last_connected_at,s.last_error_code,s.created_at FROM seller_mcp_servers s JOIN developer_profiles d ON d.id=s.developer_id WHERE d.owner_user_id=$1 ORDER BY s.created_at DESC",[req.user.id]);
+ const {rows}=await pool.query("SELECT s.id,s.name,s.endpoint,s.status,s.auth_type,(s.credential_ciphertext IS NOT NULL) AS has_credential,s.discovered_tools,s.last_connected_at,s.last_error_code,s.created_at FROM seller_mcp_servers s JOIN developer_profiles d ON d.id=s.developer_id WHERE d.owner_user_id=$1 ORDER BY s.created_at DESC",[req.user.id]);
  return {items:rows};
 });
 app.post('/api/v1/publisher/mcp-servers/:id/test',async(req,reply)=>{
@@ -809,7 +807,7 @@ app.post('/api/v1/publisher/mcp-servers/:id/test',async(req,reply)=>{
    try{authToken=decryptMcpCredential({ciphertext:server.credential_ciphertext,nonce:server.credential_nonce,tag:server.credential_tag,version:server.credential_version});}
    catch(error){req.log.error({err:error,serverId:server.id},'MCP credential decryption failed');return reply.code(503).send({error:'MCP credential vault cannot decrypt this connection'});}
   }
-  await runtime.sync({id:connectionId,name:server.name,transport:'streamable-http',endpoint:server.endpoint,secretEnv:server.secret_ref,authToken});
+  await runtime.sync({id:connectionId,name:server.name,transport:'streamable-http',endpoint:server.endpoint,authToken});
   const connected=await runtime.connect(connectionId);
   await pool.query("UPDATE seller_mcp_servers SET discovered_tools=$1::jsonb,last_connected_at=now(),last_error_code=NULL,updated_at=now() WHERE id=$2",[JSON.stringify(connected.tools),server.id]);
   return {status:'connected',toolCount:connected.tools.length,tools:connected.tools};
