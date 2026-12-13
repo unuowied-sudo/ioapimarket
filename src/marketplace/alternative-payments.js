@@ -118,8 +118,8 @@ export function verifyTrc20Receipt(info,{contractAddress,recipientAddress,expect
 }
 export async function verifyTrc20Payment(txHash,{apiUrl,contractAddress,recipientAddress,expectedUnits}) {
  if(typeof txHash!=='string'||!/^[0-9a-f]{64}$/i.test(txHash))return {verified:false,reason:'invalid_transaction_hash'};
- if(!apiUrl||!/^https:\\/\\//i.test(apiUrl))throw new Error('A public HTTPS TRON API URL must be configured');
- const response=await fetch(apiUrl.replace(/\\/$/,'')+'/walletsolidity/gettransactioninfobyid',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({value:txHash}),signal:AbortSignal.timeout(12000)});
+ if(!apiUrl||!/^https:\/\//i.test(apiUrl))throw new Error('A public HTTPS TRON API URL must be configured');
+ const response=await fetch(apiUrl.replace(/\/$/,'')+'/walletsolidity/gettransactioninfobyid',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({value:txHash}),signal:AbortSignal.timeout(12000)});
  if(!response.ok)throw new Error('TRON solidified transaction lookup failed');
  const info=await response.json();
  if(!info||!info.id)return {verified:false,reason:'not_solidified_or_not_found'};
