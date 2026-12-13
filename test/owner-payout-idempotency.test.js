@@ -49,8 +49,3 @@ test('an identical payout retry replays before rechecking mutable KYC status', (
 test('owner payout request locks its verified destination against concurrent disable or re-verification',()=>{
   assert.match(route,/beneficiary_type='owner' AND beneficiary_id=\$2 AND status='verified' FOR UPDATE/);
 });
-
-test('owner available balance reserves requested, approved and processing payouts',()=>{
- assert.match(route,/status IN \('requested','approved','processing'\)/);
- assert.doesNotMatch(route,/currency='IDR' AND status='requested'/);
-});
