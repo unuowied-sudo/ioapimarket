@@ -23,3 +23,10 @@ test('settlement record and audit event commit atomically',()=>{
 test('duplicate settlement idempotency key rolls back without an orphan audit event',()=>{
  assert.match(route,/if\(!rows\[0\]\)\{await client\.query\('ROLLBACK'\);return reply\.code\(409\)/);
 });
+
+
+test('duplicate provider payout references return a conflict instead of an internal server error',()=>{
+ assert.match(route,/error\.code==='23505'/);
+ assert.match(route,/Settlement provider reference or idempotency key already exists/);
+ assert.ok(route.indexOf("await client.query('ROLLBACK')")<route.indexOf("reply.code(409)"));
+});
