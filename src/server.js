@@ -2092,7 +2092,7 @@ app.post('/api/v1/integrations/settlements/wise-business/webhook',{config:{rawBo
 app.get('/api/v1/admin/marketplace-refunds',async(req,reply)=>{
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
  const jobs=(await pool.query(
-  "SELECT u.id AS usage_id,j.entitlement_id,j.amount_minor,j.currency, " +
+  "SELECT u.id AS usage_id,COALESCE(j.entitlement_id,u.entitlement_id) AS entitlement_id,j.amount_minor,j.currency, " +
   "CASE WHEN j.status='manual_review' THEN j.status ELSE 'manual_review' END AS status, " +
   "COALESCE(j.attempts,0) AS attempts,COALESCE(j.last_error,'Upstream outcome unknown; manual reconciliation required') AS last_error, " +
   "u.occurred_at AS created_at,COALESCE(j.updated_at,i.updated_at) AS updated_at,(j.usage_id IS NOT NULL) AS billable " +
