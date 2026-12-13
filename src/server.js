@@ -1627,7 +1627,7 @@ app.post('/api/v1/owner/payouts/alternative',{schema:{body:{type:'object',additi
   }else{
    const rail=cryptoRails[destination.provider];
    if(rail&&!cryptoPayoutRailConfigReady(destination.provider)){await client.query('ROLLBACK');return reply.code(503).send({error:'This crypto payout rail is not configured with a mainnet RPC and treasury wallet yet'});}
-   if(!rail||destination.provider!==payout.payout_provider||destination.payout_asset!==rail.asset||destination.payout_network!==rail.network||destination.ownership_proof_method!=='wallet_signature'){await client.query('ROLLBACK');return reply.code(409).send({error:'Crypto destination network or wallet ownership proof is invalid'});}
+   if(!rail||destination.payout_asset!==rail.asset||destination.payout_network!==rail.network||destination.ownership_proof_method!=='wallet_signature'){await client.query('ROLLBACK');return reply.code(409).send({error:'Crypto destination network or wallet ownership proof is invalid'});}
    asset=rail.asset;network=rail.network;units=amountMinorToTokenUnits(req.body.amountMinor,rail.decimals);
   }
   await client.query("SELECT pg_advisory_xact_lock(hashtext('owner-alternative-payout'),hashtext($1))",[req.user.id]);
