@@ -2079,7 +2079,7 @@ app.post('/api/v1/integrations/lemon-squeezy/buyer-webhook',{config:{rawBody:tru
   const resourceId=String(body?.data?.id||''),resourceType=String(body?.data?.type||''),linkedIntentId=String(body?.meta?.custom_data?.wallet_topup_intent_id||'');
   const disputeOrderId=String(body?.data?.attributes?.order_id||body?.data?.attributes?.order?.data?.id||'');
   const linkedOrderId=resourceType==='orders'?resourceId:disputeOrderId;
-  const requiresPaymentReview=['order_refunded','dispute_created','dispute_resolved'].includes(eventName)&&/^[0-9]{1,24}$/.test(linkedOrderId);
+  const requiresPaymentReview=['order_refunded','subscription_payment_refunded','dispute_created','dispute_resolved'].includes(eventName)&&/^[0-9]{1,24}$/.test(linkedOrderId);
   const client=await pool.connect();
   try{
    await client.query('BEGIN');
