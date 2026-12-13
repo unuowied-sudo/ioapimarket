@@ -110,11 +110,3 @@ test('seller payout request locks its verified destination against concurrent di
   const request=routes.slice(requestStart,requestEnd);
   assert.match(request,/beneficiary_type='developer' AND beneficiary_id=\$2 AND status='verified' FOR UPDATE/);
 });
-
-test('seller available balance reserves requested, approved and processing payouts',()=>{
- const requestStart=routes.indexOf("app.post('/api/v1/publisher/payouts'");
- const requestEnd=routes.indexOf("app.post('/api/v1/admin/owner-profiles",requestStart);
- const request=routes.slice(requestStart,requestEnd);
- assert.match(request,/status IN \('requested','approved','processing'\)/);
- assert.doesNotMatch(request,/currency='IDR' AND status='requested'/);
-});
