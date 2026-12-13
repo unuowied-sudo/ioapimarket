@@ -66,6 +66,7 @@ test('payout request availability excludes pending requests and never goes negat
 
 test('ledger idempotency rejects a key reused for different postings',async()=>{
  const client={query:async(sql)=>{
+  if(sql.includes('SELECT id FROM marketplace_billing_accounts WHERE id=ANY'))return {rows:[]};
   if(sql.includes('INSERT INTO marketplace_ledger_transactions'))return {rows:[]};
   if(sql.includes('SELECT id,source,description'))return {rows:[{id:'ledger-existing',source:'manual_adjustment',description:'original'}]};
   if(sql.includes('SELECT account_id,debit_minor'))return {rows:[
@@ -110,4 +111,22 @@ test('ledger postings reject negative, dual-sided, and missing-account entries',
    postings:[posting,{accountId:'b',debit:0,credit:1}]
   }),/Each ledger posting/);
  }
+});
+
+test('ledger transactions lock all affected billing accounts in stable order',async()=>{
+ const calls=[];
+ const client={query:async(sql,values)=>{
+  calls.push({sql,values});
+  if(sql.includes('SELECT id FROM marketplace_billing_accounts WHERE id=ANY'))return {rows:[]};
+  if(sql.includes('INSERT INTO marketplace_ledger_transactions'))return {rows:[{id:'tx-1'}]};
+  return {rows:[]};
+ }};
+ await postBalancedTransaction(client,{idempotencyKey:'lock-order',source:'manual_adjustment',description:'lock test',postings:[
+  {accountId:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',debit:100},
+  {accountId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',credit:100}
+ ]});
+ const lock=calls.find(x=>x.sql.includes('SELECT id FROM marketplace_billing_accounts WHERE id=ANY'));
+ assert.ok(lock);
+ assert.deepEqual(lock.values[0],['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb']);
+ assert.match(lock.sql,/ORDER BY id FOR UPDATE/);
 });
