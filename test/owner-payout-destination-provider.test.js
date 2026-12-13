@@ -50,11 +50,15 @@ test('Admin review identifies the payout rail and Wise Business is an allowed st
 });
 
 test('Owner payout rail schema prevents cross-network asset mismatches and plaintext destination exposure', () => {
-  assert.match(railIntegrityMigration, /provider='paypal_business'[\\s\\S]*destination_kind='paypal'[\\s\\S]*payout_currency='USD'/);
-  assert.match(railIntegrityMigration, /provider IN \\('usdt_trc20','usdt_bep20','usdc_solana'\\)/);
-  assert.match(railIntegrityMigration, /WHEN 'usdt_trc20' THEN 'TRC20'[\\s\\S]*WHEN 'usdt_bep20' THEN 'BEP20'[\\s\\S]*WHEN 'usdc_solana' THEN 'SOLANA'/);
-  assert.match(railIntegrityMigration, /payout_asset='USDT' AND payout_network IN \\('TRC20','BEP20'\\)/);
-  assert.match(railIntegrityMigration, /payout_asset='USDC' AND payout_network='SOLANA'/);
-  assert.match(railIntegrityMigration, /payout_identifier_ciphertext IS NOT NULL/);
-  assert.match(railIntegrityMigration, /account_fingerprint IS NOT NULL/);
+  assert.ok(railIntegrityMigration.includes("provider='paypal_business'"));
+  assert.ok(railIntegrityMigration.includes("destination_kind='paypal'"));
+  assert.ok(railIntegrityMigration.includes("payout_currency='USD'"));
+  assert.ok(railIntegrityMigration.includes("provider IN ('usdt_trc20','usdt_bep20','usdc_solana')"));
+  assert.ok(railIntegrityMigration.includes("WHEN 'usdt_trc20' THEN 'TRC20'"));
+  assert.ok(railIntegrityMigration.includes("WHEN 'usdt_bep20' THEN 'BEP20'"));
+  assert.ok(railIntegrityMigration.includes("WHEN 'usdc_solana' THEN 'SOLANA'"));
+  assert.ok(railIntegrityMigration.includes("(payout_asset='USDT' AND payout_network IN ('TRC20','BEP20'))"));
+  assert.ok(railIntegrityMigration.includes("(payout_asset='USDC' AND payout_network='SOLANA')"));
+  assert.ok(railIntegrityMigration.includes("payout_identifier_ciphertext IS NOT NULL"));
+  assert.ok(railIntegrityMigration.includes("account_fingerprint IS NOT NULL"));
 });
