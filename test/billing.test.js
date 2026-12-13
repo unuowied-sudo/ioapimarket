@@ -18,6 +18,14 @@ test('rejects invalid bank account input and tampered ciphertext',()=>{
  assert.throws(()=>decryptBankAccount([iv,tag,data.slice(0,-2)+'AA'].join('.')));
 });
 
+test('payout encryption key must use canonical base64 encoding',()=>{
+ const valid=Buffer.alloc(32,7).toString('base64');
+ process.env.MARKETPLACE_PAYOUT_ENCRYPTION_KEY='!'+valid;
+ assert.throws(()=>encryptBankAccount('12345678'),/canonical base64-encoded 32-byte key/);
+ process.env.MARKETPLACE_PAYOUT_ENCRYPTION_KEY=valid;
+ assert.equal(decryptBankAccount(encryptBankAccount('12345678')),'12345678');
+});
+
 test('bank account decryption rejects non-canonical, malformed and extra ciphertext segments',()=>{
  process.env.MARKETPLACE_PAYOUT_ENCRYPTION_KEY=Buffer.alloc(32,7).toString('base64');
  const encrypted=encryptBankAccount('12345678');
