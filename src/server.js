@@ -13,7 +13,7 @@ import path from 'node:path';
 import { pool, initDatabase } from './db.js';
 import { McpRuntime } from './mcp/runtime.js';
 import { encryptMcpCredential, decryptMcpCredential } from './mcp/credentials.js';
-import { validateRemoteEndpoint, validateSecretEnvName, assertPublicEndpoint } from './mcp/policy.js';
+import { validateRemoteEndpoint, validateSecretEnvName } from './mcp/policy.js';
 import { hashPassword, verifyPassword, hashToken, createSessionToken } from './auth.js';
 import { bootstrapOwner } from './owner-bootstrap.js';
 import { parseCookies, trustedRequestOrigin } from './http/cookies.js';
