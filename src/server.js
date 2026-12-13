@@ -1790,17 +1790,20 @@ app.post('/api/v1/admin/payouts/:id/claim',async(req,reply)=>{
   await client.query('COMMIT');return result.rows[0];
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
-app.post('/api/v1/admin/payouts/:id/release-claim',{schema:{body:{type:'object',additionalProperties:false,required:['reason'],properties:{reason:{type:'string',minLength:8,maxLength:500}}}}},async(req,reply)=>{
+app.post('/api/v1/admin/payouts/:id/release-claim',{schema:{body:{type:'object',additionalProperties:false,required:['reason','reconciliationReference'],properties:{reason:{type:'string',minLength:8,maxLength:500},reconciliationReference:{type:'string',minLength:8,maxLength:500}}}}},async(req,reply)=>{
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
  const client=await pool.connect();
  try{
   await client.query('BEGIN');
-  const payout=(await client.query("SELECT id,status,execution_claimed_by,reviewed_by FROM marketplace_payout_requests WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  const payout=(await client.query("SELECT id,status,execution_claimed_by,execution_claimed_at,reviewed_by FROM marketplace_payout_requests WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
   if(!payout||payout.status!=='processing'){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout has no active execution claim'});}
   if(req.body.reason.trim().length<8){await client.query('ROLLBACK');return reply.code(400).send({error:'A meaningful claim release reason is required'});}
+  if(String(req.body.reconciliationReference||'').trim().length<8){await client.query('ROLLBACK');return reply.code(400).send({error:'Independent provider, bank or chain reconciliation evidence is required'});}
+  const claimedAt=Date.parse(payout.execution_claimed_at);
+  if(!Number.isFinite(claimedAt)||Date.now()-claimedAt<30*60*1000){await client.query('ROLLBACK');return reply.code(409).send({error:'Execution claim cannot be released until it is at least 30 minutes old and independently reconciled'});}
   if(payout.execution_claimed_by===req.user.id){await client.query('ROLLBACK');return reply.code(403).send({error:'A different administrator must release an execution claim'});}
   await client.query("UPDATE marketplace_payout_requests SET status='approved',execution_claimed_by=NULL,execution_claimed_at=NULL WHERE id=$1",[payout.id]);
-  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_execution_claim_released','payout_request',$2,$3::jsonb)",[req.user.id,payout.id,JSON.stringify({previousExecutor:payout.execution_claimed_by,reason:req.body.reason.trim()})]);
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_execution_claim_released','payout_request',$2,$3::jsonb)",[req.user.id,payout.id,JSON.stringify({previousExecutor:payout.execution_claimed_by,reason:req.body.reason.trim(),reconciliationReference:req.body.reconciliationReference.trim(),claimAgeMs:Date.now()-claimedAt})]);
   await client.query('COMMIT');return {id:payout.id,status:'approved',executionClaimReleased:true};
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
