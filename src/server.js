@@ -1586,6 +1586,62 @@ app.post('/api/v1/admin/owner-profiles/:id/review',{schema:{body:{type:'object',
  await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.owner_kyc_reviewed','owner_profile',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({decision:req.body.decision,note:req.body.note||null})]);
  return result.rows[0];
 });
+app.get('/api/v1/admin/finance/owner-commission-reconciliation',async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Admin role required'});
+ const owners=(await pool.query("SELECT id FROM admin_users WHERE role='owner' ORDER BY id")).rows;
+ const accounts=(await pool.query("SELECT id,currency,normal_balance FROM marketplace_billing_accounts WHERE account_type='platform_revenue' ORDER BY currency")).rows;
+ const preview=[];
+ for(const account of accounts){
+  const balance=await getBillingBalance(pool,{type:'platform_revenue',currency:account.currency});
+  preview.push({currency:account.currency,platformRevenueBalanceMinor:balance,normalBalance:account.normal_balance});
+ }
+ const ownerBalances=[];
+ if(owners.length===1){
+  const rows=(await pool.query("SELECT currency FROM marketplace_billing_accounts WHERE account_type='owner_payable' AND owner_ref=$1 ORDER BY currency",[owners[0].id])).rows;
+  for(const row of rows)ownerBalances.push({currency:row.currency,ownerPayableBalanceMinor:await getBillingBalance(pool,{type:'owner_payable',ownerRef:owners[0].id,currency:row.currency})});
+ }
+ return {ownerCount:owners.length,ownerId:owners.length===1?owners[0].id:null,preview,ownerBalances,requiresExactlyOneOwner:true};
+});
+app.post('/api/v1/admin/finance/owner-commission-reconciliation',{schema:{body:{type:'object',additionalProperties:false,required:['confirm'],properties:{confirm:{type:'boolean',const:true}}}}},async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Admin role required'});
+ const idempotencyKey=String(req.headers['idempotency-key']||'');
+ if(!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(idempotencyKey))return reply.code(400).send({error:'A valid UUID Idempotency-Key header is required'});
+ const batchPrefix='owner-commission-reconciliation:'+idempotencyKey;
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const owners=(await client.query("SELECT id FROM admin_users WHERE role='owner' ORDER BY id FOR UPDATE")).rows;
+  if(owners.length!==1){await client.query('ROLLBACK');return reply.code(409).send({error:'Exactly one owner account is required for commission reconciliation',ownerCount:owners.length});}
+  const ownerId=owners[0].id;
+  const prior=(await client.query("SELECT idempotency_key FROM marketplace_ledger_transactions WHERE idempotency_key LIKE $1 ORDER BY idempotency_key",[batchPrefix+':%'])).rows;
+  if(prior.length){
+   await client.query('COMMIT');
+   return reply.code(200).send({replayed:true,ownerId,reconciledCurrencies:prior.map(row=>row.idempotency_key.slice(batchPrefix.length+1))});
+  }
+  const platformAccounts=(await client.query("SELECT id,currency,normal_balance FROM marketplace_billing_accounts WHERE account_type='platform_revenue' ORDER BY currency FOR UPDATE")).rows;
+  if(platformAccounts.some(account=>account.normal_balance!=='credit')){await client.query('ROLLBACK');return reply.code(409).send({error:'Platform revenue account has an unexpected normal balance'});}
+  const pairs=[];
+  for(const platform of platformAccounts){
+   const ownerAccountId=await ensureBillingAccount(client,{type:'owner_payable',ownerRef:ownerId,currency:platform.currency,normalBalance:'credit'});
+   const ownerAccount=(await client.query("SELECT id,normal_balance FROM marketplace_billing_accounts WHERE id=$1 FOR UPDATE",[ownerAccountId])).rows[0];
+   if(!ownerAccount||ownerAccount.normal_balance!=='credit'){await client.query('ROLLBACK');return reply.code(409).send({error:'Owner payable account has an unexpected normal balance',currency:platform.currency});}
+   pairs.push({platform,ownerAccount});
+  }
+  await lockBillingAccounts(client,pairs.flatMap(pair=>[pair.platform.id,pair.ownerAccount.id]));
+  const reconciled=[];
+  for(const pair of pairs){
+   const amount=BigInt(await getBillingBalance(client,{type:'platform_revenue',currency:pair.platform.currency}));
+   if(amount<0n){await client.query('ROLLBACK');return reply.code(409).send({error:'Negative platform revenue balance requires manual accounting review',currency:pair.platform.currency,balanceMinor:amount.toString()});}
+   if(amount===0n)continue;
+   const key=batchPrefix+':'+pair.platform.currency;
+   await postBalancedTransaction(client,{idempotencyKey:key,source:'manual_adjustment',description:'Reconcile historical marketplace commission to company owner payable',metadata:{purpose:'historical_owner_commission_reconciliation',reconciliationId:idempotencyKey,ownerId,currency:pair.platform.currency,amountMinor:amount.toString()},createdBy:req.user.id,postings:[{accountId:pair.platform.id,debit:amount.toString()},{accountId:pair.ownerAccount.id,credit:amount.toString()}]});
+   await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.owner_commission_reconciled','owner_billing_account',$2,$3::jsonb)",[req.user.id,pair.ownerAccount.id,JSON.stringify({reconciliationId:idempotencyKey,currency:pair.platform.currency,amountMinor:amount.toString(),sourceAccountId:pair.platform.id})]);
+   reconciled.push({currency:pair.platform.currency,amountMinor:amount.toString()});
+  }
+  await client.query('COMMIT');
+  return reply.code(200).send({replayed:false,ownerId,reconciled});
+ }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Reconciliation idempotency conflict; retry with the same key'});throw error;}finally{client.release();}
+});
 app.get('/api/v1/admin/payouts',{schema:{querystring:{type:'object',additionalProperties:false,properties:{status:{type:'string',enum:['requested','approved','processing','paid','failed','cancelled']},beneficiaryType:{type:'string',enum:['owner','developer']},limit:{type:'integer',minimum:1,maximum:100,default:50}}}}},async(req,reply)=>{
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
  const values=[],where=[];
