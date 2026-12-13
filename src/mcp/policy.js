@@ -43,8 +43,7 @@ function isPrivateIPv6(ip) {
   // Only global-unicast space (2000::/3) is accepted for remote MCP hosts.
   if ((value >> 125n) !== 1n) return true;
   // Exclude documentation, benchmarking, transition and translation ranges.
-  if ((value >> 96n) === 0x20010db8n) return true; // 2001:db8::/32
-  if ((value >> 100n) === 0x20010n) return true; // 2001:0000::/28 (Teredo / special use)
+  if ((value >> 112n) === 0x2001n) return true; // 2001::/16 special-purpose and transition allocations
   if ((value >> 112n) === 0x2002n) return true; // 2002::/16 (6to4)
   if ((value >> 32n) === 0x64ff9b000000000000000000n) return true; // 64:ff9b::/96
   if ((value >> 80n) === 0x64ff9b0001n) return true; // 64:ff9b:1::/48
@@ -136,7 +135,8 @@ export async function createPinnedFetch(value, allowlist = '') {
   return {
     url: endpoint.url,
     fetch(input, init = {}) {
-      const requestUrl = new URL(input instanceof Request ? input.url : String(input));
+      const inputUrl = typeof input === 'string' || input instanceof URL ? String(input) : (input && typeof input.url === 'string' ? input.url : String(input));
+      const requestUrl = new URL(inputUrl);
       if (requestUrl.origin !== endpoint.url.origin || requestUrl.hostname.toLowerCase() !== endpoint.url.hostname.toLowerCase()) {
         throw new Error('Outbound request escaped the pinned endpoint origin');
       }
