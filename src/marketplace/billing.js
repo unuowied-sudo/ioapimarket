@@ -82,7 +82,8 @@ export async function postBalancedTransaction(client,{idempotencyKey,source,desc
     credit:BigInt(item.credit||0).toString()
    })).sort((a,b)=>a.accountId.localeCompare(b.accountId));
    if(found.rows[0].source!==source||found.rows[0].description!==description||
-      JSON.stringify(actual)!==JSON.stringify(normalize(postings))||\n      stableJson(found.rows[0].metadata??{})!==stableJson(metadata??{})){
+      JSON.stringify(actual)!==JSON.stringify(normalize(postings))||
+      stableJson(found.rows[0].metadata??{})!==stableJson(metadata??{})){
     throw new Error('Idempotency key was already used for a different ledger transaction');
    }
    return {id:found.rows[0].id,duplicate:true};
