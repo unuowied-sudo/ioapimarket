@@ -1,0 +1,41 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+const server = await readFile(new URL('../src/server.js', import.meta.url), 'utf8');
+const ownerHtml = await readFile(new URL('../public/owner.html', import.meta.url), 'utf8');
+const ownerJs = await readFile(new URL('../public/owner.js', import.meta.url), 'utf8');
+const adminJs = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
+const migration = await readFile(new URL('../sql/migrations/014_billing_wallet_owner_payout.sql', import.meta.url), 'utf8');
+const start = server.indexOf("app.post('/api/v1/owner/payout-destinations'");
+const end = server.indexOf("app.get('/api/v1/owner/finance'", start);
+const route = server.slice(start, end);
+
+test('Owner payout destination accepts only direct bank or Wise Business transfer rails', () => {
+  assert.match(route, /provider:\{type:'string',enum:\['bank_transfer','wise_business'\]/);
+  assert.match(route, /req\.body\.provider\|\|'bank_transfer'/);
+  assert.match(route, /VALUES\('owner',\$1,\$2,\$3,\$4,\$5,\$6,\$7,'pending'\)/);
+  assert.match(route, /encryptBankAccount\(req\.body\.accountNumber\)/);
+  assert.match(route, /bankAccountFingerprint\(req\.body\.accountNumber\)/);
+  assert.match(route, /Bank account holder name must match verified owner legal name/);
+  assert.match(route, /RETURNING id,provider,bank_code,account_name,account_last4,status,created_at/);
+});
+
+test('Owner finance and admin payout queue return the payout rail without exposing bank account numbers', () => {
+  assert.match(server, /SELECT id,provider,bank_code,account_name,account_last4,status,is_default,created_at FROM marketplace_payout_destinations WHERE beneficiary_type='owner'/);
+  assert.match(server, /d\.provider AS payout_provider/);
+  assert.doesNotMatch(server, /SELECT[^;]*account_number_ciphertext[^;]*FROM marketplace_payout_destinations/);
+});
+
+test('Owner UI exposes Wise Business as a manual payout rail and submits the selected provider', () => {
+  assert.match(ownerHtml, /id="payout-provider"/);
+  assert.match(ownerHtml, /value="wise_business">Wise Business/);
+  assert.match(ownerHtml, /Wise Business uses a manual transfer to the registered Indonesian bank account/);
+  assert.match(ownerJs, /provider:\$\('payout-provider'\)\.value/);
+  assert.match(ownerJs, /x\.provider\.replaceAll\('_',' '\)/);
+});
+
+test('Admin review identifies the payout rail and Wise Business is an allowed stored destination provider', () => {
+  assert.match(adminJs, /esc\(item\.payout_provider\|\|'bank_transfer'\)/);
+  assert.match(migration, /provider text NOT NULL CHECK\(provider IN \('bank_transfer','wise_business'\)\)/);
+});
