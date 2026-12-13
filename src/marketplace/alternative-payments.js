@@ -31,6 +31,7 @@ export async function verifyBep20Payment(txHash,{rpcUrl,contractAddress,recipien
  if(chainId!=='0x38')return {verified:false,reason:'wrong_chain'};
  const receipt=await rpc(rpcUrl,'eth_getTransactionReceipt',[txHash]);
  if(!receipt)return {verified:false,reason:'not_found'};
+ if(String(receipt.transactionHash||'').toLowerCase()!==txHash.toLowerCase())return {verified:false,reason:'transaction_hash_mismatch'};
  if(!verifyBep20Receipt(receipt,{contractAddress,recipientAddress,expectedUnits,senderAddress}))return {verified:false,reason:'transfer_mismatch'};
  const latest=await rpc(rpcUrl,'eth_blockNumber',[]);
  const confirmations=BigInt(latest)-BigInt(receipt.blockNumber)+1n;
@@ -55,6 +56,7 @@ export async function verifySolanaPayment(signature,{rpcUrl,mintAddress,recipien
  if(genesis!=='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp')return {verified:false,reason:'wrong_network'};
  const result=await rpc(rpcUrl,'getTransaction',[signature,{encoding:'jsonParsed',commitment:'finalized',maxSupportedTransactionVersion:0}]);
  if(!result)return {verified:false,reason:'not_finalized_or_not_found'};
+ if(!(result.transaction?.signatures||[]).includes(signature))return {verified:false,reason:'transaction_signature_mismatch'};
  if(!verifySolanaTokenTransaction(result,{mintAddress,recipientOwner,expectedUnits,senderOwner}))return {verified:false,reason:'token_transfer_mismatch'};
  return {verified:true,slot:result.slot,blockTime:result.blockTime};
 }
@@ -135,6 +137,7 @@ export async function verifyTrc20Payment(txHash,{apiUrl,contractAddress,recipien
  if(!response.ok)throw new Error('TRON solidified transaction lookup failed');
  const info=await response.json();
  if(!info||!info.id)return {verified:false,reason:'not_solidified_or_not_found'};
+ if(String(info.id).toLowerCase()!==txHash.toLowerCase())return {verified:false,reason:'transaction_hash_mismatch'};
  if(!verifyTrc20Receipt(info,{contractAddress,recipientAddress,expectedUnits,senderAddress}))return {verified:false,reason:'transfer_mismatch'};
  return {verified:true,blockNumber:info.blockNumber};
 }
