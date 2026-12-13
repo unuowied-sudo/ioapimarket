@@ -1788,7 +1788,7 @@ app.post('/api/v1/admin/payouts/:id/release-claim',{schema:{body:{type:'object',
  try{
   await client.query('BEGIN');
   const payout=(await client.query("SELECT id,status,execution_claimed_by,reviewed_by FROM marketplace_payout_requests WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
-  if(!payout||payout.status!=='processing'||!payout.execution_claimed_by){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout has no active execution claim'});}
+  if(!payout||payout.status!=='processing'){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout has no active execution claim'});}
   if(payout.execution_claimed_by===req.user.id){await client.query('ROLLBACK');return reply.code(403).send({error:'A different administrator must release an execution claim'});}
   await client.query("UPDATE marketplace_payout_requests SET status='approved',execution_claimed_by=NULL,execution_claimed_at=NULL WHERE id=$1",[payout.id]);
   await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_execution_claim_released','payout_request',$2,$3::jsonb)",[req.user.id,payout.id,JSON.stringify({previousExecutor:payout.execution_claimed_by,reason:req.body.reason.trim()})]);
