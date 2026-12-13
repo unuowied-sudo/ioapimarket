@@ -2061,8 +2061,8 @@ app.post('/api/v1/integrations/lemon-squeezy/buyer-webhook',{config:{rawBody:tru
   }
   const testMode=process.env.LEMON_SQUEEZY_TEST_MODE==='true';
   const valid=validateLemonSqueezyWalletOrder(body,{storeId:process.env.LEMON_SQUEEZY_STORE_ID,variantId:process.env.LEMON_SQUEEZY_VARIANT_ID,amountMinor:Number(intent.amount_minor),intentId:intent.id,testMode});
-  if(!valid.ok||intent.status!=='pending'||new Date(intent.expires_at).getTime()<Date.now()){
-   if(intent.status==='pending')await client.query("UPDATE marketplace_alt_payment_intents SET status='manual_review',updated_at=now() WHERE id=$1",[intent.id]);
+  if(!valid.ok||!['pending','awaiting_payment'].includes(intent.status)||new Date(intent.expires_at).getTime()<Date.now()){
+   if(['pending','awaiting_payment'].includes(intent.status))await client.query("UPDATE marketplace_alt_payment_intents SET status='manual_review',updated_at=now() WHERE id=$1",[intent.id]);
    await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,'lemon_squeezy',$2,$3,'lemon_squeezy_webhook','pending') ON CONFLICT(provider,external_event_id) DO NOTHING",[intent.id,orderId,hash]);
    await client.query('COMMIT');return {accepted:true,processing:'manual_review',reason:valid.reason||'intent_not_active'};
   }
