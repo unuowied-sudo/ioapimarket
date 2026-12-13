@@ -51,6 +51,7 @@ test('Lemon Squeezy rejects refunded orders and inconsistent order-item test mod
 test('Lemon Squeezy test mode can be verified from the order item when absent at order level',()=>{
  const payload=order();
  delete payload.data.attributes.test_mode;
+ payload.data.attributes.first_order_item.test_mode=true;
  assert.deepEqual(validateLemonSqueezyWalletOrder(payload,{storeId:base.storeId,variantId:base.variantId,amountMinor:base.amountMinor,intentId:base.intentId,testMode:true}),{ok:true,orderId:'987654'});
 });
 
