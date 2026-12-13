@@ -1898,11 +1898,14 @@ app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additio
      let verification;
      try{
       if(destination.provider==='usdt_bep20'){
-       verification=await verifyBep20Payment(req.body.transactionHash,{rpcUrl:process.env.BEP20_RPC_URL,contractAddress:process.env.BEP20_USDT_CONTRACT_ADDRESS,recipientAddress:recipient,senderAddress:process.env.BEP20_PAYOUT_TREASURY_ADDRESS,expectedUnits});
+       if(!/^0x[0-9a-f]{40}$/i.test(process.env.BEP20_PAYOUT_TREASURY_ADDRESS||''))throw new Error('BEP20 payout treasury address is not configured');
+       verification=await verifyBep20Payment(req.body.transactionHash,{rpcUrl:process.env.BEP20_RPC_URL,contractAddress:'0x55d398326f99059fF775485246999027B3197955',recipientAddress:recipient,senderAddress:process.env.BEP20_PAYOUT_TREASURY_ADDRESS,expectedUnits});
       }else if(destination.provider==='usdt_trc20'){
-       verification=await verifyTrc20Payment(req.body.transactionHash,{apiUrl:process.env.TRON_SOLIDITY_API_URL,contractAddress:process.env.TRC20_USDT_CONTRACT_ADDRESS,recipientAddress:recipient,senderAddress:process.env.TRON_PAYOUT_TREASURY_ADDRESS,expectedUnits});
+       if(!process.env.TRON_PAYOUT_TREASURY_ADDRESS||!/^https:\/\//i.test(process.env.TRON_SOLIDITY_API_URL||''))throw new Error('TRON mainnet payout treasury and solidified API must be configured');
+       verification=await verifyTrc20Payment(req.body.transactionHash,{apiUrl:process.env.TRON_SOLIDITY_API_URL,contractAddress:'TXLAQ63Xg1NAzckPwKHvzw7CSEmLMEqcdj',recipientAddress:recipient,senderAddress:process.env.TRON_PAYOUT_TREASURY_ADDRESS,expectedUnits});
       }else{
-       verification=await verifySolanaPayment(req.body.transactionHash,{rpcUrl:process.env.SOLANA_RPC_URL,mintAddress:process.env.SOLANA_USDC_MINT_ADDRESS,recipientOwner:recipient,senderOwner:process.env.SOLANA_PAYOUT_TREASURY_OWNER,expectedUnits});
+       if(!process.env.SOLANA_PAYOUT_TREASURY_OWNER||!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(process.env.SOLANA_PAYOUT_TREASURY_OWNER))throw new Error('Solana mainnet payout treasury owner is not configured');
+       verification=await verifySolanaPayment(req.body.transactionHash,{rpcUrl:process.env.SOLANA_RPC_URL,mintAddress:'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',recipientOwner:recipient,senderOwner:process.env.SOLANA_PAYOUT_TREASURY_OWNER,expectedUnits});
       }
      }catch(error){await client.query('ROLLBACK');req.log.error({err:error,provider:destination.provider},'Crypto payout verification provider error');return reply.code(503).send({error:'Blockchain payout verification is unavailable; configure the correct mainnet RPC and treasury addresses'});}
      if(!verification?.verified){await client.query('ROLLBACK');return reply.code(409).send({error:'Blockchain transaction does not prove the exact outgoing payout',reason:verification?.reason||'verification_failed'});}
