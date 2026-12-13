@@ -193,7 +193,7 @@ test('PayPal manual payout requires independently reviewed destination and exter
 test('PayPal payout references cannot be reused and payout rail is persisted on each request',()=>{
  assert.match(payoutProviderMigration,/CREATE UNIQUE INDEX IF NOT EXISTS marketplace_paypal_payout_reference_uq/);
  assert.match(payoutProviderMigration,/payout_provider='paypal_business'/);
- assert.match(server,/payout_provider===destination\\.provider/);
+ assert.ok(server.includes('payout_provider===destination.provider'));
  assert.ok(server.includes("currency,payout_provider,idempotency_key"));
  assert.ok(server.includes("currency,payout_provider,idempotency_key,payout_asset"));
 });
