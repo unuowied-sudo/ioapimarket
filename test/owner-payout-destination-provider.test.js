@@ -110,3 +110,69 @@ test('Owner payout UI offers only verified IDR bank rails and safely labels othe
  assert.match(ownerJs,/x\.payout_identifier_masked/);
  assert.match(ownerHtml,/Only verified bank transfer and Wise Business destinations in IDR are currently eligible/);
 });
+
+
+test('crypto owner destination requires a fresh signed wallet challenge before admin verification',()=>{
+ const challengeStart=server.indexOf("app.post('/api/v1/owner/payout-destinations/:id/ownership-challenge'");
+ const proofStart=server.indexOf("app.post('/api/v1/owner/payout-destinations/:id/verify-signature'");
+ const financeStart=server.indexOf("app.get('/api/v1/owner/finance'");
+ const challenge=server.slice(challengeStart,proofStart);
+ const proof=server.slice(proofStart,financeStart);
+ assert.match(challenge,/ownership_challenge_hash/);
+ assert.match(challenge,/ownership_challenge_expires_at/);
+ assert.match(challenge,/10\\*60\\*1000/);
+ assert.match(proof,/safeEqualText\\(sha256\\(req\\.body\\.message\\)/);
+ assert.match(proof,/verifyOwnerPayoutWalletSignature/);
+ assert.match(proof,/ownership_proof_method='wallet_signature'/);
+ assert.match(proof,/ownership_challenge_hash=NULL/);
+});
+
+test('alternative USD payout requests reserve only verified PayPal or signed crypto destinations',()=>{
+ const start=server.indexOf("app.post('/api/v1/owner/payouts/alternative'");
+ const end=server.indexOf("app.get('/api/v1/publisher/finance'",start);
+ const route=server.slice(start,end);
+ assert.match(route,/currency='USD'/);
+ assert.match(route,/owner_payable/);
+ assert.match(route,/status='requested'/);
+ assert.match(route,/ownership_proof_verified_at/);
+ assert.match(route,/manual_paypal_review/);
+ assert.match(route,/wallet_signature/);
+ assert.match(route,/amountMinorToTokenUnits/);
+ assert.match(route,/payout_amount_units/);
+ assert.match(route,/usdt_bep20:\\{asset:'USDT',network:'BEP20',decimals:18\\}/);
+ assert.match(route,/usdt_trc20:\\{asset:'USDT',network:'TRC20',decimals:6\\}/);
+ assert.match(route,/usdc_solana:\\{asset:'USDC',network:'SOLANA',decimals:6\\}/);
+});
+
+test('admin approval validates exact alternative payout provider, asset, network and USD currency',()=>{
+ const start=server.indexOf("app.post('/api/v1/admin/payouts/:id/review'");
+ const end=server.indexOf("app.post('/api/v1/admin/payouts/:id/settle'",start);
+ const route=server.slice(start,end);
+ assert.match(route,/paypalOk/);
+ assert.match(route,/cryptoOk/);
+ assert.match(route,/payout\\.payout_asset===cryptoExpected\\[0\\]/);
+ assert.match(route,/destination\\.ownership_proof_method==='wallet_signature'/);
+});
+
+test('crypto settlement verifies exact outgoing recipient, treasury source and chain transaction',()=>{
+ const start=server.indexOf("app.post('/api/v1/admin/payouts/:id/settle'");
+ const end=server.indexOf("app.post('/api/v1/owner/settlement-accounts'",start);
+ const route=server.slice(start,end);
+ assert.match(route,/verifyBep20Payment/);
+ assert.match(route,/verifyTrc20Payment/);
+ assert.match(route,/verifySolanaPayment/);
+ assert.match(route,/BEP20_PAYOUT_TREASURY_ADDRESS/);
+ assert.match(route,/TRON_PAYOUT_TREASURY_ADDRESS/);
+ assert.match(route,/SOLANA_PAYOUT_TREASURY_OWNER/);
+ assert.match(route,/payout_transaction_verified_at/);
+ assert.match(route,/A different administrator must settle/);
+ assert.match(route,/payout\\.payout_amount_units/);
+});
+
+test('PayPal manual payout requires independently reviewed destination and external payout reference',()=>{
+ const start=server.indexOf("app.post('/api/v1/admin/payouts/:id/settle'");
+ const end=server.indexOf("app.post('/api/v1/owner/settlement-accounts'",start);
+ const route=server.slice(start,end);
+ assert.match(route,/manual_paypal_review/);
+ assert.match(route,/PayPal Payouts transaction reference is required/);
+});
