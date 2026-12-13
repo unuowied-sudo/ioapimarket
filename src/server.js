@@ -55,6 +55,7 @@ const origins = runtimeConfig.origins;
 const runtime = new McpRuntime({ logger: app.log });
 let refundWorkerTimer = null;
 const publicUrl = process.env.APP_PUBLIC_URL || '';
+const lemonSqueezyRedirectUrl = process.env.LEMON_SQUEEZY_CHECKOUT_REDIRECT_URL || (publicUrl ? publicUrl.replace(/\/$/,'')+'/marketplace?payment=complete' : '');
 const googleClientId = process.env.GOOGLE_OAUTH_CLIENT_ID || '';
 const googleClientSecret = process.env.GOOGLE_OAUTH_CLIENT_SECRET || '';
 const ownerEmail = String(process.env.OWNER_EMAIL || '').trim().toLowerCase();
@@ -352,7 +353,7 @@ app.get('/api/v1/customers/wallet/payment-methods',async(req,reply)=>{
  const customer=await getMarketplaceCustomer(req);if(!customer)return reply.code(401).send({error:'Customer authentication required'});
  return {items:[
   {id:'paypal',label:'PayPal',currency:'USD',enabled:Boolean(process.env.PAYPAL_CLIENT_ID&&process.env.PAYPAL_CLIENT_SECRET),settlement:'automatic'},
-  {id:'lemon_squeezy',label:'Lemon Squeezy',currency:'USD',enabled:Boolean(process.env.LEMON_SQUEEZY_API_KEY&&process.env.LEMON_SQUEEZY_STORE_ID&&process.env.LEMON_SQUEEZY_VARIANT_ID&&String(process.env.LEMON_SQUEEZY_WEBHOOK_SECRET||'').length>=16),settlement:'webhook_verified'},
+  {id:'lemon_squeezy',label:'Lemon Squeezy',currency:'USD',enabled:Boolean(process.env.LEMON_SQUEEZY_API_KEY&&process.env.LEMON_SQUEEZY_STORE_ID&&process.env.LEMON_SQUEEZY_VARIANT_ID&&String(process.env.LEMON_SQUEEZY_WEBHOOK_SECRET||'').length>=16&&/^https:\/\//i.test(lemonSqueezyRedirectUrl)),settlement:'webhook_verified'},
   {id:'usdt_trc20',label:'USDT (TRC-20)',currency:'USD',network:'TRON',enabled:Boolean(tronAddressHex(process.env.USDT_TRC20_DEPOSIT_ADDRESS)&&/^https:\/\//i.test(process.env.TRON_SOLIDITY_API_URL||'')),settlement:'on_chain'},
   {id:'usdt_bep20',label:'USDT (BEP-20)',currency:'USD',network:'BSC',enabled:Boolean(process.env.USDT_BEP20_DEPOSIT_ADDRESS&&process.env.USDT_BEP20_RPC_URL&&process.env.USDT_BEP20_CONTRACT_ADDRESS),settlement:'on_chain'},
   {id:'usdc_solana',label:'USDC (Solana)',currency:'USD',network:'Solana',enabled:Boolean(process.env.USDC_SOLANA_DEPOSIT_ADDRESS&&process.env.USDC_SOLANA_RPC_URL&&process.env.USDC_SOLANA_MINT_ADDRESS),settlement:'on_chain'},
@@ -369,7 +370,7 @@ app.post('/api/v1/customers/wallet/alternative-topups',{schema:{body:{type:'obje
  const now=new Date(),expires=new Date(now.getTime()+(isWise?24*60*60*1000:30*60*1000)),reference='alt-'+randomUUID();
  let config={};
  if(method==='paypal'&&(!process.env.PAYPAL_CLIENT_ID||!process.env.PAYPAL_CLIENT_SECRET))return reply.code(503).send({error:'PayPal is not configured'});
- if(method==='lemon_squeezy'&&(!process.env.LEMON_SQUEEZY_API_KEY||!process.env.LEMON_SQUEEZY_STORE_ID||!process.env.LEMON_SQUEEZY_VARIANT_ID||String(process.env.LEMON_SQUEEZY_WEBHOOK_SECRET||'').length<16))return reply.code(503).send({error:'Lemon Squeezy API, store, variant and webhook secrets must be configured'});
+ if(method==='lemon_squeezy'&&(!process.env.LEMON_SQUEEZY_API_KEY||!process.env.LEMON_SQUEEZY_STORE_ID||!process.env.LEMON_SQUEEZY_VARIANT_ID||String(process.env.LEMON_SQUEEZY_WEBHOOK_SECRET||'').length<16||!/^https:\/\//i.test(lemonSqueezyRedirectUrl)))return reply.code(503).send({error:'Lemon Squeezy API, store, variant and webhook secrets must be configured'});
  if(method==='usdt_trc20'){
   if(!process.env.USDT_TRC20_DEPOSIT_ADDRESS||!process.env.TRON_SOLIDITY_API_URL||!/^https:\/\//i.test(process.env.TRON_SOLIDITY_API_URL)||!tronAddressHex(process.env.USDT_TRC20_DEPOSIT_ADDRESS))return reply.code(503).send({error:'USDT TRC-20 is not configured with a valid TRON address and HTTPS solidified API'});
   config={address:process.env.USDT_TRC20_DEPOSIT_ADDRESS,contract:'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',network:'TRON'};
@@ -388,7 +389,7 @@ app.post('/api/v1/customers/wallet/alternative-topups',{schema:{body:{type:'obje
  const intent=rows[0];
  if(method==='lemon_squeezy'){
   try{
-   const redirectUrl=process.env.LEMON_SQUEEZY_CHECKOUT_REDIRECT_URL||publicUrl.replace(/\\/$/,'')+'/marketplace?payment=complete';
+   const redirectUrl=lemonSqueezyRedirectUrl;
    const testMode=process.env.LEMON_SQUEEZY_TEST_MODE==='true';
    const checkout=await createLemonSqueezyCheckout({apiKey:process.env.LEMON_SQUEEZY_API_KEY,storeId:process.env.LEMON_SQUEEZY_STORE_ID,variantId:process.env.LEMON_SQUEEZY_VARIANT_ID,amountMinor:amount,intentId:intent.id,email:customer.email,redirectUrl,testMode});
    await pool.query("UPDATE marketplace_alt_payment_intents SET provider_reference=$1,checkout_url=$2,updated_at=now() WHERE id=$3",[checkout.checkoutId,checkout.checkoutUrl,intent.id]);
