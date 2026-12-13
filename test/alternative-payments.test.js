@@ -47,8 +47,8 @@ test('outgoing Solana verifier requires exact treasury debit and destination cre
 });
 
 test('outgoing TRC20 verifier binds the transfer to the configured treasury sender',()=>{
- const sender='41'+'22'.repeat(20),senderTopic='0x'+sender.slice(2).padStart(64,'0');
- const info={id:'a'.repeat(64),receipt:{result:'SUCCESS'},log:[{address:contract.slice(2),topics:[topic,senderTopic,'0x'+recipient.slice(2).padStart(64,'0')],data:'0x'+'0'.repeat(60)+'2710'}]};
- assert.equal(verifyTrc20Receipt(info,{contractAddress:contract,recipientAddress:recipient,senderAddress:sender,expectedUnits:'10000'}),true);
- assert.equal(verifyTrc20Receipt(info,{contractAddress:contract,recipientAddress:recipient,senderAddress:'41'+'33'.repeat(20),expectedUnits:'10000'}),false);
+ const tronContract='41'+'22'.repeat(20),tronRecipient='41'+'11'.repeat(20),sender='41'+'33'.repeat(20),senderTopic='0x'+sender.slice(2).padStart(64,'0');
+ const info={id:'a'.repeat(64),receipt:{result:'SUCCESS'},log:[{address:tronContract.slice(2),topics:[topic,senderTopic,'0x'+tronRecipient.slice(2).padStart(64,'0')],data:'0x'+'0'.repeat(60)+'2710'}]};
+ assert.equal(verifyTrc20Receipt(info,{contractAddress:tronContract,recipientAddress:tronRecipient,senderAddress:sender,expectedUnits:'10000'}),true);
+ assert.equal(verifyTrc20Receipt(info,{contractAddress:tronContract,recipientAddress:tronRecipient,senderAddress:'41'+'44'.repeat(20),expectedUnits:'10000'}),false);
 });
