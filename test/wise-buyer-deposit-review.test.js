@@ -13,7 +13,7 @@ const listRoute=server.slice(listStart,confirmStart),confirmRoute=server.slice(c
 test('Wise deposit review queue is admin-only and limited to pending Wise transfers',()=>{
  assert.ok(listStart>=0&&confirmStart>listStart);
  assert.match(listRoute,/req\.user\.role!=='admin'/);
- assert.match(listRoute,/payment_method='wise_transfer' AND i\.status='awaiting_payment'/);
+ assert.match(listRoute,/payment_method='wise_transfer' AND i\.status IN \('awaiting_payment','manual_review'\)/);
  assert.match(listRoute,/JOIN marketplace_customers c ON c\.id=i\.customer_id/);
  assert.doesNotMatch(listRoute,/account_number|token_contract|expected_asset_units|metadata/);
 });
