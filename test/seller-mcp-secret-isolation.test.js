@@ -15,3 +15,10 @@ test('seller MCP runtime never resolves seller credentials from process-wide sec
  assert.equal(server.includes('secretEnv:server.secret_ref'),false);
  assert.ok(server.includes('authToken=decryptMcpCredential'));
 });
+
+
+test('seller MCP connection diagnostics use a runtime session isolated from Buyer traffic',()=>{
+ const route=server.slice(server.indexOf("app.post('/api/v1/publisher/mcp-servers/:id/test'"),server.indexOf("app.get('/api/v1/storefront/categories'"));
+ assert.ok(route.includes("const connectionId='seller-mcp-test:'+server.id"));
+ assert.equal(route.includes("const connectionId='seller-mcp:'+server.id"),false);
+});
