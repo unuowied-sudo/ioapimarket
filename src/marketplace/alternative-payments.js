@@ -9,7 +9,7 @@ async function rpc(url,method,params) {
  return body.result;
 }
 const TRANSFER_TOPIC='0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
-export function verifyBep20Receipt(receipt,{contractAddress,recipientAddress,expectedUnits}) {
+export function verifyBep20Receipt(receipt,{contractAddress,recipientAddress,expectedUnits,senderAddress=null}) {
  if(!receipt||receipt.status!=='0x1'||!/^0x[0-9a-f]{40}$/i.test(contractAddress)||!/^0x[0-9a-f]{40}$/i.test(recipientAddress))return false;
  const recipientTopic='0x'+recipientAddress.slice(2).toLowerCase().padStart(64,'0');
  let total=0n;
@@ -22,29 +22,29 @@ export function verifyBep20Receipt(receipt,{contractAddress,recipientAddress,exp
  }
  return total===BigInt(expectedUnits);
 }
-export async function verifyBep20Payment(txHash,{rpcUrl,contractAddress,recipientAddress,expectedUnits,minConfirmations=15}) {
+export async function verifyBep20Payment(txHash,{rpcUrl,contractAddress,recipientAddress,expectedUnits,senderAddress=null,minConfirmations=15}) {
  if(!/^0x[0-9a-f]{64}$/i.test(txHash))return {verified:false,reason:'invalid_transaction_hash'};
  const chainId=await rpc(rpcUrl,'eth_chainId',[]);
  if(chainId!=='0x38')return {verified:false,reason:'wrong_chain'};
  const receipt=await rpc(rpcUrl,'eth_getTransactionReceipt',[txHash]);
  if(!receipt)return {verified:false,reason:'not_found'};
- if(!verifyBep20Receipt(receipt,{contractAddress,recipientAddress,expectedUnits}))return {verified:false,reason:'transfer_mismatch'};
+ if(!verifyBep20Receipt(receipt,{contractAddress,recipientAddress,expectedUnits,senderAddress}))return {verified:false,reason:'transfer_mismatch'};
  const latest=await rpc(rpcUrl,'eth_blockNumber',[]);
  const confirmations=BigInt(latest)-BigInt(receipt.blockNumber)+1n;
  if(confirmations<BigInt(minConfirmations))return {verified:false,reason:'confirmations_pending',confirmations:Number(confirmations)};
  return {verified:true,confirmations:Number(confirmations),blockNumber:receipt.blockNumber};
 }
-export function verifySolanaTokenTransaction(tx,{mintAddress,recipientOwner,expectedUnits}) {
+export function verifySolanaTokenTransaction(tx,{mintAddress,recipientOwner,expectedUnits,senderOwner=null}) {
  if(!tx||tx.meta?.err!==null||!tx.meta)return false;
  const before=(tx.meta.preTokenBalances||[]).filter(x=>x.mint===mintAddress&&x.owner===recipientOwner).reduce((n,x)=>n+BigInt(x.uiTokenAmount?.amount||0),0n);
  const after=(tx.meta.postTokenBalances||[]).filter(x=>x.mint===mintAddress&&x.owner===recipientOwner).reduce((n,x)=>n+BigInt(x.uiTokenAmount?.amount||0),0n);
  return after-before===BigInt(expectedUnits);
 }
-export async function verifySolanaPayment(signature,{rpcUrl,mintAddress,recipientOwner,expectedUnits}) {
+export async function verifySolanaPayment(signature,{rpcUrl,mintAddress,recipientOwner,expectedUnits,senderOwner=null}) {
  if(typeof signature!=='string'||!/^[1-9A-HJ-NP-Za-km-z]{64,100}$/.test(signature))return {verified:false,reason:'invalid_signature'};
  const result=await rpc(rpcUrl,'getTransaction',[signature,{encoding:'jsonParsed',commitment:'finalized',maxSupportedTransactionVersion:0}]);
  if(!result)return {verified:false,reason:'not_finalized_or_not_found'};
- if(!verifySolanaTokenTransaction(result,{mintAddress,recipientOwner,expectedUnits}))return {verified:false,reason:'token_transfer_mismatch'};
+ if(!verifySolanaTokenTransaction(result,{mintAddress,recipientOwner,expectedUnits,senderOwner}))return {verified:false,reason:'token_transfer_mismatch'};
  return {verified:true,slot:result.slot,blockTime:result.blockTime};
 }
 export function amountMinorToTokenUnits(amountMinor,decimals) {
@@ -90,7 +90,7 @@ export function uniqueStablecoinAmount(amountMinor,decimals) {
 }
 
 const TRON_B58='123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
-function tronAddressHex(address) {
+export function tronAddressHex(address) {
  if(typeof address!=='string')return null;
  if(/^41[0-9a-f]{40}$/i.test(address))return address.slice(2).toLowerCase();
  if(!/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(address))return null;
@@ -102,7 +102,7 @@ function tronAddressHex(address) {
  if(!checksum.equals(expected)||payload[0]!==0x41)return null;
  return payload.subarray(1).toString('hex');
 }
-export function verifyTrc20Receipt(info,{contractAddress,recipientAddress,expectedUnits}) {
+export function verifyTrc20Receipt(info,{contractAddress,recipientAddress,expectedUnits,senderAddress=null}) {
  const contract=tronAddressHex(contractAddress),recipient=tronAddressHex(recipientAddress);
  if(!info||info.receipt?.result!=='SUCCESS'||!contract||!recipient)return false;
  let total=0n;
@@ -116,13 +116,13 @@ export function verifyTrc20Receipt(info,{contractAddress,recipientAddress,expect
  }
  return total===BigInt(expectedUnits);
 }
-export async function verifyTrc20Payment(txHash,{apiUrl,contractAddress,recipientAddress,expectedUnits}) {
+export async function verifyTrc20Payment(txHash,{apiUrl,contractAddress,recipientAddress,expectedUnits,senderAddress=null}) {
  if(typeof txHash!=='string'||!/^[0-9a-f]{64}$/i.test(txHash))return {verified:false,reason:'invalid_transaction_hash'};
  if(!apiUrl||!/^https:\/\//i.test(apiUrl))throw new Error('A public HTTPS TRON API URL must be configured');
  const response=await fetch(apiUrl.replace(/\/$/,'')+'/walletsolidity/gettransactioninfobyid',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({value:txHash}),signal:AbortSignal.timeout(12000)});
  if(!response.ok)throw new Error('TRON solidified transaction lookup failed');
  const info=await response.json();
  if(!info||!info.id)return {verified:false,reason:'not_solidified_or_not_found'};
- if(!verifyTrc20Receipt(info,{contractAddress,recipientAddress,expectedUnits}))return {verified:false,reason:'transfer_mismatch'};
+ if(!verifyTrc20Receipt(info,{contractAddress,recipientAddress,expectedUnits,senderAddress}))return {verified:false,reason:'transfer_mismatch'};
  return {verified:true,blockNumber:info.blockNumber};
 }
