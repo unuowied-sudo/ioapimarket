@@ -33,5 +33,5 @@ test('admin UI renders the Wise review queue and requires a bank reference plus 
  assert.match(app,/loadWalletPaymentQueue/);
  assert.match(app,/data-wallet-payment-confirm/);
  assert.match(app,/reference\.length<3\|\|note\.length<8/);
- assert.match(app,/wallet-payments\/\+encodeURIComponent\(id\)\/confirm/);
+ assert.match(app,/wallet-payments\/'\+encodeURIComponent\(id\)\+'\/confirm/);
 });
