@@ -1,5 +1,6 @@
 import { isIP } from 'node:net';
 import { lookup } from 'node:dns/promises';
+import { Agent, fetch as undiciFetch } from 'undici';
 
 function isPrivateIPv4(ip) {
   const parts = ip.split('.').map(Number);
@@ -84,4 +85,65 @@ export async function assertPublicEndpoint(value, allowlist = '') {
     throw new Error('Endpoint resolves to a private or reserved network address');
   }
   return result.url;
+}
+
+
+/**
+ * Create a fetch implementation whose TCP lookup is pinned to the exact
+ * public DNS answers validated before the request. The URL hostname remains
+ * unchanged, so Undici still performs normal TLS certificate/SNI validation.
+ * Redirects are rejected; callers must explicitly register the final URL.
+ */
+export async function createPinnedFetch(value, allowlist = '') {
+  const endpoint = validateRemoteEndpoint(value, allowlist);
+  if (!endpoint.ok) throw new Error(endpoint.error);
+  const host = endpoint.url.hostname.replace(/^\\[|\\]$/g, '');
+  let records;
+  if (isIP(host)) {
+    records = [{ address: host, family: isIP(host) }];
+    if (isNonPublicIP(host)) throw new Error('Private or reserved IP addresses are not permitted');
+  } else {
+    records = await lookup(host, { all: true, verbatim: true });
+    if (!records.length || records.some(record => isNonPublicIP(record.address))) {
+      throw new Error('Endpoint resolves to a private or reserved network address');
+    }
+  }
+  const pinned = records.map(record => ({ address: record.address, family: record.family }));
+  let cursor = 0;
+  const dispatcher = new Agent({
+    connect: {
+      lookup(hostname, options, callback) {
+        if (String(hostname).toLowerCase() !== host.toLowerCase()) {
+          const error = new Error('Outbound hostname does not match the pinned endpoint');
+          error.code = 'MCP_HOST_MISMATCH';
+          callback(error);
+          return;
+        }
+        const requestedFamily = Number(options?.family || 0);
+        const candidates = requestedFamily ? pinned.filter(record => record.family === requestedFamily) : pinned;
+        if (!candidates.length) {
+          const error = new Error('No pinned DNS address matches the requested address family');
+          error.code = 'MCP_DNS_FAMILY_UNAVAILABLE';
+          callback(error);
+          return;
+        }
+        const selected = candidates[cursor++ % candidates.length];
+        if (options?.all) callback(null, candidates);
+        else callback(null, selected.address, selected.family);
+      }
+    }
+  });
+  return {
+    url: endpoint.url,
+    fetch(input, init = {}) {
+      const requestUrl = new URL(input instanceof Request ? input.url : String(input));
+      if (requestUrl.origin !== endpoint.url.origin || requestUrl.hostname.toLowerCase() !== endpoint.url.hostname.toLowerCase()) {
+        throw new Error('Outbound request escaped the pinned endpoint origin');
+      }
+      return undiciFetch(input, { ...init, redirect: 'error', dispatcher });
+    },
+    async close() {
+      await dispatcher.close();
+    }
+  };
 }
