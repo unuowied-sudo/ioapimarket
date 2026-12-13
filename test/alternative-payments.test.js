@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { verifyBep20Receipt, verifySolanaTokenTransaction, amountMinorToTokenUnits, uniqueStablecoinAmount } from '../src/marketplace/alternative-payments.js';
+import { verifyBep20Receipt, verifySolanaTokenTransaction, verifyTrc20Receipt, amountMinorToTokenUnits, uniqueStablecoinAmount } from '../src/marketplace/alternative-payments.js';
 
 const contract='0x55d398326f99059ff775485246999027b3197955';
 const recipient='0x1111111111111111111111111111111111111111';
@@ -23,4 +23,13 @@ test('converts stablecoin minor amount to raw units and adds unique dust',()=>{
  const a=uniqueStablecoinAmount(1000,6);
  assert.equal(BigInt(a.units)>10000000n,true);
  assert.match(a.display,/^10\.[0-9]{6}$/);
+});
+
+test('verifies exact TRC20 contract, recipient, successful solidified receipt and amount',()=>{
+ const contract='41'+'22'.repeat(20),recipient='41'+'11'.repeat(20);
+ const info={id:'a'.repeat(64),receipt:{result:'SUCCESS'},log:[{address:contract.slice(2),topics:[topic,'0x'+'2'.repeat(64),'0x'+recipient.slice(2).padStart(64,'0')],data:'0x'+'0'.repeat(60)+'2710'}]};
+ assert.equal(verifyTrc20Receipt(info,{contractAddress:contract,recipientAddress:recipient,expectedUnits:'10000'}),true);
+ assert.equal(verifyTrc20Receipt(info,{contractAddress:contract,recipientAddress:recipient,expectedUnits:'10001'}),false);
+ assert.equal(verifyTrc20Receipt({...info,receipt:{result:'FAILED'}},{contractAddress:contract,recipientAddress:recipient,expectedUnits:'10000'}),false);
+ assert.equal(verifyTrc20Receipt(info,{contractAddress:'41'+'33'.repeat(20),recipientAddress:recipient,expectedUnits:'10000'}),false);
 });
