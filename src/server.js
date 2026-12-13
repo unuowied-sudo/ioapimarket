@@ -2107,7 +2107,7 @@ app.post('/api/v1/integrations/lemon-squeezy/buyer-webhook',{config:{rawBody:tru
    const customIntentId=String(body?.meta?.custom_data?.wallet_topup_intent_id||'');
    if(/^[0-9a-f-]{36}$/i.test(customIntentId))linkedIntent=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE id=$1 AND payment_method='lemon_squeezy' FOR UPDATE",[customIntentId])).rows[0];
    if(!linkedIntent&&requiresPaymentReview)linkedIntent=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE payment_method='lemon_squeezy' AND transaction_reference=$1 FOR UPDATE",[linkedOrderId])).rows[0];
-   if(linkedIntent&&requiresPaymentReview){
+   if(linkedIntent&&requiresPaymentReview&&String(linkedIntent.transaction_reference||'')===linkedOrderId){
     await client.query("SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))",[linkedIntent.customer_id,linkedIntent.wallet_currency||'USD']);
     await client.query("UPDATE marketplace_alt_payment_intents SET status='manual_review',updated_at=now() WHERE id=$1 AND status IN ('pending','paid','awaiting_payment')",[linkedIntent.id]);
     await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,'lemon_squeezy',$2,$3,'lemon_squeezy_webhook','pending') ON CONFLICT(provider,external_event_id) DO NOTHING",[linkedIntent.id,eventName+':'+linkedOrderId,hash]);
