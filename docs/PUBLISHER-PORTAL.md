@@ -176,3 +176,8 @@ Migration `019_api_purchase_checkout.sql` adds idempotency keys, immutable purch
 - USD and IDR wallet balances are not converted automatically. The buyer must fund the wallet in the listing's currency.
 
 Do not advertise a listing as purchasable until its pricing model, currency, quota and developer verification are complete.
+
+
+### Buyer wallet refund and dispute holds
+
+Verified Lemon Squeezy `order_refunded`, `subscription_payment_refunded`, `dispute_created` and `dispute_resolved` webhooks create a persistent wallet spending hold for the linked Buyer and currency. The hold is serialized against purchases and paid MCP calls. It remains active until an admin records an independent resolution reference and note; no webhook automatically releases it and hold release does not create a ledger refund. If a signed event cannot be linked to a payment intent, it remains a manual-review exception and must be reconciled before enabling the rail in production.
