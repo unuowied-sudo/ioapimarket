@@ -35,7 +35,7 @@ test('Owner finance and admin payout queue return the payout rail without exposi
   const adminQueueStart = server.indexOf("app.get('/api/v1/admin/payouts'");
   const adminQueueEnd = server.indexOf("app.post('/api/v1/admin/payouts/:id/reveal-destination'", adminQueueStart);
   const adminQueueRoute = server.slice(adminQueueStart, adminQueueEnd);
-  assert.ok(ownerFinanceRoute.includes("SELECT id,provider,destination_kind,payout_currency,payout_asset,payout_network,payout_identifier_masked,bank_code,account_name,account_last4,status,is_default,created_at FROM marketplace_payout_destinations"));
+  assert.ok(ownerFinanceRoute.includes("SELECT id,provider,destination_kind,payout_currency,payout_asset,payout_network,payout_identifier_masked,ownership_proof_method,ownership_proof_verified_at,bank_code,account_name,account_last4,status,is_default,created_at FROM marketplace_payout_destinations"));
   assert.ok(ownerFinanceRoute.includes("d.provider AS payout_provider"));
   assert.ok(adminQueueRoute.includes("d.provider AS payout_provider"));
   assert.ok(ownerJs.includes("x.payout_provider||'bank_transfer'"));
@@ -85,7 +85,7 @@ test('Crypto payouts can be marked paid only after exact outgoing on-chain verif
  const settleStart=server.indexOf("async function verifyOwnerCryptoPayoutOnChain");
  const settleEnd=server.indexOf("app.post('/api/v1/owner/settlement-accounts'");
  const settle=server.slice(settleStart,settleEnd);
- assert.match(settle,/if\(!req\.body\.transactionHash\)/);
+ assert.ok(settle.includes('if(!req.body.transactionHash||!preverifiedCrypto)'));
  assert.match(settle,/verification\?\.verified/);
  assert.match(settle,/verifyBep20Payment/);
  assert.match(settle,/verifyTrc20Payment/);
@@ -158,12 +158,12 @@ test('admin approval validates exact alternative payout provider, asset, network
  const route=server.slice(start,end);
  assert.match(route,/paypalOk/);
  assert.match(route,/cryptoOk/);
- assert.match(route,/payout\\.payout_asset===cryptoExpected\\[0\\]/);
+ assert.ok(route.includes('payout.payout_asset===cryptoExpected[0]'));
  assert.match(route,/destination\\.ownership_proof_method==='wallet_signature'/);
 });
 
 test('crypto settlement verifies exact outgoing recipient, treasury source and chain transaction',()=>{
- const start=server.indexOf("app.post('/api/v1/admin/payouts/:id/settle'");
+ const start=server.indexOf("async function verifyOwnerCryptoPayoutOnChain");
  const end=server.indexOf("app.post('/api/v1/owner/settlement-accounts'",start);
  const route=server.slice(start,end);
  assert.match(route,/verifyBep20Payment/);
