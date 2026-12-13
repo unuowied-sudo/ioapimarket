@@ -36,7 +36,7 @@ test('seller payout request is idempotent and reserves only the seller own payab
  assert.match(routes,/beneficiary_type='developer' AND beneficiary_id=\$2 AND status='verified'/);
  assert.match(routes,/type:'seller_payable',ownerRef:profile\.id/);
  assert.match(routes,/beneficiary_type='developer' AND beneficiary_id=\$1 AND currency='IDR' AND status='requested'/);
- assert.match(routes,/VALUES\('developer',\$1,\$2,\$3,'IDR',\$4\)/);
+ assert.match(routes,/VALUES\('developer',\$1,\$2,\$3,'IDR',\$5,\$4\)/);
  assert.doesNotMatch(routes,/beneficiary_type='owner'/);
 });
 
@@ -100,6 +100,7 @@ test('paid payout settlement revalidates owner and seller identity plus verified
  assert.match(settle,/FROM developer_profiles WHERE id=\$1 FOR UPDATE/);
  assert.match(settle,/profile\.verification_status!=='verified'/);
  assert.match(settle,/beneficiary_type='developer' AND beneficiary_id=\$2 AND status='verified' FOR UPDATE/);
+ assert.match(settle,/destination\.provider!==payout\.payout_provider/);
  assert.match(settle,/Unsupported payout beneficiary type/);
 });
 
