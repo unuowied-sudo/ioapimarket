@@ -12,12 +12,26 @@ export function encryptBankAccount(value) {
   const ciphertext=Buffer.concat([cipher.update(value,'utf8'),cipher.final()]);
   return [iv.toString('base64url'),cipher.getAuthTag().toString('base64url'),ciphertext.toString('base64url')].join('.');
 }
+function decodeCanonicalBase64Url(value,{exactLength,minLength,maxLength}) {
+ if(typeof value!=='string'||!value||!/^[A-Za-z0-9_-]+$/.test(value))throw new Error('Invalid encrypted payout destination');
+ const decoded=Buffer.from(value,'base64url');
+ if(decoded.toString('base64url')!==value||
+    (exactLength!==undefined&&decoded.length!==exactLength)||
+    (minLength!==undefined&&decoded.length<minLength)||
+    (maxLength!==undefined&&decoded.length>maxLength))throw new Error('Invalid encrypted payout destination');
+ return decoded;
+}
 export function decryptBankAccount(value) {
-  const [iv,tag,data]=String(value).split('.');
-  if(!iv||!tag||!data)throw new Error('Invalid encrypted payout destination');
-  const decipher=createDecipheriv('aes-256-gcm',encryptionKey(),Buffer.from(iv,'base64url'));
-  decipher.setAuthTag(Buffer.from(tag,'base64url'));
-  return Buffer.concat([decipher.update(Buffer.from(data,'base64url')),decipher.final()]).toString('utf8');
+ const parts=String(value).split('.');
+ if(parts.length!==3)throw new Error('Invalid encrypted payout destination');
+ const iv=decodeCanonicalBase64Url(parts[0],{exactLength:12});
+ const tag=decodeCanonicalBase64Url(parts[1],{exactLength:16});
+ const data=decodeCanonicalBase64Url(parts[2],{minLength:6,maxLength:30});
+ const decipher=createDecipheriv('aes-256-gcm',encryptionKey(),iv);
+ decipher.setAuthTag(tag);
+ const plaintext=Buffer.concat([decipher.update(data),decipher.final()]).toString('utf8');
+ if(!/^[0-9]{6,30}$/.test(plaintext))throw new Error('Invalid encrypted payout destination');
+ return plaintext;
 }
 export function bankAccountFingerprint(value) {
   return createHash('sha256').update(value).digest('hex');
