@@ -117,8 +117,9 @@
         const beneficiary = item.beneficiary_type === 'owner' ? 'Owner' : 'Seller';
         const destination = [esc(item.payout_provider||'bank_transfer'),esc(item.bank_code),esc(item.account_name),item.account_last4 ? '•••• '+esc(item.account_last4) : ''].filter(Boolean).join(' · ');
         const review = item.status === 'requested' ? '<label>Review note</label><input maxlength="500" data-payout-note="'+esc(item.id)+'" placeholder="Reason or verification notes"><div class="actions"><button data-payout-review="approve" data-id="'+esc(item.id)+'">Approve & reserve</button><button class="danger" data-payout-review="cancel" data-id="'+esc(item.id)+'">Cancel request</button></div>' : '';
-        const settle = item.status === 'approved' ? '<label>Provider reference (required for paid)</label><input maxlength="200" data-payout-provider="'+esc(item.id)+'" placeholder="Transfer / provider reference"><label>Settlement evidence reference (minimum 8 characters)</label><input maxlength="500" data-payout-evidence="'+esc(item.id)+'" placeholder="Evidence URL or internal record ID"><label>Failure code (only for failed settlement)</label><input maxlength="80" data-payout-failure="'+esc(item.id)+'" placeholder="PAYOUT_FAILED"><div class="actions"><button data-payout-settle="paid" data-id="'+esc(item.id)+'">Mark paid</button><button class="danger" data-payout-settle="failed" data-id="'+esc(item.id)+'">Mark failed & release funds</button></div>' : '';
-        return '<article class="item"><div class="row"><strong>'+esc(amount(item))+'</strong>'+statusPill(item.status)+'</div><p class="muted small">'+esc(beneficiary)+' · '+esc(item.beneficiary_name||'Unknown beneficiary')+' · '+esc(item.beneficiary_legal_name||'')+'</p><p class="muted small">'+esc(destination||'No destination details')+' · Destination '+esc(item.destination_status||'unknown')+'</p><p class="muted small">Requested '+esc(item.requested_at)+' · Reviewed by '+esc(item.reviewed_by||'—')+' · Settled by '+esc(item.settled_by||'—')+'</p>'+(item.review_note?'<p class="muted small">Review: '+esc(item.review_note)+'</p>':'')+(item.failure_code?'<p class="muted small">Failure: '+esc(item.failure_code)+'</p>':'')+(item.settlement_evidence_reference?'<p class="muted small">Evidence: '+esc(item.settlement_evidence_reference)+'</p>':'')+review+settle+'</article>';
+        const reveal = item.status === 'approved' ? '<div class="actions"><button data-payout-reveal="true" data-id="'+esc(item.id)+'">Reveal destination (dual control)</button></div><pre class="small" data-payout-details="'+esc(item.id)+'" hidden></pre>' : '';
+        const settle = item.status === 'approved' ? '<label>Transfer reference (required for paid)</label><input maxlength="200" data-payout-provider="'+esc(item.id)+'" placeholder="Wise / bank transfer reference"><label>Settlement evidence reference (minimum 8 characters)</label><input maxlength="500" data-payout-evidence="'+esc(item.id)+'" placeholder="Evidence URL or internal record ID"><label>Failure code (only for failed settlement)</label><input maxlength="80" data-payout-failure="'+esc(item.id)+'" placeholder="PAYOUT_FAILED"><div class="actions"><button data-payout-settle="paid" data-id="'+esc(item.id)+'">Mark paid</button><button class="danger" data-payout-settle="failed" data-id="'+esc(item.id)+'">Mark failed & release funds</button></div>' : '';
+        return '<article class="item"><div class="row"><strong>'+esc(amount(item))+'</strong>'+statusPill(item.status)+'</div><p class="muted small">'+esc(beneficiary)+' · '+esc(item.beneficiary_name||'Unknown beneficiary')+' · '+esc(item.beneficiary_legal_name||'')+'</p><p class="muted small">'+esc(destination||'No destination details')+' · Destination '+esc(item.destination_status||'unknown')+'</p><p class="muted small">Requested '+esc(item.requested_at)+' · Reviewed by '+esc(item.reviewed_by||'—')+' · Settled by '+esc(item.settled_by||'—')+'</p>'+(item.review_note?'<p class="muted small">Review: '+esc(item.review_note)+'</p>':'')+(item.failure_code?'<p class="muted small">Failure: '+esc(item.failure_code)+'</p>':'')+(item.settlement_evidence_reference?'<p class="muted small">Evidence: '+esc(item.settlement_evidence_reference)+'</p>':'')+review+reveal+settle+'</article>';
       }).join('') : '<p class="muted small">No payout requests match these filters.</p>';
     }
     async function loadMcpApprovals() {
@@ -259,8 +260,19 @@
     $('payout-status').addEventListener('change',async()=>{try{await loadPayoutQueue();}catch(error){$('message').textContent=error.message;}});
     $('payout-beneficiary').addEventListener('change',async()=>{try{await loadPayoutQueue();}catch(error){$('message').textContent=error.message;}});
     $('payout-review-items').addEventListener('click',async event=>{
-      const button=event.target.closest('button[data-payout-review],button[data-payout-settle]');if(!button)return;
+      const button=event.target.closest('button[data-payout-review],button[data-payout-settle],button[data-payout-reveal]');if(!button)return;
       const id=button.dataset.id;
+      if(button.dataset.payoutReveal){
+        if(!window.confirm('Reveal full bank destination details for this approved payout? Access is audited and requires a different administrator from the reviewer.'))return;
+        button.disabled=true;
+        try{
+          const details=await api('/api/v1/admin/payouts/'+encodeURIComponent(id)+'/reveal-destination',{method:'POST',body:JSON.stringify({})});
+          const panel=$('payout-review-items').querySelector('[data-payout-details="'+CSS.escape(id)+'"]');
+          if(panel){panel.textContent='Provider: '+details.provider+'\nBank / routing code: '+details.bankCode+'\nAccount holder: '+details.accountName+'\nAccount number: '+details.accountNumber+'\nAmount: '+details.amountMinor+' '+details.currency+'\n\nSensitive details. Use only for this approved transfer.';panel.hidden=false;}
+          $('message').textContent='Destination details revealed and audit-logged. Complete the transfer in the provider portal, then record its reference and evidence.';
+        }catch(error){$('message').textContent=error.message;button.disabled=false;}
+        return;
+      }
       if(button.dataset.payoutReview){
         const decision=button.dataset.payoutReview,note=$('payout-review-items').querySelector('[data-payout-note="'+CSS.escape(id)+'"]')?.value.trim()||'';
         if(!window.confirm(decision==='approve'?'Approve this payout and reserve the funds?':'Cancel this payout request?'))return;
