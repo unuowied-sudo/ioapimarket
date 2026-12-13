@@ -54,6 +54,7 @@ test('provider settlement can reconcile only against verified provider clearing 
  assert.match(reconcileRoute,/credit:gross/);
  assert.match(reconcileRoute,/debit:fee/);
  assert.doesNotMatch(reconcileRoute,/type:'settlement_receivable'/);
+ assert.doesNotMatch(reconcileRoute,/type:'owner_payable'|type:'platform_revenue'/);
  assert.ok(reconcileRoute.indexOf('clearingBalance<gross')<reconcileRoute.indexOf('postBalancedTransaction(client'));
 });
 
