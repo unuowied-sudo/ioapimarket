@@ -63,6 +63,32 @@ test('BEP20 payout rejects a wrong chain before inspecting receipts', async () =
   assert.deepEqual(wrongChain, { verified: false, reason: 'wrong_chain' });
 });
 
+test('BEP20 payout remains pending until the configured confirmation threshold is met', async () => {
+  const hash = '0x' + 'd'.repeat(64);
+  globalThis.fetch = async (_url, options) => {
+    const request = JSON.parse(options.body);
+    const result = request.method === 'eth_chainId' ? '0x38'
+      : request.method === 'eth_getTransactionReceipt'
+        ? {
+            transactionHash: hash, status: '0x1', blockNumber: '0x10',
+            logs: [{
+              address: contractAddress,
+              topics: [topic, topicAddress(senderAddress), topicAddress(recipientAddress)],
+              data: '0x2710'
+            }]
+          }
+        : '0x17';
+    return json({ jsonrpc: '2.0', id: request.id, result });
+  };
+  const result = await verifyBep20Payment(hash, {
+    rpcUrl: 'https://bsc.example/rpc', contractAddress,
+    recipientAddress, senderAddress, expectedUnits: '10000', minConfirmations: 15
+  });
+  assert.equal(result.verified, false);
+  assert.equal(result.reason, 'confirmations_pending');
+  assert.equal(result.confirmations, 8);
+});
+
 test('Solana payout requires mainnet genesis, matching signature and exact finalized token deltas', async () => {
   const signature = '1'.repeat(64);
   const mint = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
