@@ -18,6 +18,19 @@ test('rejects invalid bank account input and tampered ciphertext',()=>{
  assert.throws(()=>decryptBankAccount([iv,tag,data.slice(0,-2)+'AA'].join('.')));
 });
 
+test('bank account decryption rejects non-canonical, malformed and extra ciphertext segments',()=>{
+ process.env.MARKETPLACE_PAYOUT_ENCRYPTION_KEY=Buffer.alloc(32,7).toString('base64');
+ const encrypted=encryptBankAccount('12345678');
+ const [iv,tag,data]=encrypted.split('.');
+ for(const value of [
+  [iv+'!',tag,data].join('.'),
+  [iv,tag+'=',data].join('.'),
+  [iv,tag,data,'extra'].join('.'),
+  ['AA',tag,data].join('.'),
+  [iv,tag,'AA'].join('.')
+ ])assert.throws(()=>decryptBankAccount(value));
+});
+
 test('ledger transactions reject duplicate account postings',async()=>{
  const client={query:async()=>({rows:[]})};
  await assert.rejects(()=>postBalancedTransaction(client,{
