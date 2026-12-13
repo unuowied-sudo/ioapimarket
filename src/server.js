@@ -606,7 +606,7 @@ app.post('/mcp/v1',async(req,reply)=>{
   } catch(error){await reservation.query('ROLLBACK');throw error;} finally {reservation.release();}
   const started=Date.now();let outcome='success',result;
   try {
-   result=tool.remoteConnectionId?await runtime.callTool(tool.remoteConnectionId,tool.remoteToolName,args):await callOpenApiTool(tool.listing,tool,args);
+   result=tool.remoteConnectionId?await runtime.callTool(tool.remoteConnectionId,tool.remoteToolName,args,{timeoutMs:tool.listing?.timeout_ms}):await callOpenApiTool(tool.listing,tool,args);
    if(result?.isError)outcome='failure';
   } catch(error) {outcome='failure';result={isError:true,content:[{type:'text',text:'Upstream tool call failed: '+String(error.message||'unknown error').slice(0,300)}]};}
   const duration=Math.max(0,Date.now()-started);
