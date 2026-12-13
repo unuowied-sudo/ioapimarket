@@ -83,6 +83,7 @@ test('ledger idempotency rejects a key reused for different postings',async()=>{
 
 test('ledger idempotency accepts an exact replay only',async()=>{
  const client={query:async(sql)=>{
+  if(sql.includes('SELECT id FROM marketplace_billing_accounts WHERE id=ANY'))return {rows:[]};
   if(sql.includes('INSERT INTO marketplace_ledger_transactions'))return {rows:[]};
   if(sql.includes('SELECT id,source,description'))return {rows:[{id:'ledger-existing',source:'manual_adjustment',description:'original'}]};
   if(sql.includes('SELECT account_id,debit_minor'))return {rows:[
