@@ -57,7 +57,7 @@ test('Lemon Squeezy checkout is disabled without an absolute HTTPS return URL',(
 });
 
 test('Lemon Squeezy refund and dispute webhooks flag the linked wallet intent for manual review',()=>{
- assert.match(route,/order_refunded','dispute_created','dispute_resolved/);
+ assert.match(route,/order_refunded','subscription_payment_refunded','dispute_created','dispute_resolved/);
  assert.match(route,/transaction_reference=\$1 FOR UPDATE/);
  assert.match(route,/status='manual_review'/);
  assert.match(route,/lemon_squeezy_webhook','pending'/);
