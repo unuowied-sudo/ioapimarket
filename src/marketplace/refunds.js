@@ -7,15 +7,13 @@ export async function processDueMarketplaceRefunds(pool, logger, { limit = 20 } 
   localRun = true;
   let processed = 0, failed = 0;
   try {
-    // A process can die after the reservation commits but before the caller
-    // records an upstream result. Expire stale processing idempotency records into
-    // unknown, then escalate their durable refund jobs without auto-refunding:
-    // the upstream may have committed even if this process never received a reply.
+    // Recover stale calls independently of billing: free/included calls have no
+    // refund job, but still need an admin outcome decision and safe buyer replay.
     await pool.query(
       "UPDATE marketplace_mcp_call_idempotency i SET status='unknown',updated_at=now() " +
-      "FROM marketplace_call_refund_jobs j " +
-      "WHERE j.usage_id=i.usage_id AND j.status='awaiting_result' " +
-      "AND i.status='processing' AND j.created_at<now()-interval '3 minutes'"
+      "FROM marketplace_buyer_tool_usage u " +
+      "WHERE u.id=i.usage_id AND u.outcome='pending' AND i.status='processing' " +
+      "AND i.updated_at<now()-interval '3 minutes'"
     );
     await pool.query(
       "UPDATE marketplace_call_refund_jobs j SET status='manual_review',last_error='Upstream outcome is unknown; reconcile before deciding refund',updated_at=now() " +
