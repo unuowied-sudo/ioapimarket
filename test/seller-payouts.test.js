@@ -1,0 +1,61 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { roleAccessDenial } from '../src/authz.js';
+
+const server=await readFile(new URL('../src/server.js',import.meta.url),'utf8');
+const seller=await readFile(new URL('../public/seller.js',import.meta.url),'utf8');
+const payoutStart=server.indexOf("app.get('/api/v1/publisher/finance'");
+const payoutEnd=server.indexOf("app.post('/api/v1/admin/owner-profiles/:id/review'",payoutStart);
+const routes=server.slice(payoutStart,payoutEnd);
+const reviewStart=server.indexOf("app.post('/api/v1/admin/payouts/:id/review'");
+const reviewEnd=server.indexOf("app.post('/api/v1/admin/payouts/:id/settle'",reviewStart);
+const review=server.slice(reviewStart,reviewEnd);
+const destinationStart=server.indexOf("app.post('/api/v1/admin/payout-destinations/:id/review'");
+const destinationEnd=server.indexOf("app.post('/api/v1/admin/payouts/:id/review'",destinationStart);
+const destinationReview=server.slice(destinationStart,destinationEnd);
+
+test('seller finance endpoints are inside publisher-only namespace',()=>{
+ for(const path of ['/api/v1/publisher/finance','/api/v1/publisher/payout-destinations','/api/v1/publisher/payouts']){
+  assert.equal(roleAccessDenial({role:'seller',method:'GET',path}),null);
+  for(const role of ['owner','admin','operator','viewer','buyer',undefined])assert.equal(roleAccessDenial({role,method:'GET',path}),'Seller role required');
+ }
+});
+
+test('seller payout destination is bound to verified developer profile and legal account name',()=>{
+ assert.match(routes,/SELECT id,legal_name,verification_status FROM developer_profiles WHERE owner_user_id=\$1/);
+ assert.match(routes,/profile\.verification_status!=='verified'/);
+ assert.match(routes,/profile\.legal_name\.trim\(\)\.toLowerCase\(\)!==req\.body\.accountName\.trim\(\)\.toLowerCase\(\)/);
+ assert.match(routes,/VALUES\('developer',\$1,'bank_transfer'/);
+ assert.match(routes,/account_number_ciphertext/);
+});
+
+test('seller payout request is idempotent and reserves only the seller own payable balance',()=>{
+ assert.match(routes,/req\.headers\['idempotency-key'\]/);
+ assert.match(routes,/prior\.beneficiary_type!=='developer'\|\|prior\.beneficiary_id!==profile\.id/);
+ assert.match(routes,/beneficiary_type='developer' AND beneficiary_id=\$2 AND status='verified'/);
+ assert.match(routes,/type:'seller_payable',ownerRef:profile\.id/);
+ assert.match(routes,/beneficiary_type='developer' AND beneficiary_id=\$1 AND currency='IDR' AND status='requested'/);
+ assert.match(routes,/VALUES\('developer',\$1,\$2,\$3,'IDR',\$4\)/);
+ assert.doesNotMatch(routes,/beneficiary_type='owner'/);
+});
+
+test('admin review rechecks seller verification and seller-owned destination before reserving funds',()=>{
+ assert.match(review,/payout\.beneficiary_type==='developer'/);
+ assert.match(review,/FROM developer_profiles WHERE id=\$1 FOR UPDATE/);
+ assert.match(review,/profile\.verification_status!=='verified'/);
+ assert.match(review,/beneficiary_type='developer' AND beneficiary_id=\$2 AND status='verified' FOR UPDATE/);
+ assert.match(review,/type:payout\.beneficiary_type==='owner'\?'owner_payable':'seller_payable'/);
+});
+
+test('admin can verify seller and owner destinations without cross-beneficiary lookup',()=>{
+ assert.match(destinationReview,/beneficiary_type IN \('owner','developer'\)/);
+});
+
+test('seller payout UI preserves idempotency key across retries and never shows full bank number',()=>{
+ assert.match(seller,/ioam-seller-payout-retry:/);
+ assert.match(seller,/headers:\{'Idempotency-Key':key\}/);
+ assert.match(seller,/localStorage\.removeItem\(keyStore\)/);
+ assert.match(seller,/account_last4/);
+ assert.doesNotMatch(seller,/account_number_ciphertext/);
+});
