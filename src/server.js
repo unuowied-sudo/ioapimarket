@@ -1593,7 +1593,7 @@ app.post('/api/v1/owner/payouts',{schema:{body:{type:'object',additionalProperti
   const pendingAmount=BigInt(pending?.amount||'0');
   const available=calculatePayoutRequestAvailability(balance,pendingAmount);
   if(available<BigInt(req.body.amountIdr)){await client.query('ROLLBACK');return reply.code(409).send({error:'Insufficient unreserved owner earnings balance',availableMinor:available.toString(),pendingPayoutMinor:pendingAmount.toString()});}
-  const {rows}=await client.query("INSERT INTO marketplace_payout_requests(beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,idempotency_key) VALUES('owner',$1,$2,$3,'IDR',$4) RETURNING id,beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,status,requested_at",[req.user.id,destination.id,req.body.amountIdr,idempotencyKey]);
+  const {rows}=await client.query("INSERT INTO marketplace_payout_requests(beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,payout_provider,idempotency_key) VALUES('owner',$1,$2,$3,'IDR',$5,$4) RETURNING id,beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,payout_provider,status,requested_at",[req.user.id,destination.id,req.body.amountIdr,idempotencyKey,destination.provider]);
   await client.query('COMMIT');return reply.code(201).send(rows[0]);
  }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Payout request key conflict; retry with the same Idempotency-Key'});throw error;}finally{client.release();}
 });
@@ -1635,7 +1635,7 @@ app.post('/api/v1/owner/payouts/alternative',{schema:{body:{type:'object',additi
   const pending=(await client.query("SELECT COALESCE(sum(amount_minor),0)::text AS amount FROM marketplace_payout_requests WHERE beneficiary_type='owner' AND beneficiary_id=$1 AND currency='USD' AND status='requested'",[req.user.id])).rows[0];
   const pendingAmount=BigInt(pending?.amount||'0'),available=calculatePayoutRequestAvailability(balance,pendingAmount);
   if(available<BigInt(req.body.amountMinor)){await client.query('ROLLBACK');return reply.code(409).send({error:'Insufficient unreserved USD owner earnings balance',availableMinor:available.toString(),pendingPayoutMinor:pendingAmount.toString()});}
-  const {rows}=await client.query("INSERT INTO marketplace_payout_requests(beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,idempotency_key,payout_asset,payout_network,payout_amount_units) VALUES('owner',$1,$2,$3,'USD',$4,$5,$6,$7) RETURNING id,beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,payout_asset,payout_network,payout_amount_units,status,requested_at",[req.user.id,destination.id,req.body.amountMinor,idempotencyKey,asset,network,units]);
+  const {rows}=await client.query("INSERT INTO marketplace_payout_requests(beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,payout_provider,idempotency_key,payout_asset,payout_network,payout_amount_units) VALUES('owner',$1,$2,$3,'USD',$8,$4,$5,$6,$7) RETURNING id,beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,payout_provider,payout_asset,payout_network,payout_amount_units,status,requested_at",[req.user.id,destination.id,req.body.amountMinor,idempotencyKey,asset,network,units,destination.provider]);
   await client.query('COMMIT');return reply.code(201).send(rows[0]);
  }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Payout request key conflict; retry with the same Idempotency-Key'});throw error;}finally{client.release();}
 });
@@ -1685,7 +1685,7 @@ app.post('/api/v1/publisher/payouts',{schema:{body:{type:'object',additionalProp
   const pending=(await client.query("SELECT COALESCE(sum(amount_minor),0)::text AS amount FROM marketplace_payout_requests WHERE beneficiary_type='developer' AND beneficiary_id=$1 AND currency='IDR' AND status='requested'",[profile.id])).rows[0];
   const pendingAmount=BigInt(pending?.amount||'0'),available=calculatePayoutRequestAvailability(balance,pendingAmount);
   if(available<BigInt(req.body.amountIdr)){await client.query('ROLLBACK');return reply.code(409).send({error:'Insufficient unreserved seller earnings balance',availableMinor:available.toString(),pendingPayoutMinor:pendingAmount.toString()});}
-  const {rows}=await client.query("INSERT INTO marketplace_payout_requests(beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,idempotency_key) VALUES('developer',$1,$2,$3,'IDR',$4) RETURNING id,beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,status,requested_at",[profile.id,destination.id,req.body.amountIdr,idempotencyKey]);
+  const {rows}=await client.query("INSERT INTO marketplace_payout_requests(beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,payout_provider,idempotency_key) VALUES('developer',$1,$2,$3,'IDR',$5,$4) RETURNING id,beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,payout_provider,status,requested_at",[profile.id,destination.id,req.body.amountIdr,idempotencyKey,destination.provider]);
   await client.query('COMMIT');return reply.code(201).send(rows[0]);
  }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Payout request key conflict; retry with the same Idempotency-Key'});throw error;}finally{client.release();}
 });
