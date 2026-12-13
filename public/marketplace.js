@@ -1,4 +1,4 @@
-let customerToken=null,customer=null,currentListing=null,activeTab='browse';
+let customerToken=null,customer=null,currentListing=null,activeTab='browse',paymentMethods=[],activeTopupIntent=null,walletTopups=[];
 function cookieValue(name){const row=document.cookie.split('; ').find(x=>x.startsWith(name+'='));return row?decodeURIComponent(row.slice(name.length+1)):'';}
 const $=id=>document.getElementById(id);
 function escapeHtml(value){return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
@@ -83,11 +83,12 @@ function setCustomer(data){
  $('auth-panel').classList.add('hidden');$('buyer-panel').classList.remove('hidden');$('logout').classList.remove('hidden');$('current-account').classList.remove('hidden');$('current-account-email').textContent=customer.email;
  if(currentListing){$('buy-note').textContent='Signed in as '+customer.email+'.';$('review-form').classList.remove('hidden');}
  loadBuyer().catch(e=>notice(e.message));
+ handleCheckoutReturn().catch(e=>notice(e.message));
 }
 async function loadBuyer(){
  if(!customerToken)return;
- const pair=await Promise.all([api('/api/v1/customers/wallet'),api('/api/v1/customers/orders'),api('/api/v1/customers/entitlements')]);
- const wallet=pair[0],orders=pair[1],entitlements=pair[2];
+ const pair=await Promise.all([api('/api/v1/customers/wallet'),api('/api/v1/customers/orders'),api('/api/v1/customers/entitlements'),api('/api/v1/customers/wallet/payment-methods')]);
+ const wallet=pair[0],orders=pair[1],entitlements=pair[2];paymentMethods=pair[3].items||[];
  $('buyer-email').textContent=customer.email;
  $('wallet-idr').textContent=money(wallet.balances?.IDR||0,'IDR');
  $('wallet-usd').textContent=money(wallet.balances?.USD||0,'USD');
@@ -95,8 +96,51 @@ async function loadBuyer(){
  $('entitlement-count').textContent=active.length;
  $('orders').innerHTML=orders.items.length?orders.items.map(o=>'<div class="review row"><div><strong>'+escapeHtml(o.name)+'</strong><div class="muted small">'+new Date(o.created_at).toLocaleDateString()+' · '+escapeHtml(o.status)+'</div></div><strong>'+money(o.total_minor,o.currency)+'</strong></div>').join(''):'<div class="empty">No purchases yet.</div>';
  $('entitlements').innerHTML=active.length?active.map(e=>'<div class="review row"><div><strong>'+escapeHtml(e.name)+'</strong><div class="muted small">'+Number(e.calls_used).toLocaleString()+' / '+Number(e.call_limit).toLocaleString()+' calls · '+(e.expires_at?'Expires '+new Date(e.expires_at).toLocaleDateString():'No expiry')+'</div></div><span class="tag">Active</span></div>').join(''):'<div class="empty">No active API access.</div>';
+ renderPaymentMethods();renderWalletTopups(wallet.topups||[]);
  $('mcp-endpoint').textContent=location.origin+'/mcp/v1';
  await loadMcpKeys();
+}
+function renderPaymentMethods(){
+ const select=$('wallet-topup-method');
+ select.innerHTML=paymentMethods.map(item=>'<option value="'+escapeHtml(item.id)+'" '+(!item.enabled?'disabled':'')+'>'+escapeHtml(item.label)+' · '+escapeHtml(item.currency)+(!item.enabled?' (not configured)':'')+'</option>').join('');
+ const first=paymentMethods.find(x=>x.enabled);if(first)select.value=first.id;
+ $('wallet-topup-submit').disabled=!first;
+ updateWalletTopupHint();
+}
+function updateWalletTopupHint(){
+ const method=paymentMethods.find(x=>x.id===$('wallet-topup-method').value);
+ const amount=$('wallet-topup-amount'),hint=$('wallet-topup-hint');
+ if(!method){hint.textContent='No payment method is currently configured.';$('wallet-topup-submit').disabled=true;return;}
+ const idr=method.currency==='IDR';amount.min=idr?'10000':'10';amount.step=idr?'1':'0.01';amount.placeholder=idr?'10000':'10.00';
+ hint.textContent=(idr?'Minimum IDR 10,000. ':'Minimum USD 10.00. ')+(method.network?'Network: '+method.network+'. ':'')+(method.id==='wise_transfer'?'Requires independent bank-statement review.':method.id==='lemon_squeezy'?'Wallet credit waits for the signed Lemon Squeezy webhook.':method.id==='paypal'?'You will approve payment on PayPal and return here for capture.':method.id.startsWith('usdt_')||method.id==='usdc_solana'?'Send the exact network and token amount shown; transaction verification is required.':'');
+ $('wallet-topup-submit').disabled=!method.enabled;
+}
+function renderWalletTopups(items){
+ walletTopups=items;
+ $('wallet-topups-list').innerHTML=items.length?items.map(item=>{
+  const active=['pending','awaiting_payment'].includes(item.status)&&(!item.expires_at||new Date(item.expires_at)>new Date());
+  const resume=active&&['paypal','lemon_squeezy'].includes(item.payment_method)&&item.checkout_url?'<button type="button" class="secondary" data-resume-checkout="'+escapeHtml(item.id)+'">Continue checkout</button>':active&&['usdt_trc20','usdt_bep20','usdc_solana'].includes(item.payment_method)&&item.deposit_address?'<button type="button" class="secondary" data-resume-topup="'+escapeHtml(item.id)+'">Resume payment</button>':'';
+  return '<div class="review row"><div><strong>'+escapeHtml(item.payment_method||item.provider||'Wallet funding')+'</strong><div class="muted small">'+new Date(item.created_at).toLocaleString()+' · '+escapeHtml(item.status)+(item.network?' · '+escapeHtml(item.network):'')+'</div></div><div class="row"><strong>'+money(item.amount_minor,item.currency)+'</strong>'+resume+'</div></div>';
+ }).join(''):'<div class="muted small">No wallet funding yet.</div>';
+}
+function showTopupInstructions(html,{transactionForm=false}={}){
+ $('wallet-topup-instructions').innerHTML=html;$('wallet-topup-instructions').classList.remove('hidden');
+ $('wallet-tx-form').classList.toggle('hidden',!transactionForm);
+}
+async function handleCheckoutReturn(){
+ const params=new URLSearchParams(location.search),paypal=params.get('paypal');
+ if(paypal==='return'){
+  const intentId=params.get('intent'),orderId=params.get('token');
+  history.replaceState({},'',location.pathname);
+  if(!intentId||!orderId){notice('PayPal returned without a valid payment reference. Contact support before retrying.');return;}
+  try{await api('/api/v1/customers/wallet/paypal/capture',{method:'POST',body:JSON.stringify({intentId,orderId})});await loadBuyer();notice('PayPal payment verified and wallet credited.');}
+  catch(error){notice('PayPal capture is not confirmed yet: '+error.message);}
+ }else if(paypal==='cancel'){
+  history.replaceState({},'',location.pathname);notice('PayPal checkout was cancelled; no wallet credit was issued.');
+ }else if(params.get('payment')==='complete'){
+  history.replaceState({},'',location.pathname);notice('Checkout returned successfully. Wallet credit appears after the signed provider confirmation.');
+  setTimeout(()=>loadBuyer().catch(()=>{}),1800);
+ }
 }
 async function loadMcpKeys(){
  if(!customerToken)return;
@@ -126,6 +170,57 @@ $('logout').addEventListener('click',async()=>{
  window.location.assign('/');
 });
 $('refresh-buyer').addEventListener('click',()=>loadBuyer().then(()=>notice('Wallet and purchases refreshed.')).catch(e=>notice(e.message)));
+$('wallet-topup-method').addEventListener('change',updateWalletTopupHint);
+$('wallet-topup-form').addEventListener('submit',async e=>{
+ e.preventDefault();if(!customerToken)return;
+ const method=paymentMethods.find(x=>x.id===$('wallet-topup-method').value);if(!method?.enabled){notice('This payment method is not configured.');return;}
+ const amount=Number($('wallet-topup-amount').value),amountMinor=Math.round(amount*(method.currency==='IDR'?1:100));
+ const minimum=method.currency==='IDR'?10000:1000;
+ if(!Number.isFinite(amount)||!Number.isSafeInteger(amountMinor)||amountMinor<minimum||(method.currency==='USD'&&Math.abs(amount*100-amountMinor)>0.000001)){notice('Enter a valid amount. USD accepts two decimals; IDR uses whole rupiah.');return;}
+ const button=$('wallet-topup-submit');button.disabled=true;
+ try{
+  const result=await api('/api/v1/customers/wallet/alternative-topups',{method:'POST',body:JSON.stringify({paymentMethod:method.id,amountMinor})});
+  activeTopupIntent=result.id||null;
+  if(method.id==='paypal'||method.id==='lemon_squeezy'){
+   const url=new URL(result.checkoutUrl);
+   const allowed=method.id==='paypal'?(url.hostname==='www.paypal.com'||url.hostname==='www.sandbox.paypal.com'||url.hostname==='paypal.com'||url.hostname.endsWith('.paypal.com')):url.hostname.endsWith('.lemonsqueezy.com');
+   if(url.protocol!=='https:'||!allowed)throw new Error('Provider returned an untrusted checkout URL.');
+   location.assign(url.toString());return;
+  }
+  if(method.id==='wise_transfer'){
+   const bank=result.bankTransfer||{};
+   showTopupInstructions('<strong>Wise bank transfer instructions</strong><p>Bank: '+escapeHtml(bank.bankName||'—')+'<br>Account name: '+escapeHtml(bank.accountName||'—')+'<br>Account number: '+escapeHtml(bank.accountNumber||'—')+'</p><p>Transfer exactly '+money(amountMinor,'IDR')+' and include this reference: <code>'+escapeHtml(result.reference||'')+'</code>.</p><p class="muted small">Wallet credit is pending until an independent admin confirms the bank statement.</p>');
+  }else{
+   showTopupInstructions('<strong>Send exact token amount</strong><p>Network: '+escapeHtml(result.network||'')+'<br>Asset amount: <code>'+escapeHtml(result.assetAmount||'')+' '+escapeHtml(result.assetCode||'')+'</code><br>Deposit address: <code>'+escapeHtml(result.depositAddress||'')+'</code></p><p class="muted small">'+escapeHtml(result.instructions||'')+'</p>',{transactionForm:true});
+   $('wallet-tx-reference').placeholder=method.id==='usdc_solana'?'Solana transaction signature':'Blockchain transaction hash';
+  }
+  await loadBuyer();notice('Payment intent created. Follow the instructions below.');
+ }catch(error){notice(error.message);}finally{button.disabled=false;}
+});
+$('wallet-topups-list').addEventListener('click',async e=>{
+ const resume=e.target.closest('[data-resume-topup]'),checkout=e.target.closest('[data-resume-checkout]');
+ if(resume){
+  const item=walletTopups.find(x=>x.id===resume.dataset.resumeTopup);if(!item||!item.deposit_address)return;
+  activeTopupIntent=item.id;
+  showTopupInstructions('<strong>Resume on-chain payment</strong><p>Network: '+escapeHtml(item.network||'')+'<br>Asset amount: <code>'+escapeHtml(item.asset_amount||'')+' '+escapeHtml(item.asset_code||'')+'</code><br>Deposit address: <code>'+escapeHtml(item.deposit_address)+'</code></p><p class="muted small">Send the exact amount before expiry. The fractional payment identifier is not credited; only the displayed USD amount is added to your wallet.</p>',{transactionForm:true});
+  $('wallet-tx-reference').placeholder=item.payment_method==='usdc_solana'?'Solana transaction signature':'Blockchain transaction hash';
+ }
+ if(checkout){
+  const item=walletTopups.find(x=>x.id===checkout.dataset.resumeCheckout);if(!item?.checkout_url)return;
+  try{const url=new URL(item.checkout_url);const allowed=item.payment_method==='paypal'?(url.hostname==='www.paypal.com'||url.hostname==='www.sandbox.paypal.com'||url.hostname==='paypal.com'||url.hostname.endsWith('.paypal.com')):url.hostname.endsWith('.lemonsqueezy.com');if(url.protocol!=='https:'||!allowed)throw new Error('Untrusted checkout URL');location.assign(url.toString());}
+  catch(error){notice(error.message);}
+ }
+});
+$('wallet-tx-form').addEventListener('submit',async e=>{
+ e.preventDefault();if(!activeTopupIntent)return;
+ const button=$('wallet-tx-submit');button.disabled=true;
+ try{
+  const result=await api('/api/v1/customers/wallet/alternative-topups/tx',{method:'POST',body:JSON.stringify({intentId:activeTopupIntent,transactionReference:$('wallet-tx-reference').value.trim()})});
+  if(result.status==='paid'){showTopupInstructions('<strong>Payment verified.</strong><p>Your USD wallet has been credited.</p>');$('wallet-tx-form').classList.add('hidden');$('wallet-tx-reference').value='';activeTopupIntent=null;await loadBuyer();notice('On-chain payment verified and wallet credited.');}
+  else notice('Transaction submitted. '+(result.status||'Waiting for finality')+'. Refresh or submit again after network confirmation.');
+ }catch(error){notice(error.message);}finally{button.disabled=false;}
+});
+
 $('mcp-key-form').addEventListener('submit',async e=>{
  e.preventDefault();if(!customerToken)return;
  const button=$('mcp-key-create');button.disabled=true;

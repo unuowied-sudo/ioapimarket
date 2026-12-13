@@ -351,6 +351,21 @@ html[data-theme="dark"] .app-menu #logout:hover{background:#27272a!important}
   <p class="muted small snapshot-note">Only approved and published listings appear here.</p>
   <div id="buyer-panel" class="buyer-summary hidden">
    <div class="row buyer-summary-head"><div><strong>Buyer workspace</strong><div class="muted small" id="buyer-email"></div></div><button id="refresh-buyer" class="secondary">Refresh</button></div>
+   <section class="panel wallet-funding" id="wallet-funding">
+    <div class="row"><div><div class="eyebrow">Wallet funding</div><h3 style="margin:4px 0">Add balance</h3><p class="muted small">IDR and USD wallets stay separate. Payment is credited only after provider verification.</p></div><span class="tag">Secure checkout</span></div>
+    <form id="wallet-topup-form" class="form-grid">
+     <div><label for="wallet-topup-method">Payment method</label><select id="wallet-topup-method" required></select></div>
+     <div><label for="wallet-topup-amount">Amount</label><input id="wallet-topup-amount" type="number" min="10" step="0.01" required placeholder="10.00"></div>
+     <div class="wide muted small" id="wallet-topup-hint">Choose an available payment method.</div>
+     <div class="wide"><button type="submit" id="wallet-topup-submit">Create payment</button></div>
+    </form>
+    <div id="wallet-topup-instructions" class="review hidden" aria-live="polite"></div>
+    <form id="wallet-tx-form" class="form-grid hidden">
+     <div class="wide"><label for="wallet-tx-reference">Transaction hash / signature</label><input id="wallet-tx-reference" minlength="32" maxlength="120" required placeholder="Paste the confirmed transaction hash or signature"></div>
+     <div class="wide"><button type="submit" id="wallet-tx-submit">Verify payment</button></div>
+    </form>
+    <div><strong class="small">Recent wallet funding</strong><div id="wallet-topups-list" class="stack compact-stack"><div class="muted small">Loading funding history…</div></div></div>
+   </section>
    <div class="buyer-history">
     <div><strong>Recent purchases</strong><div id="orders" class="stack compact-stack"></div></div>
     <div><strong>Your API access</strong><div id="entitlements" class="stack compact-stack"></div></div>

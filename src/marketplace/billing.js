@@ -1,4 +1,22 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+
+export const PROVIDER_CLEARING_OWNER_REFS = Object.freeze({
+ paypal:'00000000-0000-4000-8000-000000000001',
+ lemon_squeezy:'00000000-0000-4000-8000-000000000002',
+ usdt_trc20:'00000000-0000-4000-8000-000000000003',
+ usdt_bep20:'00000000-0000-4000-8000-000000000004',
+ usdc_solana:'00000000-0000-4000-8000-000000000005',
+ wise_transfer:'00000000-0000-4000-8000-000000000006',
+ wise_business:'00000000-0000-4000-8000-000000000006',
+ paypal_business:'00000000-0000-4000-8000-000000000001',
+ bank_transfer:'00000000-0000-4000-8000-000000000007'
+});
+export function providerClearingOwnerRef(provider) {
+ const ownerRef=PROVIDER_CLEARING_OWNER_REFS[String(provider||'')];
+ if(!ownerRef)throw new Error('Unsupported payment provider clearing account');
+ return ownerRef;
+}
+
 
 function encryptionKey() {
   const raw=process.env.MARKETPLACE_PAYOUT_ENCRYPTION_KEY||'';
@@ -123,20 +141,6 @@ export async function getBillingBalance(client,{type,ownerRef=null,currency='IDR
  if(!rows[0])return '0';
  const debit=BigInt(rows[0].debit),credit=BigInt(rows[0].credit);
  return (rows[0].normal_balance==='credit'?credit-debit:debit-credit).toString();
-}
-
-export function verifyXenditCallbackToken(supplied,expected) {
-  if(typeof supplied!=='string'||typeof expected!=='string'||expected.length<16||supplied.length!==expected.length)return false;
-  return timingSafeEqual(Buffer.from(supplied),Buffer.from(expected));
-}
-export function validateXenditPaymentSessionEvent(body,intent) {
-  const data=body?.data||{};
-  if(!['payment_session.completed','payment_session.expired'].includes(body?.event))return {ok:false,error:'Unsupported payment session event'};
-  if(data.payment_session_id!==intent.provider_reference)return {ok:false,error:'Payment session mismatch'};
-  if(data.reference_id!==intent.merchant_reference)return {ok:false,error:'Payment reference mismatch'};
-  if(data.amount!==Number(intent.amount_minor)||data.currency!==intent.currency||data.session_type!=='PAY')return {ok:false,error:'Payment amount or currency mismatch'};
-  if(body.event==='payment_session.completed'&&(data.status!=='COMPLETED'||typeof data.payment_id!=='string'))return {ok:false,error:'Payment session is not completed'};
-  return {ok:true};
 }
 
 /** Build balanced marketplace call charge/refund postings from a verified split. */
