@@ -54,6 +54,7 @@ let refundWorkerTimer = null;
 const publicUrl = process.env.APP_PUBLIC_URL || '';
 const googleClientId = process.env.GOOGLE_OAUTH_CLIENT_ID || '';
 const googleClientSecret = process.env.GOOGLE_OAUTH_CLIENT_SECRET || '';
+const ownerEmail = String(process.env.OWNER_EMAIL || '').trim().toLowerCase();
 const cookieSecure = publicUrl.startsWith('https://');
 const cookie = (name,value,{httpOnly=true,maxAge=2592000,sameSite='Lax'}={}) => name+'='+encodeURIComponent(value)+'; Path=/; Max-Age='+maxAge+'; SameSite='+sameSite+(httpOnly?'; HttpOnly':'')+(cookieSecure?'; Secure':'');
 const clearCookie = (name,{httpOnly=true,sameSite='Lax'}={}) => cookie(name,'',{httpOnly,maxAge:0,sameSite});
@@ -77,7 +78,7 @@ app.addHook('onRequest', async (req,reply)=>{
  const sessionToken=m?.[1] || (req.url.startsWith('/api/v1/') ? cookies[sellerCookieName] : null);
  if(!sessionToken)return reply.code(401).send({error:'Authentication required'});
  const {rows}=await pool.query('SELECT u.id,u.email,u.role FROM admin_sessions s JOIN admin_users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now() AND u.is_active=true',[hashToken(sessionToken)]);
- if(!rows[0] || (rows[0].role==='seller' && !cookies[sellerCookieName]) || (cookies[sellerCookieName] && rows[0].role!=='seller'))return reply.code(401).send({error:'Invalid or expired session'});
+ if(!rows[0] || (rows[0].role==='owner' && (!ownerEmail || rows[0].email.toLowerCase()!==ownerEmail)) || (rows[0].role==='seller' && !cookies[sellerCookieName]) || (cookies[sellerCookieName] && rows[0].role!=='seller'))return reply.code(401).send({error:'Invalid or expired session'});
  req.user=rows[0];
 });
 app.addHook('preHandler',async(req,reply)=>{
@@ -158,7 +159,7 @@ app.get('/api/v1/auth/google/seller/callback',async(req,reply)=>finishGoogleOAut
 app.post('/api/v1/auth/login',{config:{rateLimit:{max:5,timeWindow:'15 minutes'}},schema:{body:{type:'object',additionalProperties:false,required:['email','password'],properties:{email:{type:'string',format:'email',maxLength:254},password:{type:'string',minLength:1,maxLength:256}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is not configured'});
  const {rows}=await pool.query('SELECT id,email,role,password_hash FROM admin_users WHERE lower(email)=lower($1) AND is_active=true',[req.body.email]);
- if(!rows[0]||rows[0].role==='seller'||!(await verifyPassword(req.body.password,rows[0].password_hash)))return reply.code(401).send({error:'Invalid credentials'});
+ if(!rows[0]||rows[0].role==='seller'||(rows[0].role==='owner'&&(!ownerEmail||rows[0].email.toLowerCase()!==ownerEmail))||!(await verifyPassword(req.body.password,rows[0].password_hash)))return reply.code(401).send({error:'Invalid credentials'});
  const token=createSessionToken();
  await pool.query("INSERT INTO admin_sessions(user_id,token_hash,expires_at) VALUES($1,$2,now()+interval '12 hours')",[rows[0].id,hashToken(token)]);
  return {token,tokenType:'Bearer',expiresIn:43200,user:{id:rows[0].id,email:rows[0].email,role:rows[0].role}};
@@ -2124,12 +2125,14 @@ try {
   if (pool) {
     await initDatabase();
     const email=process.env.BOOTSTRAP_ADMIN_EMAIL,password=process.env.BOOTSTRAP_ADMIN_PASSWORD;
+    if(email&&ownerEmail&&email.trim().toLowerCase()!==ownerEmail)throw new Error('BOOTSTRAP_ADMIN_EMAIL must match OWNER_EMAIL when bootstrapping the Owner account.');
     const existingPrivileged=Number((await pool.query("SELECT count(*)::int AS n FROM admin_users WHERE role IN ('owner','admin')")).rows[0].n);
     if(existingPrivileged===0&&email&&password) {
       await pool.query("INSERT INTO admin_users(email,password_hash,role) VALUES(lower($1),$2,'owner')",[email,await hashPassword(password)]);
     }
     const adminCount=Number((await pool.query("SELECT count(*)::int AS n FROM admin_users WHERE is_active=true AND role IN ('owner','admin')")).rows[0].n);
     if(runtimeConfig.production&&adminCount===0)throw new Error('Production startup blocked: create an active owner/admin identity before release.');
+    if(runtimeConfig.production&&!Number((await pool.query("SELECT count(*)::int AS n FROM admin_users WHERE role='owner' AND is_active=true AND lower(email)=lower($1)",[ownerEmail])).rows[0].n))throw new Error('Production startup blocked: an active Owner account matching OWNER_EMAIL is required.');
     const saved=(await pool.query("SELECT id,name,transport,endpoint,secret_ref AS \"secretEnv\",enabled,status,created_at AS \"createdAt\" FROM mcp_connections WHERE transport='streamable-http' AND endpoint IS NOT NULL")).rows;
     for (const row of saved) { try { runtime.register({...row,secretEnv:row.secretEnv,enabled:false,status:'registered'}); } catch {} }
   } else if(runtimeConfig.production) {
