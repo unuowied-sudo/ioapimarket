@@ -2,6 +2,10 @@ import { createPinnedFetch, validateRemoteEndpoint } from '../mcp/policy.js';
 
 const HTTP_METHODS = new Set(['get','post','put','patch','delete']);
 const safeName = value => String(value).replace(/[^a-zA-Z0-9_.-]/g,'_').slice(0,96);
+// Prevent caller-controlled OpenAPI parameters from changing transport routing,
+// proxy identity, browser security context, or hop-by-hop connection semantics.
+const isUnsafeOutboundHeader = name => /^(authorization|proxy-authorization|host|cookie|set-cookie|content-length|connection|keep-alive|proxy-connection|transfer-encoding|te|trailer|upgrade|forwarded|origin|referer)$/i.test(name)
+ || /^(proxy-|sec-|x-forwarded-)/i.test(name);
 
 export function openApiTools(listing) {
   const document = listing.openapi_document;
@@ -17,7 +21,7 @@ export function openApiTools(listing) {
       const required = [];
       for (const parameter of parameters) {
         if (!parameter || !['path','query','header'].includes(parameter.in) || typeof parameter.name !== 'string') continue;
-        if (parameter.in === 'header' && /^(authorization|host|cookie|content-length|connection)$/i.test(parameter.name)) continue;
+        if (parameter.in === 'header' && isUnsafeOutboundHeader(parameter.name)) continue;
         properties[parameter.name] = parameter.schema || { type:'string' };
         if (parameter.required || parameter.in === 'path') required.push(parameter.name);
       }
@@ -148,7 +152,7 @@ export async function callOpenApiTool(listing, tool, args = {}) {
     if (!Object.hasOwn(args, parameter.name)) continue;
     const value = args[parameter.name];
     if (parameter.in === 'query') url.searchParams.set(parameter.name,String(value));
-    if (parameter.in === 'header') headers.set(parameter.name,String(value));
+    if (parameter.in === 'header') { if (isUnsafeOutboundHeader(parameter.name)) throw new Error('OpenAPI operation requested a restricted outbound header'); headers.set(parameter.name,String(value)); }
   }
   if (Object.hasOwn(args,'body')) { headers.set('Content-Type','application/json'); body=JSON.stringify(args.body); }
   if (listing.upstream_auth_ref) {
