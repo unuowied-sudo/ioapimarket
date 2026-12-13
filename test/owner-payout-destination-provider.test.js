@@ -182,5 +182,5 @@ test('PayPal manual payout requires independently reviewed destination and exter
  const end=server.indexOf("app.post('/api/v1/owner/settlement-accounts'",start);
  const route=server.slice(start,end);
  assert.match(route,/manual_paypal_review/);
- assert.match(route,/PayPal Payouts transaction reference is required/);
+ assert.match(route,/PayPal transfer reference is required/);
 });
