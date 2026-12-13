@@ -350,7 +350,7 @@ html[data-theme="dark"] .stats-panel .stat-item+.stat-item{
 
 <section id="tab-payouts" class="workspace-tab-panel hidden" role="tabpanel">
 <div class="card"><div class="row"><div><h2>Seller earnings & payouts</h2><p class="muted small">Manage your verified bank destination and request withdrawals from marketplace earnings.</p></div><button id="refresh-finance" type="button" class="secondary">Refresh</button></div>
-<div class="stats-panel"><div class="row"><div><div class="muted small">Available seller earnings</div><div class="metric" id="seller-balance">—</div></div><span class="pill" id="seller-verification">Verification: —</span></div></div>
+<div class="stats-panel"><div class="row"><div><div class="muted small">Available seller earnings</div><div class="metric" id="seller-balance">—</div><p class="muted small" id="seller-balance-currencies">No other currency balances</p></div><span class="pill" id="seller-verification">Verification: —</span></div></div>
 <div class="item"><h3>Bank destination</h3><p class="muted small">The account holder name must match your verified legal name. Account number is encrypted at rest.</p>
 <form id="seller-destination-form" class="form"><div><label>Bank code</label><input id="seller-bank-code" required pattern="[A-Z0-9_-]{2,32}" maxlength="32" placeholder="e.g. BCA"></div><div><label>Account holder name</label><input id="seller-bank-name" required minlength="2" maxlength="160"></div><div><label>Account number</label><input id="seller-bank-number" required inputmode="numeric" pattern="[0-9]{6,30}" maxlength="30" autocomplete="off"></div><div class="wide"><button type="submit">Add bank destination</button></div></form>
 <div id="seller-destinations" class="stack"></div></div>
