@@ -474,7 +474,7 @@ app.post('/api/v1/customers/wallet/paypal/capture',{schema:{body:{type:'object',
 app.get('/api/v1/admin/wallet-payments',async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
- const items=(await pool.query("SELECT i.id,i.customer_id,c.email,i.amount_minor,i.wallet_currency,i.provider_reference,i.status,i.created_at,i.expires_at FROM marketplace_alt_payment_intents i JOIN marketplace_customers c ON c.id=i.customer_id WHERE i.payment_method='wise_transfer' AND i.status='awaiting_payment' ORDER BY i.created_at ASC LIMIT 100")).rows;
+ const items=(await pool.query("SELECT i.id,i.customer_id,c.email,i.payment_method,i.amount_minor,i.wallet_currency,i.provider_reference,i.transaction_reference,i.status,i.created_at,i.expires_at FROM marketplace_alt_payment_intents i JOIN marketplace_customers c ON c.id=i.customer_id WHERE (i.payment_method='wise_transfer' AND i.status='awaiting_payment') OR (i.payment_method='lemon_squeezy' AND i.status='manual_review') ORDER BY i.created_at ASC LIMIT 100")).rows;
  return {items};
 });
 app.post('/api/v1/admin/wallet-payments/:id/confirm',{schema:{body:{type:'object',additionalProperties:false,required:['bankStatementReference','note'],properties:{bankStatementReference:{type:'string',minLength:3,maxLength:200,pattern:'.*\\S.*'},note:{type:'string',minLength:8,maxLength:500,pattern:'.*\\S.*'}}}}},async(req,reply)=>{
