@@ -42,8 +42,29 @@ export async function postBalancedTransaction(client,{idempotencyKey,source,desc
    "INSERT INTO marketplace_ledger_transactions(idempotency_key,source,description,metadata,created_by) VALUES($1,$2,$3,$4::jsonb,$5) ON CONFLICT(idempotency_key) DO NOTHING RETURNING id",
    [idempotencyKey,source,description,JSON.stringify(metadata),createdBy]);
   if(!inserted.rows[0]){
-   const found=await client.query("SELECT id FROM marketplace_ledger_transactions WHERE idempotency_key=$1",[idempotencyKey]);
+   const found=await client.query(
+    "SELECT id,source,description FROM marketplace_ledger_transactions WHERE idempotency_key=$1",
+    [idempotencyKey]
+   );
    if(!found.rows[0])throw new Error('Idempotent ledger transaction could not be loaded');
+   const existing=await client.query(
+    "SELECT account_id,debit_minor::text AS debit,credit_minor::text AS credit FROM marketplace_ledger_postings WHERE transaction_id=$1 ORDER BY account_id",
+    [found.rows[0].id]
+   );
+   const normalize=items=>items.map(item=>({
+    accountId:String(item.accountId),
+    debit:BigInt(item.debit||0).toString(),
+    credit:BigInt(item.credit||0).toString()
+   })).sort((a,b)=>a.accountId.localeCompare(b.accountId));
+   const actual=existing.rows.map(item=>({
+    accountId:String(item.account_id),
+    debit:BigInt(item.debit||0).toString(),
+    credit:BigInt(item.credit||0).toString()
+   })).sort((a,b)=>a.accountId.localeCompare(b.accountId));
+   if(found.rows[0].source!==source||found.rows[0].description!==description||
+      JSON.stringify(actual)!==JSON.stringify(normalize(postings))){
+    throw new Error('Idempotency key was already used for a different ledger transaction');
+   }
    return {id:found.rows[0].id,duplicate:true};
   }
   const transactionId=inserted.rows[0].id;
