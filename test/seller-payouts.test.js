@@ -59,3 +59,17 @@ test('seller payout UI preserves idempotency key across retries and never shows 
  assert.match(seller,/account_last4/);
  assert.doesNotMatch(seller,/account_number_ciphertext/);
 });
+
+test('admin payout queues include owner and seller requests without exposing encrypted bank numbers',()=>{
+ const queueStart=server.indexOf("app.get('/api/v1/admin/payouts'");
+ const queueEnd=server.indexOf("app.post('/api/v1/admin/payout-destinations/:id/review'",queueStart);
+ const queues=server.slice(queueStart,queueEnd);
+ assert.match(queues,/req\.user\.role!=='admin'/);
+ assert.match(queues,/beneficiaryType/);
+ assert.match(queues,/marketplace_payout_requests p JOIN marketplace_payout_destinations d/);
+ assert.match(queues,/LEFT JOIN developer_profiles dp ON p\.beneficiary_type='developer' AND dp\.id=p\.beneficiary_id/);
+ assert.match(queues,/d\.account_last4/);
+ assert.doesNotMatch(queues,/account_number_ciphertext/);
+ assert.match(queues,/marketplace_payout_destinations d LEFT JOIN marketplace_owner_profiles/);
+ assert.match(queues,/LEFT JOIN developer_profiles dp ON d\.beneficiary_type='developer'/);
+});
