@@ -96,3 +96,10 @@ test('wallet hold can only be released by an admin with documented resolution ev
  assert.match(release,/billing\.wallet_payment_hold_released/);
  assert.match(release,/status='released'/);
 });
+
+test('non-order Lemon Squeezy webhook event IDs cannot be replayed with altered payloads',()=>{
+ assert.match(route,/webhookInsert\.rowCount/);
+ assert.match(route,/priorWebhook\.event_type!==eventName/);
+ assert.match(route,/timingSafeEqual\(incoming,stored\)/);
+ assert.match(route,/event identity was reused with a different payload/);
+});
