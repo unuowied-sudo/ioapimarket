@@ -69,3 +69,11 @@ test('remote MCP tools accept standard JSON Schema keywords outside the OpenAPI 
  assert.deepEqual(validateBuyerToolArgs(remoteTool,{query:'buyer@example.com',choice:{nested:true}}),{ok:true});
  assert.equal(validateBuyerToolArgs(remoteTool,[]).ok,false);
 });
+
+test('OpenAPI buyer tools exclude transport, proxy and browser-context headers',()=>{
+ const names=['authorization','proxy-authorization','host','cookie','set-cookie','content-length','connection','keep-alive','proxy-connection','transfer-encoding','te','trailer','upgrade','forwarded','origin','referer','x-forwarded-for','sec-fetch-site'];
+ const parameters=names.map(name=>({name,in:'header',schema:{type:'string'}}));
+ parameters.push({name:'x-api-key',in:'header',schema:{type:'string'}},{name:'x-tenant-id',in:'header',schema:{type:'string'}});
+ const [tool]=openApiTools({slug:'header-policy',openapi_document:{paths:{'/v1/data':{get:{operationId:'readData',parameters}}}}});
+ assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(),['x-api-key','x-tenant-id']);
+});
