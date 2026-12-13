@@ -11,14 +11,19 @@ test('each approved Buyer payment rail has a stable and unique provider clearing
  const refs=providers.map(provider=>providerClearingOwnerRef(provider));
  assert.equal(new Set(refs).size,providers.length);
  assert.ok(refs.every(ref=>/^[0-9a-f-]{36}$/i.test(ref)));
+ assert.equal(providerClearingOwnerRef('paypal_business'),providerClearingOwnerRef('paypal'));
+ assert.equal(providerClearingOwnerRef('wise_business'),providerClearingOwnerRef('wise_transfer'));
+ assert.notEqual(providerClearingOwnerRef('bank_transfer'),providerClearingOwnerRef('wise_transfer'));
  assert.throws(()=>providerClearingOwnerRef('xendit'));
- assert.deepEqual(Object.keys(PROVIDER_CLEARING_OWNER_REFS).sort(),providers.sort());
+ assert.deepEqual(Object.keys(PROVIDER_CLEARING_OWNER_REFS).sort(),['paypal','lemon_squeezy','usdt_trc20','usdt_bep20','usdc_solana','wise_transfer','wise_business','paypal_business','bank_transfer'].sort());
 });
 
 test('provider clearing migration creates distinct accounts and moves historical Buyer top-up debits only',()=>{
  for(const provider of ['paypal','lemon_squeezy','usdt_trc20','usdt_bep20','usdc_solana','wise_transfer'])assert.match(migration,new RegExp(provider));
  assert.match(migration,/t\.source='wallet_topup'/);
  assert.match(migration,/p\.debit_minor>0/);
+ assert.match(migration,/t\.source IN \('owner_payout','seller_payout'\)/);
+ assert.match(migration,/p\.credit_minor>0/);
  assert.match(migration,/p\.account_id=global_account\.id/);
  assert.doesNotMatch(migration,/UPDATE marketplace_ledger_transactions/i);
 });
@@ -26,4 +31,5 @@ test('provider clearing migration creates distinct accounts and moves historical
 test('all Buyer funding handlers select their own provider clearing identity',()=>{
  for(const provider of ['paypal','lemon_squeezy','wise_transfer'])assert.ok(server.includes("providerClearingOwnerRef('"+provider+"')"));
  assert.ok(server.includes('providerClearingOwnerRef(locked.payment_method)'));
+ assert.ok(server.includes('providerClearingOwnerRef(payout.payout_provider)'));
 });
