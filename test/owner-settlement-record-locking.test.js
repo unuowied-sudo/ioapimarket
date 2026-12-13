@@ -1,0 +1,25 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+const server=await readFile(new URL('../src/server.js',import.meta.url),'utf8');
+const start=server.indexOf("app.post('/api/v1/admin/settlement-records',{");
+const end=server.indexOf("\napp.post('/api/v1/admin/settlement-records/:id/reconcile'",start);
+const route=server.slice(start,end);
+
+test('settlement account eligibility is revalidated under a row lock before recording a settlement',()=>{
+ assert.match(route,/BEGIN/);
+ assert.match(route,/SELECT id,owner_user_id,provider,settlement_currency,eligibility_status,verification_status FROM marketplace_owner_settlement_accounts WHERE id=\$1 FOR UPDATE/);
+ assert.ok(route.indexOf('FOR UPDATE')<route.indexOf("INSERT INTO marketplace_owner_settlement_records"));
+});
+
+test('settlement record and audit event commit atomically',()=>{
+ assert.match(route,/INSERT INTO audit_events/);
+ assert.ok(route.indexOf("INSERT INTO audit_events")<route.indexOf("COMMIT"));
+ assert.match(route,/catch\(error\)\{await client\.query\('ROLLBACK'\)/);
+ assert.match(route,/finally\{client\.release\(\)\}/);
+});
+
+test('duplicate settlement idempotency key rolls back without an orphan audit event',()=>{
+ assert.match(route,/if\(!rows\[0\]\)\{await client\.query\('ROLLBACK'\);return reply\.code\(409\)/);
+});
