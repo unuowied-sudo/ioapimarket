@@ -2049,20 +2049,6 @@ app.post('/api/v1/admin/settlement-records',{schema:{body:{type:'object',additio
   if(account.settlement_currency!==req.body.currency){await client.query('ROLLBACK');return reply.code(400).send({error:'Settlement currency mismatch'});}
   const {rows}=await client.query("INSERT INTO marketplace_owner_settlement_records(owner_user_id,settlement_account_id,provider,external_payout_reference,gross_amount_minor,fee_amount_minor,net_amount_minor,currency,status,expected_arrival_at,evidence_reference,idempotency_key,recorded_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'reported',$9,$10,$11,$12) ON CONFLICT(idempotency_key) DO NOTHING RETURNING id,provider,external_payout_reference,gross_amount_minor,fee_amount_minor,net_amount_minor,currency,status,created_at",[account.owner_user_id,account.id,account.provider,req.body.externalPayoutReference,req.body.grossAmountMinor,req.body.feeAmountMinor,req.body.netAmountMinor,req.body.currency,req.body.expectedArrivalAt||null,req.body.evidenceReference||null,req.body.idempotencyKey,req.user.id]);
   if(!rows[0]){await client.query('ROLLBACK');return reply.code(409).send({error:'Duplicate settlement record or idempotency key'});}
-  // Recognize the provider's net payout as an Owner receivable and payable
-  // in the same transaction as the immutable settlement record. Without this
-  // journal, reconciliation has no receivable balance to clear and the funds
-  // never become available in Owner Finance.
-  const receivableId=await ensureBillingAccount(client,{type:'settlement_receivable',ownerRef:account.owner_user_id,currency:req.body.currency,normalBalance:'debit'});
-  const ownerPayableId=await ensureBillingAccount(client,{type:'owner_payable',ownerRef:account.owner_user_id,currency:req.body.currency,normalBalance:'credit'});
-  await postBalancedTransaction(client,{
-   idempotencyKey:'provider-settlement-reported:'+rows[0].id,
-   source:'provider_settlement',
-   description:'Recognize net provider settlement payable to company owner',
-   metadata:{settlementRecordId:rows[0].id,provider:account.provider,externalPayoutReference:req.body.externalPayoutReference,grossAmountMinor:String(req.body.grossAmountMinor),feeAmountMinor:String(req.body.feeAmountMinor),netAmountMinor:String(req.body.netAmountMinor),currency:req.body.currency},
-   createdBy:req.user.id,
-   postings:[{accountId:receivableId,debit:String(req.body.netAmountMinor)},{accountId:ownerPayableId,credit:String(req.body.netAmountMinor)}]
-  });
   await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.settlement_recorded','owner_settlement_record',$2,$3::jsonb)",[req.user.id,rows[0].id,JSON.stringify({provider:account.provider,externalPayoutReference:req.body.externalPayoutReference,netAmountMinor:req.body.netAmountMinor,currency:req.body.currency})]);
   await client.query('COMMIT');return reply.code(201).send(rows[0]);
  }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Settlement provider reference or idempotency key already exists'});throw error;}finally{client.release();}
