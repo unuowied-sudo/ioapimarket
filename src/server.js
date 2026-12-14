@@ -1923,6 +1923,20 @@ app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additio
  if(req.body.status==='paid'&&req.body.transactionHash!==undefined&&req.body.transactionHash.trim()!==req.body.transactionHash)return reply.code(400).send({error:'Blockchain transaction hash must not contain surrounding whitespace'});
  let preverifiedCrypto=null;
  if(req.body.status==='paid'&&req.body.transactionHash){const checked=await verifyOwnerCryptoPayoutOnChain(req.params.id,req.body.transactionHash,req.user.id);if(!checked.ok)return reply.code(checked.status).send({error:checked.error,reason:checked.reason});preverifiedCrypto=checked;}
+ let preverifiedPaypal=null;
+ if(req.body.status==='paid'&&req.body.providerReference){
+  const snapshot=(await pool.query("SELECT p.id,p.beneficiary_type,p.beneficiary_id,p.destination_id,p.amount_minor,p.currency,p.status,p.reviewed_by,p.execution_claimed_by,p.payout_provider,d.provider,d.destination_kind,d.payout_currency,d.payout_identifier_ciphertext,d.payout_identifier_fingerprint FROM marketplace_payout_requests p JOIN marketplace_payout_destinations d ON d.id=p.destination_id WHERE p.id=$1",[req.params.id])).rows[0];
+  if(snapshot?.beneficiary_type==='owner'&&snapshot.provider==='paypal_business'&&snapshot.destination_kind==='paypal'){
+   if(snapshot.status!=='processing'||snapshot.execution_claimed_by!==req.user.id||snapshot.reviewed_by===req.user.id)return reply.code(409).send({error:'A valid independent payout execution claim is required'});
+   if(snapshot.payout_provider!==snapshot.provider||snapshot.currency!=='USD'||snapshot.payout_currency!=='USD'||!snapshot.payout_identifier_ciphertext||!snapshot.payout_identifier_fingerprint)return reply.code(409).send({error:'PayPal payout rail or destination is invalid'});
+   let receiver;try{receiver=decryptPayoutIdentifier(snapshot.payout_identifier_ciphertext);}catch{return reply.code(503).send({error:'PayPal payout destination cannot be decrypted'});}
+   try{
+    const checked=await verifyPayPalPayoutBatch({batchId:req.body.providerReference,senderItemId:snapshot.id,receiver,amountMinor:Number(snapshot.amount_minor),currency:snapshot.currency});
+    if(!checked.verified)return reply.code(409).send({error:'PayPal has not confirmed the exact payout item for this payout request as successful',reason:checked.reason});
+    preverifiedPaypal={...checked,destinationId:snapshot.destination_id,beneficiaryId:snapshot.beneficiary_id,destinationFingerprint:snapshot.payout_identifier_fingerprint,amountMinor:String(snapshot.amount_minor),currency:snapshot.currency};
+   }catch(error){req.log.warn({err:error},'PayPal payout verification unavailable');return reply.code(503).send({error:'PayPal Payouts API verification is unavailable; payout remains reserved'});}
+  }
+ }
  const client=await pool.connect();
  try{
   await client.query('BEGIN');
@@ -1930,6 +1944,8 @@ app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additio
   if(!payout||payout.status!=='processing'){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout must be claimed for execution before settlement'});}
   if(payout.execution_claimed_by!==req.user.id){await client.query('ROLLBACK');return reply.code(403).send({error:'Only the administrator holding the execution claim can settle this payout'});}
   if(preverifiedCrypto&&(payout.destination_id!==preverifiedCrypto.destinationId||String(payout.amount_minor)!==preverifiedCrypto.amountMinor||payout.currency!==preverifiedCrypto.currency||payout.payout_asset!==preverifiedCrypto.payoutAsset||payout.payout_network!==preverifiedCrypto.payoutNetwork||String(payout.payout_amount_units)!==preverifiedCrypto.payoutAmountUnits)){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout details changed after blockchain verification; verify a new transaction'});}
+  if(preverifiedPaypal&&(payout.destination_id!==preverifiedPaypal.destinationId||payout.beneficiary_id!==preverifiedPaypal.beneficiaryId||String(payout.amount_minor)!==preverifiedPaypal.amountMinor||payout.currency!==preverifiedPaypal.currency||payout.payout_provider!=='paypal_business')){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout details changed after PayPal verification; verify the exact payout item again'});}
+  if(payout.payout_provider==='wise_business'){await client.query('ROLLBACK');return reply.code(409).send({error:'Wise payouts are retired and cannot be newly settled; reconcile historical transfers separately'});}
   if(!['owner','developer'].includes(payout.beneficiary_type)){await client.query('ROLLBACK');return reply.code(409).send({error:'Unsupported payout beneficiary type'});}
   if(payout.reviewed_by===req.user.id){await client.query('ROLLBACK');return reply.code(403).send({error:'A different administrator must settle a payout approved by another administrator'});}
   let settlementReference=req.body.providerReference||null,verifiedTxHash=null;
@@ -1943,9 +1959,14 @@ app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additio
     if(payout.currency==='IDR'){
      if(destination.provider!==payout.payout_provider||destination.destination_kind!=='bank'||destination.payout_currency!=='IDR'||!['bank_transfer'].includes(destination.provider)){await client.query('ROLLBACK');return reply.code(409).send({error:'Owner bank payout rail is no longer valid'});}
      if(!req.body.providerReference){await client.query('ROLLBACK');return reply.code(400).send({error:'Bank transfer reference is required'});}
+     try{settlementReference=normalizeExternalReference(req.body.providerReference);}catch{await client.query('ROLLBACK');return reply.code(400).send({error:'Invalid bank transfer reference'});}
+    }else if(payout.currency==='USD'&&destination.destination_kind==='payoneer'){
+     if(process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true'||destination.provider!==payout.payout_provider||destination.provider!=='payoneer_business'||destination.payout_currency!=='USD'||destination.payout_asset||destination.payout_network||destination.ownership_proof_method!=='manual_payoneer_payee_review'||!destination.ownership_proof_verified_at||payout.payout_asset){await client.query('ROLLBACK');return reply.code(409).send({error:'Payoneer Mass Payout payee or program eligibility is no longer valid'});}
+     try{settlementReference=normalizeExternalReference(req.body.providerReference);}catch{await client.query('ROLLBACK');return reply.code(400).send({error:'Completed Payoneer payment/item reference is required; do not enter the shared batch ID'});}
     }else if(payout.currency==='USD'&&destination.destination_kind==='paypal'){
      if(destination.provider!==payout.payout_provider||destination.provider!=='paypal_business'||destination.payout_currency!=='USD'||destination.ownership_proof_method!=='manual_paypal_review'||!destination.ownership_proof_verified_at||payout.payout_asset){await client.query('ROLLBACK');return reply.code(409).send({error:'PayPal destination proof or payout currency is invalid'});}
-     if(!req.body.providerReference){await client.query('ROLLBACK');return reply.code(400).send({error:'PayPal transfer reference is required'});}
+     if(!preverifiedPaypal||payout.destination_id!==preverifiedPaypal.destinationId||payout.beneficiary_id!==preverifiedPaypal.beneficiaryId||preverifiedPaypal.destinationFingerprint!==destination.payout_identifier_fingerprint||preverifiedPaypal.amountMinor!==String(payout.amount_minor)||preverifiedPaypal.currency!==payout.currency){await client.query('ROLLBACK');return reply.code(409).send({error:'PayPal Payouts API did not verify this exact payout request, destination and amount'});}
+     settlementReference=preverifiedPaypal.payoutItemId;
     }else if(payout.currency==='USD'&&destination.destination_kind==='crypto'&&payout.payout_asset){
      const rails={usdt_trc20:{asset:'USDT',network:'TRC20',decimals:6},usdt_bep20:{asset:'USDT',network:'BEP20',decimals:18},usdc_solana:{asset:'USDC',network:'SOLANA',decimals:6}};
      const rail=rails[destination.provider];
@@ -1959,6 +1980,7 @@ app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additio
     const destination=(await client.query("SELECT id,provider FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='developer' AND beneficiary_id=$2 AND status='verified' FOR UPDATE",[payout.destination_id,payout.beneficiary_id])).rows[0];
     if(!destination||destination.provider!==payout.payout_provider){await client.query('ROLLBACK');return reply.code(409).send({error:'Seller payout destination is no longer verified'});}
     if(!req.body.providerReference){await client.query('ROLLBACK');return reply.code(400).send({error:'Seller payout provider reference is required'});}
+    try{settlementReference=normalizeExternalReference(req.body.providerReference);}catch{await client.query('ROLLBACK');return reply.code(400).send({error:'Invalid seller payout provider reference'});}
    }
   }
   const clearingId=await ensureBillingAccount(client,{type:'payout_clearing',currency:payout.currency,normalBalance:'credit'});
@@ -1967,11 +1989,14 @@ app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additio
    await postBalancedTransaction(client,{idempotencyKey:'payout-paid:'+payout.id,source:payout.beneficiary_type==='owner'?'owner_payout':'seller_payout',description:'Payout settled '+payout.id,metadata:{providerReference:settlementReference,payoutAsset:payout.payout_asset||null,payoutNetwork:payout.payout_network||null,transactionHash:verifiedTxHash},createdBy:req.user.id,postings:[{accountId:clearingId,debit:payout.amount_minor},{accountId:cashId,credit:payout.amount_minor}]});
    await client.query("UPDATE marketplace_payout_requests SET status='paid',provider_reference=$1,payout_transaction_hash=$2,payout_transaction_verified_at=CASE WHEN $2 IS NOT NULL THEN now() ELSE NULL END,settlement_evidence_reference=$3,settled_by=$4,processed_at=now() WHERE id=$5",[settlementReference,verifiedTxHash,req.body.evidenceReference,req.user.id,payout.id]);
   }else{
-   const accountId=await ensureBillingAccount(client,{type:payout.beneficiary_type==='owner'?'owner_payable':'seller_payable',ownerRef:payout.beneficiary_id,currency:payout.currency,normalBalance:'credit'});
-   await postBalancedTransaction(client,{idempotencyKey:'payout-failed:'+payout.id,source:payout.beneficiary_type==='owner'?'owner_payout':'seller_payout',description:'Release failed payout '+payout.id,metadata:{failureCode:req.body.failureCode||'PAYOUT_FAILED'},createdBy:req.user.id,postings:[{accountId:clearingId,debit:payout.amount_minor},{accountId,credit:payout.amount_minor}]});
-   await client.query("UPDATE marketplace_payout_requests SET status='failed',failure_code=$1,settlement_evidence_reference=$2,settled_by=$3,processed_at=now() WHERE id=$4",[req.body.failureCode||'PAYOUT_FAILED',req.body.evidenceReference,req.user.id,payout.id]);
+   // A typed failure code and free-text reference do not prove that no transfer occurred.
+   // Keep reserved funds in payout_clearing until an independent provider/bank reconciliation resolves the outcome.
+   await client.query("UPDATE marketplace_payout_requests SET status='reconciliation_hold',failure_code=$1,settlement_evidence_reference=$2,settled_by=$3,processed_at=now(),execution_claimed_by=NULL,execution_claimed_at=NULL WHERE id=$4",[req.body.failureCode,req.body.evidenceReference,req.user.id,payout.id]);
+   await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_failure_held','payout_request',$2,$3::jsonb)",[req.user.id,payout.id,JSON.stringify({failureCode:req.body.failureCode,evidenceReference:req.body.evidenceReference,requiresIndependentReconciliation:true,reservedFundsRetained:true})]);
+   await client.query('COMMIT');
+   return reply.code(202).send({id:payout.id,status:'reconciliation_hold',reconciliationRequired:true,reservedFundsRetained:true});
   }
-  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_settled','payout_request',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({status:req.body.status,providerReference:req.body.status==='paid'?settlementReference:null,transactionHash:verifiedTxHash,evidenceReference:req.body.evidenceReference,failureCode:req.body.status==='failed'?(req.body.failureCode||'PAYOUT_FAILED'):null})]);
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_settled','payout_request',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({status:req.body.status,providerReference:req.body.status==='paid'?settlementReference:null,providerBatchReference:preverifiedPaypal?.batchId||null,paypalTransactionId:preverifiedPaypal?.transactionId||null,paypalSenderItemId:preverifiedPaypal?.senderItemId||null,transactionHash:verifiedTxHash,evidenceReference:req.body.evidenceReference,failureCode:req.body.status==='failed'?(req.body.failureCode||'PAYOUT_FAILED'):null})]);
   await client.query('COMMIT');return {id:payout.id,status:req.body.status,transactionVerified:Boolean(verifiedTxHash)};
  }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Payout transaction hash or provider reference has already been used'});throw error;}finally{client.release();}
 });
