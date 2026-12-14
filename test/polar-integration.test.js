@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
-import {buildPolarCheckoutPayload,createPolarCheckout,ensurePolarCustomer,createPolarCustomerPortalSession,buildPolarProductPayload,listPolarProducts,createPolarProduct,withPolarCatalogAdvisoryLock,fetchPolarSubscription,verifyPolarSubscriptionSnapshot,persistPolarCatalogDraft,persistPolarSubscriptionSnapshot,verifyPolarWebhook,polarWebhookEventIdentity,polarWebhookPayloadHash} from '../src/integrations/polar.js';
+import {buildPolarCheckoutPayload,createPolarCheckout,ensurePolarCustomer,createPolarCustomerPortalSession,buildPolarProductPayload,listPolarProducts,createPolarProduct,publishPolarCatalogProduct,withPolarCatalogAdvisoryLock,fetchPolarSubscription,verifyPolarSubscriptionSnapshot,persistPolarCatalogDraft,persistPolarSubscriptionSnapshot,verifyPolarWebhook,polarWebhookEventIdentity,polarWebhookPayloadHash} from '../src/integrations/polar.js';
 
 const intentId='123e4567-e89b-42d3-a456-426614174000';
 const customerId='123e4567-e89b-42d3-a456-426614174001';
@@ -362,4 +362,27 @@ test('Polar subscription lifecycle refuses new purchases from blocked or post-re
  const retired=await run('retired','2026-11-01T00:00:00.000Z');
  assert.equal(retired.processing,'manual_review');
  assert.equal(retired.reason,'retired_catalog_new_subscription');
+});
+
+test('Polar catalog publication verifies exact immutable product and price before public visibility',async()=>{
+ const product={id:'123e4567-e89b-42d3-a456-426614174099',visibility:'draft',is_archived:false,recurring_interval:'month',recurring_interval_count:1,metadata:{iom_catalog_key:catalogInput.catalogKey,iom_catalog_managed:true},prices:[{id:'123e4567-e89b-42d3-a456-426614174098',product_id:'123e4567-e89b-42d3-a456-426614174099',amount_type:'fixed',price_currency:'usd',price_amount:1900,is_archived:false}]};
+ const calls=[];
+ const result=await publishPolarCatalogProduct({accessToken:'p'.repeat(32),productId:product.id,catalogKey:catalogInput.catalogKey,priceId:product.prices[0].id,priceAmountMinor:1900,recurringInterval:'month',recurringIntervalCount:1,fetchImpl:async(url,options)=>{
+  calls.push([url,options.method]);
+  if(options.method==='GET')return {ok:true,json:async()=>product};
+  assert.deepEqual(JSON.parse(options.body),{visibility:'public'});
+  return {ok:true,json:async()=>({...product,visibility:'public'})};
+ }});
+ assert.deepEqual(result,{productId:product.id,visibility:'public',alreadyPublished:false});
+ assert.deepEqual(calls.map(call=>call[1]),['GET','PATCH']);
+ const already=await publishPolarCatalogProduct({accessToken:'p'.repeat(32),productId:product.id,catalogKey:catalogInput.catalogKey,priceId:product.prices[0].id,priceAmountMinor:1900,recurringInterval:'month',recurringIntervalCount:1,fetchImpl:async()=>({ok:true,json:async()=>({...product,visibility:'public'})})});
+ assert.equal(already.alreadyPublished,true);
+});
+
+test('Polar catalog publication rejects mismatched price, archived product and untrusted provider response',async()=>{
+ const product={id:'123e4567-e89b-42d3-a456-426614174099',visibility:'draft',is_archived:false,recurring_interval:'month',recurring_interval_count:1,metadata:{iom_catalog_key:catalogInput.catalogKey,iom_catalog_managed:true},prices:[{id:'123e4567-e89b-42d3-a456-426614174098',product_id:'123e4567-e89b-42d3-a456-426614174099',amount_type:'fixed',price_currency:'usd',price_amount:1900,is_archived:false}]};
+ let patched=false;
+ await assert.rejects(()=>publishPolarCatalogProduct({accessToken:'p'.repeat(32),productId:product.id,catalogKey:catalogInput.catalogKey,priceId:product.prices[0].id,priceAmountMinor:2000,recurringInterval:'month',recurringIntervalCount:1,fetchImpl:async()=>({ok:true,json:async()=>product})}),/publication refused/);
+ await assert.rejects(()=>publishPolarCatalogProduct({accessToken:'p'.repeat(32),productId:product.id,catalogKey:catalogInput.catalogKey,priceId:product.prices[0].id,priceAmountMinor:1900,recurringInterval:'month',recurringIntervalCount:1,fetchImpl:async(url,options)=>{if(options.method==='PATCH')patched=true;return {ok:true,json:async()=>({...product,is_archived:true})}}}),/publication refused/);
+ assert.equal(patched,false);
 });
