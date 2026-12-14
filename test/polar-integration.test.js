@@ -258,7 +258,7 @@ test('Polar catalog draft persistence is versioned, immutable, and idempotent un
  const pool={connect:async()=>({query:async(sql,args=[])=>{
   state.calls.push(sql);
   if(sql==='BEGIN'||sql==='COMMIT'||sql==='ROLLBACK'||sql.includes('pg_advisory_xact_lock'))return {rows:[]};
-  if(sql.startsWith('SELECT id,tier'))return {rows:state.row?[state.row]:[]};
+  if(sql.startsWith('SELECT id,tier'))return {rows:state.row&&state.version===args[1]?[state.row]:[]};
   if(sql.startsWith('SELECT COALESCE(MAX(version)'))return {rows:[{version:state.version}]};
   if(sql.startsWith('INSERT INTO marketplace_polar_catalog_versions')){
    state.row={id:'123e4567-e89b-42d3-a456-426614174090',tier:args[2],charge_model:args[3],recurring_interval:args[4],recurring_interval_count:args[5],currency:'USD',price_amount_minor:args[6],polar_product_id:args[7],polar_price_id:args[8],entitlement_config:JSON.parse(args[9]),metadata:JSON.parse(args[10]),status:'draft'};
