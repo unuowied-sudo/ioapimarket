@@ -17,7 +17,6 @@ test('Polar marketplace checkout requires a Buyer-selected listing plan and neve
  assert.match(route,/getMarketplaceCustomer\(req\)/);
  assert.match(route,/plan\.charge_model!=='per_skill'/);
  assert.match(route,/plan\.currency!=='USD'/);
- assert.match(route,/POLAR_MONTHLY_PRODUCT_ID|POLAR_ANNUAL_PRODUCT_ID/);
  assert.match(route,/No published Polar catalog version matches this exact plan price/);
  assert.doesNotMatch(route,/POLAR_MONTHLY_PRODUCT_ID|POLAR_ANNUAL_PRODUCT_ID/);
 });
