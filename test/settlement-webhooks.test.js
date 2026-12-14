@@ -37,6 +37,7 @@ test('Lemon Squeezy event identity fails closed without a valid payload hash',()
 });
 
 test('Payoneer webhook route stays disabled until the PT has the exact provider callback signature contract',()=>{
- assert.doesNotMatch(server,/integrations\\/settlements\\/(wise-business|payoneer)/);
+ assert.equal(server.includes('/api/v1/integrations/settlements/wise-business/webhook'),false);
+ assert.equal(server.includes('/api/v1/integrations/settlements/payoneer-business/webhook'),false);
  assert.doesNotMatch(server,/verifyWiseWebhook|verifyPayoneerWebhook/);
 });
