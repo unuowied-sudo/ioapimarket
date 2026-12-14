@@ -121,7 +121,7 @@ test('Payoneer Owner payout requires a transfer reference and manual evidence; n
  const end=server.indexOf("app.post('/api/v1/owner/settlement-accounts'",start);
  const settle=server.slice(start,end);
  assert.match(settle,/Payoneer \/ bank transfer reference is required/);
- assert.match(settle,/settlementEvidenceReference/);
+ assert.match(settle,/settlement_evidence_reference/);
  assert.doesNotMatch(settle,/preverifiedPayoneer|verifyPayoneerPayout/);
  assert.match(adminUi,/Confirm the Payoneer transfer after checking the provider dashboard and bank evidence/);
 });
