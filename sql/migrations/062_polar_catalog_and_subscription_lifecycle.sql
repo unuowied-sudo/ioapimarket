@@ -48,11 +48,11 @@ BEGIN
   END IF;
   IF ROW(NEW.catalog_key,NEW.version,NEW.tier,NEW.charge_model,NEW.recurring_interval,
          NEW.recurring_interval_count,NEW.currency,NEW.price_amount_minor,
-         NEW.polar_product_id,NEW.polar_price_id,NEW.entitlement_config)
+         NEW.polar_product_id,NEW.polar_price_id,NEW.entitlement_config,NEW.metadata)
      IS DISTINCT FROM
      ROW(OLD.catalog_key,OLD.version,OLD.tier,OLD.charge_model,OLD.recurring_interval,
          OLD.recurring_interval_count,OLD.currency,OLD.price_amount_minor,
-         OLD.polar_product_id,OLD.polar_price_id,OLD.entitlement_config) THEN
+         OLD.polar_product_id,OLD.polar_price_id,OLD.entitlement_config,OLD.metadata) THEN
     RAISE EXCEPTION 'Polar catalog terms are immutable; create a new catalog version';
   END IF;
   IF OLD.status='active' AND NEW.status NOT IN ('active','retired','blocked') THEN
@@ -88,7 +88,7 @@ CREATE TABLE marketplace_polar_subscriptions (
   price_amount_minor bigint NOT NULL CHECK (price_amount_minor > 0),
   recurring_interval text NOT NULL CHECK (recurring_interval IN ('month','year')),
   recurring_interval_count integer NOT NULL CHECK (recurring_interval_count BETWEEN 1 AND 999),
-  status text NOT NULL CHECK (status IN ('incomplete','incomplete_expired','trialing','active','past_due','canceled','unpaid','revoked')),
+  status text NOT NULL CHECK (status IN ('incomplete','incomplete_expired','trialing','active','past_due','canceled','unpaid','paused','trial_ended','revoked')),
   current_period_start timestamptz,
   current_period_end timestamptz,
   cancel_at_period_end boolean NOT NULL DEFAULT false,
