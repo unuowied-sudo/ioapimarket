@@ -55,7 +55,20 @@ test('provider settlement can reconcile only against verified provider clearing 
  assert.match(reconcileRoute,/debit:fee/);
  assert.doesNotMatch(reconcileRoute,/type:'settlement_receivable'/);
  assert.doesNotMatch(reconcileRoute,/type:'owner_payable'|type:'platform_revenue'/);
+ assert.ok(reconcileRoute.indexOf('lockBillingAccounts(client')<reconcileRoute.indexOf('getBillingBalance(client'));
+ assert.ok(reconcileRoute.indexOf('getBillingBalance(client')<reconcileRoute.indexOf('clearingBalance<gross'));
  assert.ok(reconcileRoute.indexOf('clearingBalance<gross')<reconcileRoute.indexOf('postBalancedTransaction(client'));
+});
+
+test('all affected settlement ledger accounts are locked together before shared clearing balance validation',()=>{
+ const lockAt=reconcileRoute.indexOf('lockBillingAccounts(client,[clearingId,bankId');
+ const balanceAt=reconcileRoute.indexOf('getBillingBalance(client');
+ const postAt=reconcileRoute.indexOf('postBalancedTransaction(client');
+ assert.ok(lockAt>=0);
+ assert.ok(lockAt<balanceAt);
+ assert.ok(balanceAt<postAt);
+ assert.match(reconcileRoute,/feeId=fee>0n\?await ensureBillingAccount/);
+ assert.match(reconcileRoute,/lockBillingAccounts\\(client,\\[clearingId,bankId,\\.\\.\\.\\(feeId\\?\\[feeId\\]:\\[\\]\\)\\]\\)/);
 });
 
 test('recording a provider payout report alone does not credit owner payable',()=>{
