@@ -1832,6 +1832,19 @@ app.get('/api/v1/admin/payout-destinations',{schema:{querystring:{type:'object',
  const {rows}=await pool.query("SELECT d.id,d.beneficiary_type,d.beneficiary_id,d.provider,d.destination_kind,d.payout_currency,d.payout_asset,d.payout_network,d.payout_identifier_masked,d.ownership_proof_method,d.ownership_proof_verified_at,d.ownership_proof_reference,d.bank_code,d.account_name,d.account_last4,d.status,d.is_default,d.created_at,CASE WHEN d.beneficiary_type='owner' THEN COALESCE(op.company_name,op.legal_name) ELSE dp.display_name END AS beneficiary_name,CASE WHEN d.beneficiary_type='owner' THEN op.legal_name ELSE dp.legal_name END AS beneficiary_legal_name FROM marketplace_payout_destinations d LEFT JOIN marketplace_owner_profiles op ON d.beneficiary_type='owner' AND op.owner_user_id=d.beneficiary_id LEFT JOIN developer_profiles dp ON d.beneficiary_type='developer' AND dp.id=d.beneficiary_id "+filter+" ORDER BY d.created_at DESC LIMIT $"+values.length,values);
  return {items:rows};
 });
+app.post('/api/v1/admin/payout-destinations/:id/reveal-payee',async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Admin role required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const destination=(await client.query("SELECT id,beneficiary_type,beneficiary_id,provider,destination_kind,payout_identifier_ciphertext,status FROM marketplace_payout_destinations WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  if(!destination||destination.beneficiary_type!=='owner'||destination.provider!=='payoneer_business'||destination.destination_kind!=='payoneer'||destination.status!=='pending'||!destination.payout_identifier_ciphertext){await client.query('ROLLBACK');return reply.code(404).send({error:'Pending Payoneer Mass Payout payee destination not found'});}
+  const payeeId=decryptPayoutIdentifier(destination.payout_identifier_ciphertext);
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payoneer_payee_id_revealed','payout_destination',$2,$3::jsonb)",[req.user.id,destination.id,JSON.stringify({beneficiaryId:destination.beneficiary_id,provider:destination.provider})]);
+  await client.query('COMMIT');
+  return {destinationId:destination.id,payeeId,warning:'Sensitive operational identifier. Use only to verify this registered payee in the Payoneer Mass Payout console.'};
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+});
 app.post('/api/v1/admin/payout-destinations/:id/review',{schema:{body:{type:'object',additionalProperties:false,required:['decision'],properties:{decision:{type:'string',enum:['verified','disabled']},note:{type:'string',maxLength:500},proofReference:{type:'string',minLength:8,maxLength:500}}}}},async(req,reply)=>{
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
  const client=await pool.connect();
