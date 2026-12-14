@@ -1586,10 +1586,12 @@ app.post('/api/v1/owner/payouts/alternative',{schema:{body:{type:'object',additi
   }
   if(profile.entity_type!=='perseroan_perorangan'||profile.payout_kyc_status!=='verified'||profile.merchant_verification_status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Verified PT Perorangan owner KYC is required'});}
   const destination=(await client.query("SELECT id,provider,destination_kind,payout_currency,payout_asset,payout_network,status,ownership_proof_verified_at,ownership_proof_method FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='owner' AND beneficiary_id=$2 FOR UPDATE",[req.body.destinationId,req.user.id])).rows[0];
-  if(!destination||destination.status!=='verified'||destination.payout_currency!=='USD'||!['paypal','crypto'].includes(destination.destination_kind)||!destination.ownership_proof_verified_at){await client.query('ROLLBACK');return reply.code(400).send({error:'Verified PayPal or crypto destination with completed ownership proof required'});}
+  if(!destination||destination.status!=='verified'||destination.payout_currency!=='USD'||!['paypal','crypto','payoneer'].includes(destination.destination_kind)||!destination.ownership_proof_verified_at){await client.query('ROLLBACK');return reply.code(400).send({error:'Verified PayPal or crypto destination with completed ownership proof required'});}
   const cryptoRails={usdt_trc20:{asset:'USDT',network:'TRC20',decimals:6},usdt_bep20:{asset:'USDT',network:'BEP20',decimals:18},usdc_solana:{asset:'USDC',network:'SOLANA',decimals:6}};
   let asset=null,network=null,units=null;
-  if(destination.destination_kind==='paypal'){
+  if(destination.destination_kind==='payoneer'){
+   if(process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true'||destination.provider!=='payoneer_business'||destination.payout_asset||destination.payout_network||destination.ownership_proof_method!=='manual_payoneer_payee_review'){await client.query('ROLLBACK');return reply.code(409).send({error:'Payoneer Mass Payout access or independently verified payee proof is not active'});}
+  }else if(destination.destination_kind==='paypal'){
    if(destination.provider!=='paypal_business'||destination.payout_asset||destination.payout_network||destination.ownership_proof_method!=='manual_paypal_review'){await client.query('ROLLBACK');return reply.code(409).send({error:'PayPal destination proof is not independently verified'});}
   }else{
    const rail=cryptoRails[destination.provider];
