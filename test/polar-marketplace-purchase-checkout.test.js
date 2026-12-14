@@ -37,6 +37,8 @@ test('Polar checkout has buyer-scoped idempotency and blocks duplicate active or
  assert.match(checkoutRoute,/An active package already exists/);
  assert.match(checkoutRoute,/idempotency_key<>\$3/);
  assert.match(checkoutRoute,/awaiting reconciliation/);
+ assert.match(checkoutRoute,/status IN \('manual_review','manual_review_verified'\) OR provider_checkout_id IS NOT NULL OR expires_at>now\(\)/);
+ assert.match(checkoutRoute,/previous Polar checkout attempt is closed/);
 });
 
 test('Checkout creation persists an intent before contacting Polar and uncertain outcomes remain held for reconciliation',()=>{
