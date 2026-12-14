@@ -36,6 +36,7 @@ import { createLemonSqueezyCheckout, validateLemonSqueezyWalletOrder } from './i
 import { lockBuyerWalletForException, lockBuyerWalletForSpending } from './marketplace/wallet-holds.js';
 import { normalizeExternalReference } from './marketplace/provider-references.js';
 import { verifyPayPalPayoutBatch } from './marketplace/provider-payouts.js';
+import { getPayoneerMassPayoutConfig } from './integrations/payoneer.js';
 const OFFICIAL_USDT_BEP20_CONTRACT='0x55d398326f99059ff775485246999027b3197955';
 const OFFICIAL_USDC_SOLANA_MINT='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const SOLANA_ADDRESS_PATTERN=/^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -1447,7 +1448,7 @@ app.put('/api/v1/owner/profile',{schema:{body:{type:'object',additionalPropertie
 });
 app.post('/api/v1/owner/payout-destinations',{schema:{body:{type:'object',additionalProperties:false,required:['provider'],properties:{provider:{type:'string',enum:['bank_transfer','payoneer_business','paypal_business','usdt_trc20','usdt_bep20','usdc_solana']},bankCode:{type:'string',pattern:'^[A-Z0-9_-]{2,32}$'},accountName:{type:'string',minLength:2,maxLength:160},accountNumber:{type:'string',pattern:'^[0-9]{6,30}$'},payoutIdentifier:{type:'string',minLength:3,maxLength:254}}}}},async(req,reply)=>{
  if(req.user.role!=='owner')return reply.code(403).send({error:'Owner role required'});
- if(req.body.provider==='payoneer_business'&&process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true')return reply.code(503).send({error:'Payoneer payout destination is disabled until Mass Payout program access is confirmed'});
+ if(req.body.provider==='payoneer_business'&&(process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true'||!getPayoneerMassPayoutConfig().enabled))return reply.code(503).send({error:'Payoneer payout destination is disabled until Mass Payout program access is confirmed'});
  const profile=(await pool.query("SELECT legal_name,company_name,payout_kyc_status,merchant_verification_status FROM marketplace_owner_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
  if(!profile)return reply.code(409).send({error:'Complete owner payout profile first'});
  if(profile.payout_kyc_status!=='verified'||profile.merchant_verification_status!=='verified')return reply.code(409).send({error:'PT Perorangan merchant identity must be verified before adding a payout destination'});
@@ -1536,7 +1537,7 @@ app.get('/api/v1/owner/finance',async(req,reply)=>{
  const payouts=(await pool.query("SELECT p.id,p.amount_minor,p.currency,p.payout_asset,p.payout_network,p.payout_amount_units,p.payout_transaction_hash,p.status,p.provider_reference,p.requested_at,p.processed_at,p.failure_code,d.provider AS payout_provider FROM marketplace_payout_requests p JOIN marketplace_payout_destinations d ON d.id=p.destination_id WHERE p.beneficiary_type='owner' AND p.beneficiary_id=$1 ORDER BY p.requested_at DESC LIMIT 50",[req.user.id])).rows;
  const settlementAccounts=(await pool.query("SELECT id,provider,payout_method,account_label,settlement_currency,eligibility_status,verification_status,verified_at FROM marketplace_owner_settlement_accounts WHERE owner_user_id=$1 ORDER BY created_at DESC",[req.user.id])).rows;
  const settlements=(await pool.query("SELECT id,provider,external_payout_reference,gross_amount_minor,fee_amount_minor,net_amount_minor,currency,status,settled_at,bank_statement_reference FROM marketplace_owner_settlement_records WHERE owner_user_id=$1 ORDER BY created_at DESC LIMIT 50",[req.user.id])).rows;
- return {profile,availableBalanceMinor:balance,currency:'IDR',balances,destinations,payouts,settlementAccounts,settlements,payoneerReceivingAccountEnabled:process.env.PAYONEER_RECEIVING_ACCOUNT_ENABLED==='true',payoneerOutgoingPayoutEnabled:process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED==='true'};
+ return {profile,availableBalanceMinor:balance,currency:'IDR',balances,destinations,payouts,settlementAccounts,settlements,payoneerReceivingAccountEnabled:process.env.PAYONEER_RECEIVING_ACCOUNT_ENABLED==='true',payoneerOutgoingPayoutEnabled:(process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED==='true'&&getPayoneerMassPayoutConfig().enabled)};
 });
 app.post('/api/v1/owner/payouts',{schema:{body:{type:'object',additionalProperties:false,required:['destinationId','amountIdr'],properties:{destinationId:{type:'string',format:'uuid'},amountIdr:{type:'integer',minimum:10000,maximum:1000000000}}}}},async(req,reply)=>{
  if(req.user.role!=='owner')return reply.code(403).send({error:'Owner role required'});
