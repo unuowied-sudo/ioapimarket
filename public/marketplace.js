@@ -183,7 +183,7 @@ $('wallet-topup-form').addEventListener('submit',async e=>{
   activeTopupIntent=result.id||null;
   if(method.id==='payoneer_transfer'){
    const bank=result.bankTransfer||{};
-   showTopupInstructions('<strong>Payoneer receiving-account transfer</strong><p>Bank: '+escapeHtml(bank.bankName||'—')+'<br>Bank code: '+escapeHtml(bank.bankCode||'—')+'<br>Account name: '+escapeHtml(bank.accountName||'—')+'<br>Account number: '+escapeHtml(bank.accountNumber||'—')+'</p><p>Transfer exactly '+money(amountMinor,'IDR')+' and include this reference: <code>'+escapeHtml(result.reference||'')+'</code>.</p><p class="muted small">Only send if Payoneer has approved your payer account for this receiving account. Wallet credit remains pending until an independent admin confirms payer eligibility and the exact bank-statement amount/reference.</p>');
+   showTopupInstructions('<strong>Payoneer receiving-account transfer</strong><p>Bank: '+escapeHtml(bank.bankName||'—')+'<br>Bank code: '+escapeHtml(bank.bankCode||'—')+'<br>Account name: '+escapeHtml(bank.accountName||'—')+'<br>Account number: '+escapeHtml(bank.accountNumber||'—')+'</p><p>Transfer exactly '+money(amountMinor,method.currency)+' and include this reference: <code>'+escapeHtml(result.reference||'')+'</code>.</p><p class="muted small">Only send if Payoneer has approved your payer account for this receiving account. Wallet credit remains pending until an independent admin confirms payer eligibility and the exact bank-statement amount/reference.</p>');
   }
   if(method.id==='paypal'||method.id==='lemon_squeezy'){
    const url=new URL(result.checkoutUrl);
