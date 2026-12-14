@@ -46,6 +46,7 @@ test('Polar catalog activation approval and lifecycle timestamps cannot be rewri
  assert.match(guardMigration,/Polar catalog activation approval is immutable/);
  assert.match(guardMigration,/Polar catalog activation timestamp is immutable/);
  assert.match(guardMigration,/Polar catalog retirement timestamp is immutable/);
+ assert.match(guardMigration,/Retired or blocked Polar catalog versions must be private before status transition/);
  assert.match(guardMigration,/activation requires an approving admin, timestamp and reviewed visibility/);
  assert.match(guardMigration,/Polar catalog versions are immutable and cannot be deleted/);
 });
