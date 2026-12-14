@@ -23,8 +23,7 @@ CREATE TABLE IF NOT EXISTS marketplace_polar_purchase_intents (
  updated_at timestamptz NOT NULL DEFAULT now(),
  UNIQUE(customer_id,idempotency_key),
  UNIQUE(provider_checkout_id),
- UNIQUE(polar_order_id),
- CHECK((provider_checkout_id IS NULL)=(checkout_url IS NULL))
+ UNIQUE(polar_order_id)
 );
 CREATE INDEX IF NOT EXISTS marketplace_polar_purchase_intents_customer_created_idx
  ON marketplace_polar_purchase_intents(customer_id,created_at DESC);
