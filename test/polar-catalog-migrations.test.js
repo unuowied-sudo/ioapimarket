@@ -4,6 +4,7 @@ import {readFile} from 'node:fs/promises';
 
 const catalogMigration=await readFile(new URL('../sql/migrations/062_polar_catalog_and_subscription_lifecycle.sql',import.meta.url),'utf8');
 const purchaseMigration=await readFile(new URL('../sql/migrations/063_polar_marketplace_purchase_intents.sql',import.meta.url),'utf8');
+const guardMigration=await readFile(new URL('../sql/migrations/064_polar_catalog_guard_hardening.sql',import.meta.url),'utf8');
 
 test('Polar catalog versions pin immutable product/price IDs, currency, recurrence and lifecycle',()=>{
  assert.match(catalogMigration,/UNIQUE \(catalog_key,version\)/);
@@ -38,4 +39,13 @@ test('Polar marketplace purchase intents are Buyer-scoped, idempotent and manual
  assert.match(purchaseMigration,/status IN \('pending','manual_review','manual_review_verified','failed','expired'\)/);
  assert.match(purchaseMigration,/billing_interval IN \('month','year'\)/);
  assert.doesNotMatch(purchaseMigration,/INSERT INTO api_purchase_entitlements|postBalancedTransaction/i);
+});
+
+test('Polar catalog activation approval and lifecycle timestamps cannot be rewritten',()=>{
+ assert.match(guardMigration,/CREATE OR REPLACE FUNCTION marketplace_polar_catalog_immutable_guard/);
+ assert.match(guardMigration,/Polar catalog activation approval is immutable/);
+ assert.match(guardMigration,/Polar catalog activation timestamp is immutable/);
+ assert.match(guardMigration,/Polar catalog retirement timestamp is immutable/);
+ assert.match(guardMigration,/activation requires an approving admin, timestamp and reviewed visibility/);
+ assert.match(guardMigration,/Polar catalog versions are immutable and cannot be deleted/);
 });
