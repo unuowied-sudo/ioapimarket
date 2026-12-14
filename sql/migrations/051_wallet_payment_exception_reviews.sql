@@ -12,3 +12,14 @@ CREATE TABLE IF NOT EXISTS marketplace_wallet_payment_exception_reviews (
 );
 COMMENT ON TABLE marketplace_wallet_payment_exception_reviews IS
  'Audited admin dispositions for signed Lemon Squeezy refund/dispute webhooks that could not be safely linked to an internal Buyer wallet intent.';
+
+CREATE OR REPLACE FUNCTION reject_marketplace_wallet_payment_exception_review_mutation() RETURNS trigger AS $$
+BEGIN
+ RAISE EXCEPTION 'Wallet payment exception review records are immutable';
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS reject_marketplace_wallet_payment_exception_review_mutation ON marketplace_wallet_payment_exception_reviews;
+CREATE TRIGGER reject_marketplace_wallet_payment_exception_review_mutation
+ BEFORE UPDATE OR DELETE ON marketplace_wallet_payment_exception_reviews
+ FOR EACH ROW EXECUTE FUNCTION reject_marketplace_wallet_payment_exception_review_mutation();
