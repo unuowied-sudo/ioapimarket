@@ -2561,11 +2561,12 @@ app.post('/api/v1/integrations/polar/webhook',{config:{rawBody:true}},async(req,
     if(linked.rowCount){processing='processed';await pool.query("UPDATE marketplace_provider_webhook_events SET processing_status='processed',processed_at=now() WHERE provider='polar' AND external_event_id=$1",[eventId]);}
    }
   }
- }else if(body.type==='order.paid'&&inserted.rowCount){
+ }else if(body.type==='order.paid'){
   const data=body.data,metadata=data.metadata||{},intentId=String(metadata.iom_payment_intent_id||'');
   if(POLAR_UUID_PATTERN.test(String(data.id||''))&&POLAR_UUID_PATTERN.test(intentId)&&process.env.POLAR_PRODUCT_ID){
    const snapshot=(await pool.query("SELECT id,customer_id,amount_minor,provider_reference,status,polar_order_id FROM marketplace_alt_payment_intents WHERE id=$1 AND payment_method='polar' AND polar_idempotency_key IS NOT NULL",[intentId])).rows[0];
-   if(snapshot&&snapshot.provider_reference&&['pending','manual_review'].includes(snapshot.status)&&(!snapshot.polar_order_id||snapshot.polar_order_id===data.id)){
+   if(snapshot?.polar_order_id===data.id){processing='manual_review_verified';}
+   else if(snapshot&&snapshot.provider_reference&&['pending','manual_review'].includes(snapshot.status)&&!snapshot.polar_order_id){
     try{
      const order=await fetchPolarOrder({accessToken:process.env.POLAR_ACCESS_TOKEN,orderId:data.id});
      const verified=verifyPolarPaidOrder(order,{orderId:data.id,intentId,customerId:String(snapshot.customer_id),productId:process.env.POLAR_PRODUCT_ID,checkoutId:snapshot.provider_reference,amountMinor:Number(snapshot.amount_minor)});
