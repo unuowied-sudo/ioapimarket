@@ -260,7 +260,7 @@ test('seller alternative payout settlement requires exact PayPal item or verifie
  const settleStart=server.indexOf("app.post('/api/v1/admin/payouts/:id/settle'");
  const settleEnd=server.indexOf("app.post('/api/v1/owner/settlement-accounts'",settleStart);
  const settle=server.slice(settleStart,settleEnd);
- assert.match(settle,/snapshot\?\.beneficiary_type==='owner'\|\|snapshot\?\.beneficiary_type==='developer'/);
+ assert.match(settle,/\['owner','developer'\]\.includes\(snapshot\?\.beneficiary_type\)/);
  assert.match(settle,/preverifiedPaypal\.beneficiaryType/);
  assert.match(settle,/preverifiedCrypto\.beneficiaryType/);
  assert.match(settle,/verifyPayPalPayoutBatch\(/);
