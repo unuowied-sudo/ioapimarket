@@ -420,6 +420,11 @@ html[data-theme="dark"] .portal-login-links{
         <p class="muted small">Admin-only review for billed and included/free calls. Verify upstream outcomes before refunding or restoring quota. Never paste credentials or raw request arguments into review notes.</p>
         <div id="refund-review-items" class="stack"><p class="muted small">Queue not loaded.</p></div>
       </section>
+      <section class="card hidden" id="payoneer-wallet-review-card">
+        <div class="row"><strong>Payoneer Buyer wallet top-ups</strong><button id="payoneer-wallet-refresh" class="secondary" type="button">Refresh queue</button></div>
+        <p class="muted small">Admin-only manual review. Confirm the exact IDR amount/reference in the bank statement and independently verify that the payer is approved by Payoneer before crediting the Buyer wallet. Expired intents cannot be credited through this queue.</p>
+        <div id="payoneer-wallet-review-items" class="stack"><p class="muted small">Queue not loaded.</p></div>
+      </section>
       <section class="card hidden" id="payout-review-card">
         <div class="row"><strong>Owner & Seller payout review</strong><button id="payout-refresh" class="secondary" type="button">Refresh queue</button></div>
         <p class="muted small">Admin-only. Verify beneficiary, destination and supporting evidence before approval or settlement. Approval and settlement must be performed by different administrators.</p>
