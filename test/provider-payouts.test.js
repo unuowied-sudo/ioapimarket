@@ -1,5 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+const server=await readFile(new URL('../src/server.js',import.meta.url),'utf8');
+const adminUi=await readFile(new URL('../public/app.js',import.meta.url),'utf8');
+const marketplaceUi=await readFile(new URL('../public/marketplace.js',import.meta.url),'utf8');
 import { verifyPayPalPayoutBatch } from '../src/marketplace/provider-payouts.js';
 
 const originalFetch=globalThis.fetch;
