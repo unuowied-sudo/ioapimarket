@@ -191,7 +191,7 @@ test('Polar product creation is draft-only, binds catalog key, and refuses dupli
  assert.equal(result.productId,'123e4567-e89b-42d3-a456-426614174099');
  assert.equal(calls,2);
  await assert.rejects(()=>createPolarProduct({accessToken:'p'.repeat(32),catalog:catalogInput,dbPool:{connect:async()=>({query:async()=>({}),release:()=>{}})},fetchImpl:async(url,options)=>({ok:true,json:async()=>({items:[{id:'123e4567-e89b-42d3-a456-426614174099',prices:[],metadata:{iom_catalog_key:catalogInput.catalogKey}}],pagination:{total_count:1,max_page:1}})})}),/already exists/);
- await assert.rejects(()=>createPolarProduct({accessToken:'p'.repeat(32),catalog:catalogInput,fetchImpl:async(url,options)=>({ok:true,json:async()=>({items:[],pagination:{total_count:101,max_page:2}})})}),/exceeds one page/);
+ await assert.rejects(()=>createPolarProduct({accessToken:'p'.repeat(32),catalog:catalogInput,dbPool:{connect:async()=>({query:async()=>({}),release:()=>{}})},fetchImpl:async(url,options)=>({ok:true,json:async()=>({items:[],pagination:{total_count:101,max_page:2}})})}),/exceeds one page/);
 });
 
 test('Polar product creation refuses to run without a PostgreSQL pool',async()=>{
