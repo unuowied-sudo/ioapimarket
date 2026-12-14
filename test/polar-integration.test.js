@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
-import {buildPolarCheckoutPayload,createPolarCheckout,ensurePolarCustomer,createPolarCustomerPortalSession,verifyPolarWebhook,polarWebhookEventIdentity,polarWebhookPayloadHash} from '../src/integrations/polar.js';
+import {buildPolarCheckoutPayload,createPolarCheckout,ensurePolarCustomer,createPolarCustomerPortalSession,buildPolarProductPayload,listPolarProducts,createPolarProduct,verifyPolarWebhook,polarWebhookEventIdentity,polarWebhookPayloadHash} from '../src/integrations/polar.js';
 
 const intentId='123e4567-e89b-42d3-a456-426614174000';
 const customerId='123e4567-e89b-42d3-a456-426614174001';
@@ -137,4 +137,59 @@ test('Polar portal rejects cross-customer, malformed, and untrusted redirects',a
  await assert.rejects(()=>createPolarCustomerPortalSession({...input,fetchImpl:async()=>({ok:true,json:async()=>({customer_id:'123e4567-e89b-42d3-a456-426614174000',token:'x',expires_at:'2027-01-01T00:00:00Z',customer_portal_url:'https://polar.sh/session/x'})})}),/does not match/);
  await assert.rejects(()=>createPolarCustomerPortalSession({...input,fetchImpl:async()=>({ok:true,json:async()=>({customer_id:input.customerId,token:'x',expires_at:'2027-01-01T00:00:00Z',customer_portal_url:'https://evil.example/session/x'})})}),/untrusted/);
  await assert.rejects(()=>createPolarCustomerPortalSession({...input,returnUrl:'http://market.example/marketplace',fetchImpl:async()=>{throw new Error('must not call provider')}}),/HTTPS/);
+});
+
+
+const catalogInput={catalogKey:'skill-basic-monthly-v1',name:'Skill Basic Monthly',description:'Basic monthly Skill subscription',prices:[{amount_type:'fixed',price_currency:'usd',price_amount:1900}],recurringInterval:'month',recurringIntervalCount:1,visibility:'draft',metadata:{iom_tier:'basic',iom_catalog_version:1}};
+
+test('Polar product payload creates a versioned draft monthly/yearly or one-time catalog price',()=>{
+ const payload=buildPolarProductPayload(catalogInput);
+ assert.equal(payload.visibility,'draft');
+ assert.equal(payload.recurring_interval,'month');
+ assert.equal(payload.recurring_interval_count,1);
+ assert.equal(payload.prices[0].price_amount,1900);
+ assert.equal(payload.metadata.iom_catalog_key,catalogInput.catalogKey);
+ assert.equal(buildPolarProductPayload({...catalogInput,catalogKey:'skill-pro-yearly-v1',recurringInterval:'year'}).recurring_interval,'year');
+ const once=buildPolarProductPayload({...catalogInput,catalogKey:'skill-once-v1',recurringInterval:null});
+ assert.equal(once.recurring_interval,null);
+ assert.equal(once.recurring_interval_count,null);
+});
+
+test('Polar catalog rejects unsafe or ambiguous pricing and public auto-publishing',()=>{
+ for(const patch of [
+  {catalogKey:'bad key'}, {name:'x'}, {prices:[]}, {prices:[{amount_type:'fixed',price_amount:0}]},
+  {prices:[{amount_type:'custom',price_currency:'usd'}]}, {prices:[{amount_type:'fixed',price_currency:'eur',price_amount:100}]},
+  {recurringInterval:'weekly'}, {recurringIntervalCount:0}, {visibility:'public'},
+  {metadata:{'x'.repeat(41):'bad'}}, {metadata:{x:{nested:true}}}
+ ]) assert.throws(()=>buildPolarProductPayload({...catalogInput,...patch}));
+});
+
+test('Polar product listing validates pagination and provider product records',async()=>{
+ const product={id:'123e4567-e89b-42d3-a456-426614174099',prices:[],metadata:{iom_catalog_key:'existing-v1'}};
+ const result=await listPolarProducts({accessToken:'p'.repeat(32),organizationId:'123e4567-e89b-42d3-a456-426614174001',fetchImpl:async(url,options)=>{
+  assert.equal(url,'https://api.polar.sh/v1/products/?page=1&limit=100&sorting=-created_at&organization_id=123e4567-e89b-42d3-a456-426614174001');
+  assert.equal(options.redirect,'error');
+  return {ok:true,json:async()=>({items:[product],pagination:{total_count:1,max_page:1}})};
+ }});
+ assert.equal(result.items.length,1);
+ assert.equal(result.pagination.maxPage,1);
+ await assert.rejects(()=>listPolarProducts({accessToken:'p'.repeat(32),page:0,fetchImpl:async()=>{throw new Error('must not call')}}),/pagination/);
+ await assert.rejects(()=>listPolarProducts({accessToken:'p'.repeat(32),fetchImpl:async()=>({ok:true,json:async()=>({items:[{...product,id:'bad'}],pagination:{total_count:1,max_page:1}})})}),/invalid or duplicate/);
+});
+
+test('Polar product creation is draft-only, binds catalog key, and refuses duplicate keys',async()=>{
+ let calls=0;
+ const fetchImpl=async(url,options)=>{
+  calls++;
+  if(options.method==='GET')return {ok:true,json:async()=>({items:[],pagination:{total_count:0,max_page:1}})};
+  const payload=JSON.parse(options.body);
+  assert.equal(payload.visibility,'draft');
+  assert.equal(payload.metadata.iom_catalog_key,catalogInput.catalogKey);
+  return {ok:true,json:async()=>({id:'123e4567-e89b-42d3-a456-426614174099',name:payload.name,visibility:'draft',recurring_interval:'month',prices:[{price_amount:1900,price_currency:'usd'}],metadata:payload.metadata})};
+ };
+ const result=await createPolarProduct({accessToken:'p'.repeat(32),catalog:catalogInput,fetchImpl});
+ assert.equal(result.productId,'123e4567-e89b-42d3-a456-426614174099');
+ assert.equal(calls,2);
+ await assert.rejects(()=>createPolarProduct({accessToken:'p'.repeat(32),catalog:catalogInput,fetchImpl:async(url,options)=>({ok:true,json:async()=>({items:[{id:'123e4567-e89b-42d3-a456-426614174099',prices:[],metadata:{iom_catalog_key:catalogInput.catalogKey}}],pagination:{total_count:1,max_page:1}})})}),/already exists/);
+ await assert.rejects(()=>createPolarProduct({accessToken:'p'.repeat(32),catalog:catalogInput,fetchImpl:async(url,options)=>({ok:true,json:async()=>({items:[],pagination:{total_count:101,max_page:2}})})}),/exceeds one page/);
 });
