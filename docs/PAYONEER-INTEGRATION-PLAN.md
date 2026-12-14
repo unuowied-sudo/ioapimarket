@@ -6,7 +6,7 @@ Status: architecture prepared; integration is NOT enabled. No Payoneer credentia
 
 | IO API Market role | Payoneer capability | Preparation decision |
 |---|---|---|
-| Buyer pays the platform | Approved-payer receiving account / Accounts Receivable; Checkout is a separate product | A disabled-by-default IDR receiving-account transfer workflow is implemented. Only Payoneer-approved payers may send; Admin manually checks payer approval and the exact bank statement before credit. This is not a generic checkout. |
+| Buyer pays the platform | Approved-payer receiving account / Accounts Receivable; Checkout is a separate product | A disabled-by-default receiving-account transfer workflow in the explicitly configured USD or IDR currency is implemented. Only Payoneer-approved payers may send; Admin manually checks payer approval and the exact bank statement before credit. This is not a generic checkout. |
 | Seller receives marketplace earnings | No Payoneer rail | Seller payouts remain verified Indonesian IDR bank transfer only; do not enable Payoneer for Sellers. |
 | Owner receives platform earnings | Mass Payout to the Owner's registered Payoneer payee, if the program permits it | A disabled-by-default manual workflow is implemented; Admin verifies the Payee ID and manually submits/settles in Payoneer Console. No API submission is enabled. |
 | Owner moves Payoneer funds to an Indonesian bank | Payoneer Withdrawal API or Payoneer account UI | Separate owner-consented flow; never infer that a payout to a Payoneer payee is the same as a bank withdrawal. |
@@ -41,7 +41,7 @@ Do not activate Payoneer as a Buyer checkout method merely because the platform 
 ## 2A. Current repository implementation (14 Dec 2026)
 
 The current application code prepares these manual, disabled-by-default flows:
-- Buyer IDR top-up: Payoneer receiving account details are shown only when `PAYONEER_RECEIVING_ACCOUNT_ENABLED=true`; Admin confirmation requires a normalized unique bank statement reference, approved-payer evidence reference, and an independent note. Expired transfers can be recorded as `manual_review` evidence but are never credited by that route.
+- Buyer top-up: Payoneer receiving account details (currency explicitly configured as USD or IDR) are shown only when `PAYONEER_RECEIVING_ACCOUNT_ENABLED=true`; Admin confirmation requires a normalized unique bank statement reference, approved-payer evidence reference, and an independent note. Expired transfers can be recorded as `manual_review` evidence but are never credited by that route.
 - Owner USD payout: Owner may register a Payoneer Mass Payout Payee ID only when `PAYONEER_OUTGOING_PAYOUT_ENABLED=true`. Admin manually verifies the payee in Payoneer Console; a different Admin claims execution and manually submits the transfer. The completed per-payee item reference and independent evidence are recorded. The shared batch ID is not accepted as the item reference.
 - Owner settlement account: Owner can register a Payoneer USD receiving-account reference and email; Admin independently reviews it before eligibility.
 - Seller payout: remains Indonesian IDR bank transfer only.
