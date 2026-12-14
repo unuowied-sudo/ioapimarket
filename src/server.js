@@ -2546,7 +2546,21 @@ app.post('/api/v1/integrations/polar/webhook',{config:{rawBody:true}},async(req,
   const incoming=Buffer.from(hash,'hex'),stored=Buffer.from(prior?.payload_hash||'','hex');
   if(!prior||prior.event_type!==body.type||incoming.length!==stored.length||!timingSafeEqual(incoming,stored))return reply.code(409).send({error:'Polar webhook delivery ID was reused with a different payload'});
  }
- return {accepted:true,duplicate:!inserted.rowCount,processing:'manual_review'};
+ let processing='manual_review';
+ if(body.type==='checkout.created'){
+  const data=body.data,metadata=data.metadata||{},intentId=String(metadata.iom_payment_intent_id||'');
+  let checkoutUrl=null;try{checkoutUrl=new URL(String(data.url||''));}catch{}
+  const trustedUrl=checkoutUrl&&checkoutUrl.protocol==='https:'&&/(^|\\.)polar\\.sh$/i.test(checkoutUrl.hostname)&&!checkoutUrl.username&&!checkoutUrl.password;
+  const validCheckout=UUID_ANY.test(String(data.id||''))&&trustedUrl&&data.status==='open'&&data.product_id===process.env.POLAR_PRODUCT_ID&&data.currency==='usd'&&Number.isSafeInteger(data.amount)&&data.amount>=1000&&data.amount<=99999999&&metadata.iom_payment_provider==='polar'&&UUID_ANY.test(intentId)&&typeof data.external_customer_id==='string';
+  if(validCheckout){
+   const intent=(await pool.query("SELECT id,customer_id,amount_minor,provider_reference,checkout_url,status FROM marketplace_alt_payment_intents WHERE id=$1 AND payment_method='polar' AND polar_idempotency_key IS NOT NULL",[intentId])).rows[0];
+   if(intent&&String(intent.customer_id)===data.external_customer_id&&BigInt(intent.amount_minor)===BigInt(data.amount)&&(!intent.provider_reference||intent.provider_reference===data.id)&&(!intent.checkout_url||intent.checkout_url===data.url)&&['pending','manual_review'].includes(intent.status)){
+    const linked=await pool.query("UPDATE marketplace_alt_payment_intents SET provider_reference=$1,checkout_url=$2,status='pending',metadata=COALESCE(metadata,'{}'::jsonb)||'[{"polar_checkout_recovered_from_webhook":true}]'::jsonb,updated_at=now() WHERE id=$3 AND (provider_reference IS NULL OR provider_reference=$1) AND (checkout_url IS NULL OR checkout_url=$2)",[data.id,data.url,intentId]);
+    if(linked.rowCount){processing='processed';await pool.query("UPDATE marketplace_provider_webhook_events SET processing_status='processed',processed_at=now() WHERE provider='polar' AND external_event_id=$1",[eventId]);}
+   }
+  }
+ }
+ return {accepted:true,duplicate:!inserted.rowCount,processing};
 });
 app.post('/api/v1/integrations/settlements/lemon-squeezy/webhook',{config:{rawBody:true}},async(req,reply)=>{
  const secret=process.env.LEMON_SQUEEZY_WEBHOOK_SECRET||'';
