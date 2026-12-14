@@ -45,13 +45,13 @@ function wiseApiBase(env=process.env){
  const base=env.WISE_API_BASE_URL||(env.WISE_ENV==='sandbox'?'https://api.wise-sandbox.com/2026Q4':'https://api.wise.com/2026Q4');
  const url=new URL(base);
  if(url.protocol!=='https:'||!['api.wise.com','api.wise-sandbox.com'].includes(url.hostname)||url.username||url.password||url.search||url.hash)throw new Error('Wise API base URL is not an approved HTTPS endpoint');
- return url.toString().replace(/\\/$/,'');
+ return url.toString().replace(/\/$/,'');
 }
 function normalizedName(value){
- return typeof value==='string'?value.normalize('NFKC').trim().replace(/\\s+/g,' ').toLowerCase():'';
+ return typeof value==='string'?value.normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase():'';
 }
 function normalizedDigits(value){
- return typeof value==='string'||typeof value==='number'?String(value).replace(/\\D/g,''):'';
+ return typeof value==='string'||typeof value==='number'?String(value).replace(/\D/g,''):'';
 }
 function recipientField(account,key,fallback){
  const field=account.commonFieldMap?.[key];
@@ -60,7 +60,7 @@ function recipientField(account,key,fallback){
   ??account.ultimateBeneficiary?.[fallback];
 }
 export async function verifyWiseTransfer({transferId,amountMinor,currency='IDR',bankCode,accountName,accountNumber,fetchImpl=fetch,env=process.env}){
- if(typeof transferId!=='string'||!/^\\d{1,18}$/.test(transferId)||!Number.isSafeInteger(amountMinor)||amountMinor<1||currency!=='IDR'||!bankCode||!accountName||!accountNumber)return {verified:false,reason:'invalid_transfer_reference'};
+ if(typeof transferId!=='string'||!/^\d{1,18}$/.test(transferId)||!Number.isSafeInteger(amountMinor)||amountMinor<1||currency!=='IDR'||!bankCode||!accountName||!accountNumber)return {verified:false,reason:'invalid_transfer_reference'};
  if(!env.WISE_API_TOKEN)throw new Error('Wise API token is not configured');
  const base=wiseApiBase(env),headers={Authorization:'Bearer '+env.WISE_API_TOKEN,Accept:'application/json'};
  const transferResponse=await fetchImpl(base+'/transfers/'+encodeURIComponent(transferId),{headers,signal:AbortSignal.timeout(12000)});
