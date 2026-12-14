@@ -2561,7 +2561,6 @@ app.post('/api/v1/integrations/polar/webhook',{config:{rawBody:true}},async(req,
     if(linked.rowCount){processing='processed';await pool.query("UPDATE marketplace_provider_webhook_events SET processing_status='processed',processed_at=now() WHERE provider='polar' AND external_event_id=$1",[eventId]);}
    }
   }
- }
  }else if(body.type==='order.paid'&&inserted.rowCount){
   const data=body.data,metadata=data.metadata||{},intentId=String(metadata.iom_payment_intent_id||'');
   if(POLAR_UUID_PATTERN.test(String(data.id||''))&&POLAR_UUID_PATTERN.test(intentId)&&process.env.POLAR_PRODUCT_ID){
