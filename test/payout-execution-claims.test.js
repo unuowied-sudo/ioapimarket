@@ -45,7 +45,7 @@ test('execution claims can only be released by a different admin with an audit r
  assert.match(route,/Date\.now\(\)-claimedAt<30\*60\*1000/);
  assert.match(route,/reconciliationReference/);
  assert.match(route,/status='reconciliation_hold',execution_claimed_by=NULL,execution_claimed_at=NULL/);
- assert.match(route,/billing\.payout_execution_claim_held/);
+ assert.match(route,/billing\.payout_execution_claim_released/);
  assert.match(adminJs,/data-payout-release/);
  assert.match(adminJs,/reconciliationReference/);
  assert.match(migration,/execution_claimed_by uuid REFERENCES admin_users\(id\)/);
