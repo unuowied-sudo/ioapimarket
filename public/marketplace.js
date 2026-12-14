@@ -21,6 +21,14 @@ function polarTopupIdempotency(amountMinor){
  }
  return {key,storageKey};
 }
+function polarPurchaseIdempotency(listingId,planId){
+ const storageKey='iom-polar-purchase:'+String(customer?.id||'buyer')+':'+String(listingId)+':'+String(planId);
+ let key='';try{key=localStorage.getItem(storageKey)||'';}catch{}
+ if(!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(key)){
+  key=crypto.randomUUID();try{localStorage.setItem(storageKey,key)}catch{}
+ }
+ return {key,storageKey};
+}
 function money(minor,currency='USD'){
  const value=Number(minor||0)/(currency==='IDR'?1:100);
  return new Intl.NumberFormat('en-US',{style:'currency',currency,maximumFractionDigits:currency==='IDR'?0:2}).format(value);
@@ -67,6 +75,9 @@ async function openDetail(slug){
   $('plan-select').innerHTML=plans.length?plans.map(p=>'<option value="'+escapeHtml(p.id)+'">'+escapeHtml(p.tier.toUpperCase())+' · '+escapeHtml(p.billing_interval==='month'?'Monthly':'Yearly')+' · '+escapeHtml(p.charge_model==='per_skill'?'Per skill':'Per call')+'</option>').join(''):'<option value="">Legacy listing pricing</option>';
   const renderSelectedPlan=()=>{
    const plan=plans.find(p=>p.id===$('plan-select').value);
+   const directPolar=Boolean(plan&&plan.charge_model==='per_skill'&&plan.currency==='USD');
+   $('purchase-method-wrap').classList.toggle('hidden',!directPolar);
+   if(!directPolar)$('purchase-method').value='wallet';
    if(plan){
     $('detail-price').textContent=plan.charge_model==='per_skill'?money(plan.price_minor,plan.currency)+' / '+(plan.billing_interval==='month'?'month':'year'):money(plan.per_call_price_minor,plan.currency)+' / call';
     const quota=Number(plan.included_calls||0).toLocaleString();
@@ -148,6 +159,9 @@ async function handleCheckoutReturn(){
   catch(error){notice('PayPal capture is not confirmed yet: '+error.message);}
  }else if(paypal==='cancel'){
   history.replaceState({},'',location.pathname);notice('PayPal checkout was cancelled; no wallet credit was issued.');
+ }else if(params.get('polar_purchase')==='complete'){
+  history.replaceState({},'',location.pathname);
+  notice('Polar checkout returned. Payment must still pass server-side order verification and settlement review before API access is activated.');
  }else if(params.get('payment')==='complete'){
   history.replaceState({},'',location.pathname);notice('Checkout returned successfully. Wallet credit appears after the signed provider confirmation.');
   setTimeout(()=>loadBuyer().catch(()=>{}),1800);
@@ -272,12 +286,22 @@ $('mcp-key-list').addEventListener('click',async e=>{
 $('buy-api').addEventListener('click',async()=>{
  if(!customerToken){$('auth-panel').scrollIntoView({behavior:'smooth'});notice('Sign in first to purchase or activate an API.');return;}
  if(!currentListing)return;
+ const button=$('buy-api');button.disabled=true;let polarRequest=null;
  try{
   const selectedPlan=currentListing.plans?.find(p=>p.id===$('plan-select').value);
+  if(selectedPlan&&selectedPlan.charge_model==='per_skill'&&selectedPlan.currency==='USD'&&$('purchase-method').value==='polar'){
+   polarRequest=polarPurchaseIdempotency(currentListing.id,selectedPlan.id);
+   const result=await api('/api/v1/customers/orders/polar-checkout',{method:'POST',body:JSON.stringify({listingId:currentListing.id,planId:selectedPlan.id,idempotencyKey:polarRequest.key})});
+   if(result.reconciliationRequired){notice(result.message||'Polar checkout is awaiting reconciliation. Retry only with this saved checkout request.');return;}
+   if(!result.checkoutUrl)throw new Error('Polar did not return a checkout URL.');
+   const url=new URL(result.checkoutUrl);
+   if(url.protocol!=='https:'||!(url.hostname==='polar.sh'||url.hostname.endsWith('.polar.sh')))throw new Error('Polar returned an untrusted checkout URL.');
+   location.assign(url.toString());return;
+  }
   const result=await api('/api/v1/customers/orders',{method:'POST',body:JSON.stringify({listingId:currentListing.id,...(selectedPlan?{planId:selectedPlan.id}:{}),idempotencyKey:crypto.randomUUID()})});
   notice('Purchase completed. '+result.entitlement.call_limit+' API calls are now available.');
   await loadBuyer();await openDetail(currentListing.slug);
- }catch(error){notice(error.message);}
+ }catch(error){if(polarRequest&&/previous Polar checkout attempt is closed|used for a different marketplace purchase/i.test(error.message)){try{localStorage.removeItem(polarRequest.storageKey)}catch{}}notice(error.message);}finally{button.disabled=false;}
 });
 $('review-form').addEventListener('submit',async e=>{
  e.preventDefault();if(!customerToken||!currentListing)return;
