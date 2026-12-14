@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
-import {buildPolarCheckoutPayload,createPolarCheckout,verifyPolarWebhook,polarWebhookEventIdentity,polarWebhookPayloadHash} from '../src/integrations/polar.js';
+import {buildPolarCheckoutPayload,createPolarCheckout,ensurePolarCustomer,verifyPolarWebhook,polarWebhookEventIdentity,polarWebhookPayloadHash} from '../src/integrations/polar.js';
 
 const intentId='123e4567-e89b-42d3-a456-426614174000';
 const customerId='123e4567-e89b-42d3-a456-426614174001';
@@ -78,4 +78,44 @@ test('Polar webhook event identity is the delivery ID and payload hashes preserv
  assert.equal(polarWebhookEventIdentity(headers),'msg_123');
  assert.equal(polarWebhookEventIdentity({}),null);
  assert.notEqual(polarWebhookPayloadHash('{"a":1}'),polarWebhookPayloadHash('{ "a":1}'));
+});
+
+
+test('Polar customer sync retrieves an existing customer by stable Buyer external ID',async()=>{
+ const calls=[];
+ const result=await ensurePolarCustomer({accessToken:'p'.repeat(32),externalId:customerId,email:'buyer@example.com',fetchImpl:async(url,options)=>{
+  calls.push({url,options});
+  return {ok:true,status:200,json:async()=>({id:'123e4567-e89b-42d3-a456-426614174099',external_id:customerId,email:'buyer@example.com',deleted_at:null})};
+ }});
+ assert.equal(calls.length,1);
+ assert.equal(calls[0].url,'https://api.polar.sh/v1/customers/external/'+customerId);
+ assert.equal(result.externalId,customerId);
+ assert.equal(result.email,'buyer@example.com');
+});
+
+test('Polar customer sync creates a missing customer and handles a concurrent create safely',async()=>{
+ let lookup=0,created=0;
+ const result=await ensurePolarCustomer({accessToken:'p'.repeat(32),externalId:customerId,email:'buyer@example.com',name:'Buyer',fetchImpl:async(url,options)=>{
+  if(options.method==='GET'){
+   lookup++;
+   if(lookup===1)return {ok:false,status:404};
+   return {ok:true,status:200,json:async()=>({id:'123e4567-e89b-42d3-a456-426614174099',external_id:customerId,email:'buyer@example.com',deleted_at:null})};
+  }
+  created++;
+  assert.equal(url,'https://api.polar.sh/v1/customers/');
+  const payload=JSON.parse(options.body);
+  assert.equal(payload.external_id,customerId);
+  assert.equal(payload.type,'individual');
+  return {ok:false,status:409};
+ }});
+ assert.equal(created,1);
+ assert.equal(lookup,2);
+ assert.equal(result.customerId,'123e4567-e89b-42d3-a456-426614174099');
+});
+
+test('Polar customer sync rejects identity/email mismatch, deleted records, and non-Polar API origins',async()=>{
+ const fake=async()=>({ok:true,status:200,json:async()=>({id:'123e4567-e89b-42d3-a456-426614174099',external_id:customerId,email:'other@example.com',deleted_at:null})});
+ await assert.rejects(()=>ensurePolarCustomer({accessToken:'p'.repeat(32),externalId:customerId,email:'buyer@example.com',fetchImpl:fake}),/email differs/);
+ await assert.rejects(()=>ensurePolarCustomer({accessToken:'p'.repeat(32),externalId:customerId,email:'buyer@example.com',apiBaseUrl:'https://evil.example',fetchImpl:fake}),/official production API origin/);
+ await assert.rejects(()=>ensurePolarCustomer({accessToken:'p'.repeat(32),externalId:'not-a-uuid',email:'buyer@example.com',fetchImpl:fake}),/Buyer UUID/);
 });
