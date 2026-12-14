@@ -104,3 +104,12 @@ test('Wise and ordinary bank payout references remain explicitly manual-evidence
  assert.match(server,/Independent settlement evidence/);
  assert.doesNotMatch(server,/verifyWiseTransfer/);
 });
+
+test('PayPal payout rejects Venmo wallet items even when receiver and amount match',async()=>{
+ globalThis.fetch=async(url)=>{
+  if(url.endsWith('/v1/oauth2/token'))return new Response(JSON.stringify({access_token:'test-token'}),{status:200});
+  return new Response(JSON.stringify(batch('SUCCESS',[item({payout_item:{recipient_type:'EMAIL',recipient_wallet:'Venmo',receiver:'owner@example.com',amount:{currency:'USD',value:'25.00'}}})])),{status:200});
+ };
+ const result=await verifyPayPalPayoutBatch({batchId:'BATCH-123456',receiver:'owner@example.com',amountMinor:2500});
+ assert.deepEqual(result,{verified:false,reason:'matching_batch_item_not_found'});
+});
