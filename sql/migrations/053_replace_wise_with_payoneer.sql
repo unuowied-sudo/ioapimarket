@@ -56,6 +56,10 @@ ALTER TABLE marketplace_payout_destinations
       AND payout_identifier_ciphertext IS NOT NULL
       AND payout_identifier_fingerprint IS NOT NULL
       AND payout_identifier_masked IS NOT NULL
+      AND bank_code IS NULL
+      AND account_name IS NULL
+      AND account_last4 IS NULL
+      AND account_number_ciphertext IS NULL
       AND account_fingerprint IS NOT NULL
     )
     OR
