@@ -1934,7 +1934,7 @@ app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additio
 
  let preverifiedWise=null;
  if(req.body.status==='paid'&&req.body.providerReference){
-  const snapshot=(await pool.query("SELECT p.id,p.beneficiary_type,p.amount_minor,p.currency,p.status,p.reviewed_by,p.execution_claimed_by,p.payout_provider,d.provider,d.destination_kind,d.payout_currency,d.bank_code,d.account_name,d.account_number_ciphertext,d.account_fingerprint FROM marketplace_payout_requests p JOIN marketplace_payout_destinations d ON d.id=p.destination_id WHERE p.id=$1",[req.params.id])).rows[0];
+  const snapshot=(await pool.query("SELECT p.id,p.beneficiary_type,p.beneficiary_id,p.destination_id,p.amount_minor,p.currency,p.status,p.reviewed_by,p.execution_claimed_by,p.payout_provider,d.provider,d.destination_kind,d.payout_currency,d.bank_code,d.account_name,d.account_number_ciphertext,d.account_fingerprint FROM marketplace_payout_requests p JOIN marketplace_payout_destinations d ON d.id=p.destination_id WHERE p.id=$1",[req.params.id])).rows[0];
   if(snapshot?.beneficiary_type==='owner'&&snapshot.provider==='wise_business'&&snapshot.destination_kind==='bank'){
    if(snapshot.status!=='processing'||snapshot.execution_claimed_by!==req.user.id||snapshot.reviewed_by===req.user.id)return reply.code(409).send({error:'A valid independent payout execution claim is required'});
    if(snapshot.payout_provider!==snapshot.provider||snapshot.currency!=='IDR'||snapshot.payout_currency!=='IDR'||!snapshot.bank_code||!snapshot.account_name||!snapshot.account_number_ciphertext||!snapshot.account_fingerprint)return reply.code(409).send({error:'Wise payout rail or bank destination is invalid'});
@@ -1942,13 +1942,13 @@ app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additio
    try{
     const checked=await verifyWiseTransfer({transferId:req.body.providerReference,amountMinor:Number(snapshot.amount_minor),currency:snapshot.currency,bankCode:snapshot.bank_code,accountName:snapshot.account_name,accountNumber});
     if(!checked.verified)return reply.code(409).send({error:'Wise has not confirmed the exact transfer and registered bank recipient',reason:checked.reason});
-    preverifiedWise={...checked,destinationFingerprint:snapshot.account_fingerprint,amountMinor:String(snapshot.amount_minor),currency:snapshot.currency};
+    preverifiedWise={...checked,destinationId:snapshot.destination_id,beneficiaryId:snapshot.beneficiary_id,destinationFingerprint:snapshot.account_fingerprint,bankCode:snapshot.bank_code,accountName:snapshot.account_name,amountMinor:String(snapshot.amount_minor),currency:snapshot.currency};
    }catch(error){req.log.warn({err:error},'Wise payout verification unavailable');return reply.code(503).send({error:'Wise API verification is unavailable; payout remains reserved'});}
   }
  }
  let preverifiedPaypal=null;
  if(req.body.status==='paid'&&req.body.providerReference){
-  const snapshot=(await pool.query("SELECT p.id,p.beneficiary_type,p.beneficiary_id,p.amount_minor,p.currency,p.status,p.reviewed_by,p.execution_claimed_by,p.payout_provider,d.provider,d.destination_kind,d.payout_currency,d.payout_identifier_ciphertext,d.payout_identifier_fingerprint FROM marketplace_payout_requests p JOIN marketplace_payout_destinations d ON d.id=p.destination_id WHERE p.id=$1",[req.params.id])).rows[0];
+  const snapshot=(await pool.query("SELECT p.id,p.beneficiary_type,p.beneficiary_id,p.destination_id,p.amount_minor,p.currency,p.status,p.reviewed_by,p.execution_claimed_by,p.payout_provider,d.provider,d.destination_kind,d.payout_currency,d.payout_identifier_ciphertext,d.payout_identifier_fingerprint FROM marketplace_payout_requests p JOIN marketplace_payout_destinations d ON d.id=p.destination_id WHERE p.id=$1",[req.params.id])).rows[0];
   if(snapshot?.beneficiary_type==='owner'&&snapshot.provider==='paypal_business'&&snapshot.destination_kind==='paypal'){
    if(snapshot.status!=='processing'||snapshot.execution_claimed_by!==req.user.id||snapshot.reviewed_by===req.user.id)return reply.code(409).send({error:'A valid independent payout execution claim is required'});
    if(snapshot.payout_provider!==snapshot.provider||snapshot.currency!=='USD'||snapshot.payout_currency!=='USD'||!snapshot.payout_identifier_ciphertext||!snapshot.payout_identifier_fingerprint)return reply.code(409).send({error:'PayPal payout rail or destination is invalid'});
@@ -1956,7 +1956,7 @@ app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additio
    try{
     const checked=await verifyPayPalPayoutBatch({batchId:req.body.providerReference,receiver,amountMinor:Number(snapshot.amount_minor),currency:snapshot.currency});
     if(!checked.verified)return reply.code(409).send({error:'PayPal has not confirmed the exact payout item as successful',reason:checked.reason});
-    preverifiedPaypal={...checked,destinationFingerprint:snapshot.payout_identifier_fingerprint,amountMinor:String(snapshot.amount_minor),currency:snapshot.currency};
+    preverifiedPaypal={...checked,destinationId:snapshot.destination_id,beneficiaryId:snapshot.beneficiary_id,destinationFingerprint:snapshot.payout_identifier_fingerprint,amountMinor:String(snapshot.amount_minor),currency:snapshot.currency};
    }catch(error){req.log.warn({err:error},'PayPal payout verification unavailable');return reply.code(503).send({error:'PayPal Payouts API verification is unavailable; payout remains reserved'});}
   }
  }
@@ -1974,18 +1974,18 @@ app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additio
    if(payout.beneficiary_type==='owner'){
     const profile=(await client.query("SELECT entity_type,payout_kyc_status,merchant_verification_status FROM marketplace_owner_profiles WHERE owner_user_id=$1 FOR UPDATE",[payout.beneficiary_id])).rows[0];
     if(!profile||profile.entity_type!=='perseroan_perorangan'||profile.payout_kyc_status!=='verified'||profile.merchant_verification_status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Owner merchant KYC must remain verified at payout settlement'});}
-    const destination=(await client.query("SELECT id,provider,destination_kind,payout_currency,account_fingerprint,payout_asset,payout_network,payout_identifier_ciphertext,payout_identifier_fingerprint,ownership_proof_method,ownership_proof_verified_at,status FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='owner' AND beneficiary_id=$2 FOR UPDATE",[payout.destination_id,payout.beneficiary_id])).rows[0];
+    const destination=(await client.query("SELECT id,provider,destination_kind,payout_currency,account_fingerprint,bank_code,account_name,payout_asset,payout_network,payout_identifier_ciphertext,payout_identifier_fingerprint,ownership_proof_method,ownership_proof_verified_at,status FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='owner' AND beneficiary_id=$2 FOR UPDATE",[payout.destination_id,payout.beneficiary_id])).rows[0];
     if(!destination||destination.status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Owner payout destination is no longer verified'});}
     if(preverifiedCrypto&&(destination.provider!==preverifiedCrypto.provider||destination.payout_identifier_fingerprint!==preverifiedCrypto.destinationFingerprint)){await client.query('ROLLBACK');return reply.code(409).send({error:'Crypto destination changed after on-chain verification; verify a new transaction'});}
     if(payout.currency==='IDR'){
      if(destination.provider!==payout.payout_provider||destination.destination_kind!=='bank'||destination.payout_currency!=='IDR'||!['bank_transfer','wise_business'].includes(destination.provider)){await client.query('ROLLBACK');return reply.code(409).send({error:'Owner bank payout rail is no longer valid'});}
      if(destination.provider==='wise_business'){
-      if(!preverifiedWise||preverifiedWise.destinationFingerprint!==destination.account_fingerprint||preverifiedWise.amountMinor!==String(payout.amount_minor)||preverifiedWise.currency!==payout.currency){await client.query('ROLLBACK');return reply.code(409).send({error:'Wise API did not verify this exact transfer, bank recipient and amount'});}
+      if(!preverifiedWise||payout.destination_id!==preverifiedWise.destinationId||payout.beneficiary_id!==preverifiedWise.beneficiaryId||preverifiedWise.destinationFingerprint!==destination.account_fingerprint||preverifiedWise.bankCode!==destination.bank_code||preverifiedWise.accountName!==destination.account_name||preverifiedWise.amountMinor!==String(payout.amount_minor)||preverifiedWise.currency!==payout.currency){await client.query('ROLLBACK');return reply.code(409).send({error:'Wise API did not verify this exact transfer, bank recipient and amount'});}
       settlementReference=preverifiedWise.transferId;
      }else if(!req.body.providerReference){await client.query('ROLLBACK');return reply.code(400).send({error:'Bank transfer reference is required'});}
     }else if(payout.currency==='USD'&&destination.destination_kind==='paypal'){
      if(destination.provider!==payout.payout_provider||destination.provider!=='paypal_business'||destination.payout_currency!=='USD'||destination.ownership_proof_method!=='manual_paypal_review'||!destination.ownership_proof_verified_at||payout.payout_asset){await client.query('ROLLBACK');return reply.code(409).send({error:'PayPal destination proof or payout currency is invalid'});}
-     if(!preverifiedPaypal||preverifiedPaypal.destinationFingerprint!==destination.payout_identifier_fingerprint||preverifiedPaypal.amountMinor!==String(payout.amount_minor)||preverifiedPaypal.currency!==payout.currency){await client.query('ROLLBACK');return reply.code(409).send({error:'PayPal Payouts API did not verify this exact destination and amount'});}
+     if(!preverifiedPaypal||payout.destination_id!==preverifiedPaypal.destinationId||payout.beneficiary_id!==preverifiedPaypal.beneficiaryId||preverifiedPaypal.destinationFingerprint!==destination.payout_identifier_fingerprint||preverifiedPaypal.amountMinor!==String(payout.amount_minor)||preverifiedPaypal.currency!==payout.currency){await client.query('ROLLBACK');return reply.code(409).send({error:'PayPal Payouts API did not verify this exact destination and amount'});}
      settlementReference=preverifiedPaypal.payoutItemId;
     }else if(payout.currency==='USD'&&destination.destination_kind==='crypto'&&payout.payout_asset){
      const rails={usdt_trc20:{asset:'USDT',network:'TRC20',decimals:6},usdt_bep20:{asset:'USDT',network:'BEP20',decimals:18},usdc_solana:{asset:'USDC',network:'SOLANA',decimals:6}};
