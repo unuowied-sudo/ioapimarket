@@ -158,3 +158,9 @@ test('Wise payout rejects transfer amount/currency mismatch, malformed IDs and u
  await assert.rejects(()=>verifyWiseTransfer({transferId:'12345',amountMinor:250000,bankCode:'BCA',accountName:'PT EXAMPLE INDONESIA',accountNumber:'1234567890',fetchImpl,env:{...wiseEnv,WISE_API_BASE_URL:'https://evil.example/api'}}));
  assert.equal(called,true);
 });
+
+test('Wise business payout matches the legal recipient name, not an unrelated ultimate beneficiary name',async()=>{
+ const fetchImpl=async url=>new Response(JSON.stringify(url.includes('/transfers/')?wiseTransfer:{...wiseRecipient,ultimateBeneficiary:{name:{fullName:'Individual Beneficial Owner'}}}),{status:200});
+ const result=await verifyWiseTransfer({transferId:'12345',amountMinor:250000,bankCode:'BCA',accountName:'PT EXAMPLE INDONESIA',accountNumber:'1234567890',fetchImpl,env:wiseEnv});
+ assert.equal(result.verified,true);
+});
