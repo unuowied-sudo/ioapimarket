@@ -411,7 +411,7 @@ app.post('/api/v1/customers/wallet/alternative-topups',{schema:{body:{type:'obje
    [unique.display,unique.units,config.address,config.network,method==='usdc_solana'?config.mint:config.contract,JSON.stringify({decimals}),intent.id]);
   return reply.code(201).send({...intent,assetAmount:unique.display,depositAddress:config.address,network:config.network,tokenContractOrMint:method==='usdc_solana'?config.mint:config.contract,instructions:'Send the exact token amount and network shown. Submit the transaction hash after sending. Do not send assets on another network. The fractional payment identifier is not credited; only the displayed USD amount is added to your wallet.'});
  }
- return reply.code(201).send({...intent,reference,bankTransfer:{bankName:process.env.WISE_RECEIVING_BANK_NAME,accountName:process.env.WISE_RECEIVING_ACCOUNT_NAME,accountNumber:process.env.WISE_RECEIVING_ACCOUNT_NUMBER},instructions:'Send the exact IDR amount and include the reference in the transfer note. Payment is credited only after independent bank-statement review.'});
+ return reply.code(400).send({error:'Unsupported payment method'});
 });
 app.post('/api/v1/customers/wallet/alternative-topups/tx',{schema:{body:{type:'object',additionalProperties:false,required:['intentId','transactionReference'],properties:{intentId:{type:'string',format:'uuid'},transactionReference:{type:'string',minLength:32,maxLength:120}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
