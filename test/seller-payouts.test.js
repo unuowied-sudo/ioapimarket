@@ -278,7 +278,13 @@ test('admin destination review supports seller PayPal and signed crypto wallets 
  assert.match(adminUi,/const reveal=\(isPaypal\|\|isPayoneer\|\|isCrypto\)/);
 });
 
-test('seller payout identifiers, signed challenge messages and signatures are redacted from request logs',()=>{\n assert.match(server,/req\\.body\\.payoutIdentifier/);\n assert.match(server,/req\\.body\\.signature/);\n assert.match(server,/req\\.body\\.message/);\n});\n\ntest('seller interface includes safe PayPal/crypto challenge and USD payout flows',()=>{
+test('seller payout identifiers, signed challenge messages and signatures are redacted from request logs',()=>{
+ assert.match(server,/req\\.body\\.payoutIdentifier/);
+ assert.match(server,/req\\.body\\.signature/);
+ assert.match(server,/req\\.body\\.message/);
+});
+
+test('seller interface includes safe PayPal/crypto challenge and USD payout flows',()=>{
  assert.match(seller,/seller-alternative-destination-form/);
  assert.match(seller,/seller-create-challenge/);
  assert.match(seller,/seller-verify-challenge/);
