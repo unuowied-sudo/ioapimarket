@@ -432,6 +432,11 @@ html[data-theme="dark"] .portal-login-links{
         <div class="row"><select id="payout-status"><option value="">All statuses</option><option value="requested">Requested</option><option value="approved">Approved</option><option value="processing">Processing / claimed</option><option value="paid">Paid</option><option value="failed">Failed</option><option value="cancelled">Cancelled</option></select><select id="payout-beneficiary"><option value="">All beneficiaries</option><option value="owner">Owner</option><option value="developer">Seller</option></select></div>
         <div id="payout-review-items" class="stack"><p class="muted small">Queue not loaded.</p></div>
       </section>
+      <section class="card hidden" id="wallet-payment-review-card">
+        <div class="row"><strong>Payoneer Buyer deposit review</strong><button id="wallet-payment-refresh" class="secondary" type="button">Refresh</button></div>
+        <p class="muted small">Only Payoneer-approved payers may send to the configured receiving account. Confirmations require the exact statement reference, payer-approval evidence, and an independent review note. Expired transfers are recorded for manual reconciliation and are never credited by this late-review route.</p>
+        <div id="wallet-payment-review-items" class="stack"><p class="muted small">No Payoneer deposits loaded.</p></div>
+      </section>
       <section class="card hidden" id="wallet-hold-review-card">
         <div class="row"><strong>Buyer wallet refund & dispute holds</strong><button id="wallet-hold-refresh" class="secondary" type="button">Refresh</button></div>
         <p class="muted small">Signed Lemon Squeezy refund/dispute exceptions pause Buyer wallet spending until an administrator records independent resolution evidence. Releasing a hold does not reverse or alter ledger entries.</p>
