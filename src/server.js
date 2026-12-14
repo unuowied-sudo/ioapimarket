@@ -2072,7 +2072,7 @@ app.post('/api/v1/integrations/lemon-squeezy/buyer-webhook',{config:{rawBody:tru
      walletHoldCreated=Boolean(holdInsert.rowCount);
     }
    }
-   const webhookInsert=await client.query("INSERT INTO marketplace_provider_webhook_events(provider,external_event_id,event_type,payload_hash,signature_scheme,signature_valid,processing_status) VALUES('lemon_squeezy',$1,$2,$3,'hmac_sha256',true,'manual_review') ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[eventId,eventName,hash]);
+   const webhookInsert=await client.query("INSERT INTO marketplace_provider_webhook_events(provider,external_event_id,event_type,payload_hash,signature_scheme,signature_valid,processing_status,related_order_id) VALUES('lemon_squeezy',$1,$2,$3,'hmac_sha256',true,'manual_review',$4) ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[eventId,eventName,hash,requiresPaymentReview?linkedOrderId:null]);
    if(!webhookInsert.rowCount){
     const priorWebhook=(await client.query("SELECT payload_hash,event_type FROM marketplace_provider_webhook_events WHERE provider='lemon_squeezy' AND external_event_id=$1 FOR UPDATE",[eventId])).rows[0];
     const incoming=Buffer.from(hash,'hex'),stored=Buffer.from(priorWebhook?.payload_hash||'','hex');
@@ -2088,6 +2088,18 @@ app.post('/api/v1/integrations/lemon-squeezy/buyer-webhook',{config:{rawBody:tru
   await client.query('BEGIN');
   const intent=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE id=$1 FOR UPDATE",[intentId])).rows[0];
   if(!intent||intent.payment_method!=='lemon_squeezy'){await client.query('ROLLBACK');return {accepted:true,processing:'manual_review',reason:'payment_intent_not_found'};}
+  const priorRefundEvents=(await client.query("SELECT external_event_id,event_type,payload_hash FROM marketplace_provider_webhook_events WHERE provider='lemon_squeezy' AND related_order_id=$1 AND event_type IN ('order_refunded','subscription_payment_refunded','dispute_created','dispute_resolved') ORDER BY external_event_id ASC FOR UPDATE",[orderId])).rows;
+  if(priorRefundEvents.length){
+   await lockBuyerWalletForException(client,intent.customer_id,intent.wallet_currency||'USD');
+   await client.query("UPDATE marketplace_alt_payment_intents SET status='manual_review',transaction_reference=COALESCE(transaction_reference,$2),updated_at=now() WHERE id=$1",[intent.id,orderId]);
+   let walletHoldCreated=false;
+   for(const priorEvent of priorRefundEvents){
+    await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,'lemon_squeezy',$2,$3,'lemon_squeezy_webhook','pending') ON CONFLICT(provider,external_event_id) DO NOTHING",[intent.id,priorEvent.external_event_id,priorEvent.payload_hash]);
+    const holdInsert=await client.query("INSERT INTO marketplace_wallet_payment_holds(customer_id,payment_intent_id,provider,external_event_id,currency,amount_minor,reason,status) VALUES($1,$2,'lemon_squeezy',$3,$4,$5,$6,'active') ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[intent.customer_id,intent.id,priorEvent.external_event_id,intent.wallet_currency||'USD',intent.amount_minor,priorEvent.event_type]);
+    walletHoldCreated=walletHoldCreated||Boolean(holdInsert.rowCount);
+   }
+   await client.query('COMMIT');return {accepted:true,processing:'manual_review',reason:'prior_refund_or_dispute_exception',walletHoldCreated};
+  }
   const prior=(await client.query("SELECT payment_intent_id,payload_hash FROM marketplace_alt_payment_events WHERE provider='lemon_squeezy' AND external_event_id=$1 FOR UPDATE",[orderId])).rows[0];
   if(prior){
    if(String(prior.payment_intent_id)!==String(intent.id)||prior.payload_hash!==hash){await client.query('ROLLBACK');return reply.code(409).send({error:'Lemon Squeezy order identity was reused with a different payment intent or payload'});}
