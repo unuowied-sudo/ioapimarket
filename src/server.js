@@ -482,6 +482,7 @@ app.get('/api/v1/admin/wallet-payments',async(req,reply)=>{
 });
 app.post('/api/v1/admin/wallet-payments/:id/confirm',{schema:{body:{type:'object',additionalProperties:false,required:['bankStatementReference','payerApprovalReference'],properties:{bankStatementReference:{type:'string',minLength:3,maxLength:200},payerApprovalReference:{type:'string',minLength:3,maxLength:200},note:{type:'string',maxLength:500}}}}},async(req,reply)=>{
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin confirmation required'});
+ if(process.env.PAYONEER_RECEIVING_ACCOUNT_ENABLED!=='true')return reply.code(503).send({error:'Payoneer receiving-account credits are disabled pending provider eligibility confirmation'});
  const client=await pool.connect();
  try{
   await client.query('BEGIN');
