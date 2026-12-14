@@ -34,6 +34,8 @@ import { processDueMarketplaceRefunds } from './marketplace/refunds.js';
 import { verifyLemonSqueezyWebhook, providerWebhookPayloadHash, settlementEventIdentity } from './integrations/settlement-webhooks.js';
 import { createLemonSqueezyCheckout, validateLemonSqueezyWalletOrder } from './integrations/lemon-squeezy.js';
 import { lockBuyerWalletForException, lockBuyerWalletForSpending } from './marketplace/wallet-holds.js';
+import { normalizeExternalReference } from './marketplace/provider-references.js';
+import { verifyPayPalPayoutBatch } from './marketplace/provider-payouts.js';
 const OFFICIAL_USDT_BEP20_CONTRACT='0x55d398326f99059ff775485246999027b3197955';
 const OFFICIAL_USDC_SOLANA_MINT='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const SOLANA_ADDRESS_PATTERN=/^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -363,15 +365,17 @@ app.get('/api/v1/customers/wallet/payment-methods',async(req,reply)=>{
   {id:'usdt_trc20',label:'USDT (TRC-20)',currency:'USD',network:'TRON',enabled:Boolean(tronAddressHex(process.env.USDT_TRC20_DEPOSIT_ADDRESS)&&/^https:\/\//i.test(process.env.TRON_SOLIDITY_API_URL||'')),settlement:'on_chain'},
   {id:'usdt_bep20',label:'USDT (BEP-20)',currency:'USD',network:'BSC',enabled:Boolean(/^0x[0-9a-f]{40}$/i.test(process.env.USDT_BEP20_DEPOSIT_ADDRESS||'')&&/^https:\/\//i.test(process.env.USDT_BEP20_RPC_URL||'')&&String(process.env.USDT_BEP20_CONTRACT_ADDRESS||'').toLowerCase()===OFFICIAL_USDT_BEP20_CONTRACT&&Number.parseInt(process.env.USDT_BEP20_DECIMALS||'18',10)===18),settlement:'on_chain'},
   {id:'usdc_solana',label:'USDC (Solana)',currency:'USD',network:'Solana',enabled:Boolean(SOLANA_ADDRESS_PATTERN.test(process.env.USDC_SOLANA_DEPOSIT_ADDRESS||'')&&/^https:\/\//i.test(process.env.USDC_SOLANA_RPC_URL||'')&&process.env.USDC_SOLANA_MINT_ADDRESS===OFFICIAL_USDC_SOLANA_MINT&&Number.parseInt(process.env.USDC_SOLANA_DECIMALS||'6',10)===6),settlement:'on_chain'},
+  {id:'payoneer_transfer',label:'Payoneer (approved payers)',currency:'IDR',enabled:process.env.PAYONEER_RECEIVING_ACCOUNT_ENABLED==='true'&&Boolean(process.env.PAYONEER_RECEIVING_BANK_NAME&&process.env.PAYONEER_RECEIVING_BANK_CODE&&process.env.PAYONEER_RECEIVING_ACCOUNT_NAME&&process.env.PAYONEER_RECEIVING_ACCOUNT_NUMBER),settlement:'manual_bank_review'},
  ]};
 });
-app.post('/api/v1/customers/wallet/alternative-topups',{schema:{body:{type:'object',additionalProperties:false,required:['paymentMethod','amountMinor'],properties:{paymentMethod:{type:'string',enum:['paypal','lemon_squeezy','usdt_trc20','usdt_bep20','usdc_solana']},amountMinor:{type:'integer',minimum:1000,maximum:1000000000}}}}},async(req,reply)=>{
+app.post('/api/v1/customers/wallet/alternative-topups',{schema:{body:{type:'object',additionalProperties:false,required:['paymentMethod','amountMinor'],properties:{paymentMethod:{type:'string',enum:['paypal','lemon_squeezy','usdt_trc20','usdt_bep20','usdc_solana','payoneer_transfer']},amountMinor:{type:'integer',minimum:1000,maximum:1000000000}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  const customer=await getMarketplaceCustomer(req);if(!customer)return reply.code(401).send({error:'Customer authentication required'});
  const method=req.body.paymentMethod,amount=req.body.amountMinor;
- const walletCurrency='USD',assetCode=(method==='usdt_trc20'||method==='usdt_bep20')?'USDT':method==='usdc_solana'?'USDC':'USD';
- if(amount<1000)return reply.code(400).send({error:'Minimum PayPal or stablecoin top-up is USD 10.00'});
- const now=new Date(),expires=new Date(now.getTime()+30*60*1000),reference='alt-'+randomUUID();
+ const isPayoneer=method==='payoneer_transfer',walletCurrency=isPayoneer?'IDR':'USD',assetCode=(method==='usdt_trc20'||method==='usdt_bep20')?'USDT':method==='usdc_solana'?'USDC':isPayoneer?'IDR':'USD';
+ if(isPayoneer&&amount<10000)return reply.code(400).send({error:'Payoneer transfer minimum is IDR 10,000'});
+ if(!isPayoneer&&amount<1000)return reply.code(400).send({error:'Minimum PayPal or stablecoin top-up is USD 10.00'});
+ const now=new Date(),expires=new Date(now.getTime()+(isPayoneer?24*60*60*1000:30*60*1000)),reference='alt-'+randomUUID();
  let config={};
  if(method==='paypal'&&(!process.env.PAYPAL_CLIENT_ID||!process.env.PAYPAL_CLIENT_SECRET))return reply.code(503).send({error:'PayPal is not configured'});
  if(method==='lemon_squeezy'&&(!process.env.LEMON_SQUEEZY_API_KEY||!process.env.LEMON_SQUEEZY_STORE_ID||!process.env.LEMON_SQUEEZY_VARIANT_ID||String(process.env.LEMON_SQUEEZY_WEBHOOK_SECRET||'').length<16))return reply.code(503).send({error:'Lemon Squeezy API, store, variant and webhook secrets must be configured'});
@@ -387,8 +391,9 @@ app.post('/api/v1/customers/wallet/alternative-topups',{schema:{body:{type:'obje
   if(!SOLANA_ADDRESS_PATTERN.test(process.env.USDC_SOLANA_DEPOSIT_ADDRESS||'')||!/^https:\/\//i.test(process.env.USDC_SOLANA_RPC_URL||'')||process.env.USDC_SOLANA_MINT_ADDRESS!==OFFICIAL_USDC_SOLANA_MINT||Number.parseInt(process.env.USDC_SOLANA_DECIMALS||'6',10)!==6)return reply.code(503).send({error:'USDC Solana requires a valid mainnet wallet, HTTPS RPC, official Circle mint and 6 decimals'});
   config={address:process.env.USDC_SOLANA_DEPOSIT_ADDRESS,mint:OFFICIAL_USDC_SOLANA_MINT,network:'Solana'};
  }
+ if(isPayoneer&&(process.env.PAYONEER_RECEIVING_ACCOUNT_ENABLED!=='true'||!process.env.PAYONEER_RECEIVING_BANK_NAME||!process.env.PAYONEER_RECEIVING_BANK_CODE||!process.env.PAYONEER_RECEIVING_ACCOUNT_NAME||!process.env.PAYONEER_RECEIVING_ACCOUNT_NUMBER))return reply.code(503).send({error:'Payoneer IDR receiving account is not approved and configured for this payer flow'});
  const {rows}=await pool.query("INSERT INTO marketplace_alt_payment_intents(customer_id,payment_method,wallet_currency,amount_minor,asset_code,asset_amount,provider_reference,status,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,payment_method,wallet_currency,amount_minor,asset_code,asset_amount,status,expires_at",
- [customer.id,method,walletCurrency,amount,assetCode,(amount/100).toFixed(2),reference,method==='paypal'?'pending':'awaiting_payment',expires]);
+ [customer.id,method,walletCurrency,amount,assetCode,isPayoneer?String(amount):(amount/100).toFixed(2),reference,method==='paypal'?'pending':'awaiting_payment',expires]);
  const intent=rows[0];
  if(method==='lemon_squeezy'){
   try{
@@ -413,6 +418,7 @@ app.post('/api/v1/customers/wallet/alternative-topups',{schema:{body:{type:'obje
    [unique.display,unique.units,config.address,config.network,method==='usdc_solana'?config.mint:config.contract,JSON.stringify({decimals}),intent.id]);
   return reply.code(201).send({...intent,assetAmount:unique.display,depositAddress:config.address,network:config.network,tokenContractOrMint:method==='usdc_solana'?config.mint:config.contract,instructions:'Send the exact token amount and network shown. Submit the transaction hash after sending. Do not send assets on another network. The fractional payment identifier is not credited; only the displayed USD amount is added to your wallet.'});
  }
+ if(isPayoneer)return reply.code(201).send({...intent,reference,bankTransfer:{bankName:process.env.PAYONEER_RECEIVING_BANK_NAME,bankCode:process.env.PAYONEER_RECEIVING_BANK_CODE,accountName:process.env.PAYONEER_RECEIVING_ACCOUNT_NAME,accountNumber:process.env.PAYONEER_RECEIVING_ACCOUNT_NUMBER},instructions:'Only Payoneer-approved payers may send to this receiving account. Send the exact IDR amount and include the reference in the transfer note. Payment is credited only after an independent admin confirms payer eligibility and the exact bank-statement amount/reference.'});
  return reply.code(400).send({error:'Unsupported payment method'});
 });
 app.post('/api/v1/customers/wallet/alternative-topups/tx',{schema:{body:{type:'object',additionalProperties:false,required:['intentId','transactionReference'],properties:{intentId:{type:'string',format:'uuid'},transactionReference:{type:'string',minLength:32,maxLength:120}}}}},async(req,reply)=>{
