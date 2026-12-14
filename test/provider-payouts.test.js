@@ -164,3 +164,9 @@ test('Wise business payout matches the legal recipient name, not an unrelated ul
  const result=await verifyWiseTransfer({transferId:'12345',amountMinor:250000,bankCode:'BCA',accountName:'PT EXAMPLE INDONESIA',accountNumber:'1234567890',fetchImpl,env:wiseEnv});
  assert.equal(result.verified,true);
 });
+
+test('Wise payout rejects a transfer or recipient from another Wise business profile',async()=>{
+ const fetchImpl=async url=>new Response(JSON.stringify(url.includes('/transfers/')?{...wiseTransfer,business:7654322}:{...wiseRecipient,profileId:7654322}),{status:200});
+ const result=await verifyWiseTransfer({transferId:'12345',amountMinor:250000,bankCode:'BCA',accountName:'PT EXAMPLE INDONESIA',accountNumber:'1234567890',fetchImpl,env:wiseEnv});
+ assert.deepEqual(result,{verified:false,reason:'transfer_business_profile_mismatch'});
+});
