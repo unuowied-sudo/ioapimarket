@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 const server=await readFile(new URL('../src/server.js',import.meta.url),'utf8');
+const walletLocks=await readFile(new URL('../src/marketplace/wallet-holds.js',import.meta.url),'utf8');
 const app=await readFile(new URL('../public/app.js',import.meta.url),'utf8');
 const html=await readFile(new URL('../public/index.html',import.meta.url),'utf8');
 const holdMigration=await readFile(new URL('../sql/migrations/050_wallet_payment_exception_holds.sql',import.meta.url),'utf8');
@@ -34,20 +35,22 @@ test('signed Lemon Squeezy refund/dispute events are store and mode scoped and c
  assert.match(route,/timingSafeEqual/);
 });
 
-test('wallet purchases and paid MCP calls check active holds under the same customer/currency lock before balance reads',()=>{
+test('wallet purchases and paid MCP calls use the shared hold lock before balance reads',()=>{
  const purchaseStart=server.indexOf("app.post('/api/v1/customers/orders'");
  const purchaseEnd=server.indexOf("app.post('/api/v1/customers/api-keys'",purchaseStart);
  const purchase=server.slice(purchaseStart,purchaseEnd);
- const purchaseLock=purchase.indexOf(`pg_advisory_xact_lock(hashtext($1),hashtext($2))",[customer.id,pricing.currency]`);
- const purchaseHold=purchase.indexOf("FROM marketplace_wallet_payment_holds");
+ const purchaseHold=purchase.indexOf("lockBuyerWalletForSpending(client,customer.id,pricing.currency)");
  const purchaseBalance=purchase.indexOf("getBillingBalance");
- assert.ok(purchaseLock>=0&&purchaseHold>purchaseLock&&purchaseBalance>purchaseHold);
+ assert.ok(purchaseHold>=0&&purchaseBalance>purchaseHold);
  const mcpStart=server.indexOf("app.post('/mcp/v1'");
  const mcp=server.slice(mcpStart);
- const mcpLock=mcp.indexOf("pg_advisory_xact_lock(hashtext($1),hashtext($2))',[key.customer_id,currency]");
- const mcpHold=mcp.indexOf("FROM marketplace_wallet_payment_holds");
+ const mcpHold=mcp.indexOf("lockBuyerWalletForSpending(reservation,key.customer_id,currency)");
  const mcpBalance=mcp.indexOf("getBillingBalance(reservation");
- assert.ok(mcpLock>=0&&mcpHold>mcpLock&&mcpBalance>mcpHold);
+ assert.ok(mcpHold>=0&&mcpBalance>mcpHold);
+ const webhook=server.slice(server.indexOf("app.post('/api/v1/integrations/lemon-squeezy/buyer-webhook'"),server.indexOf("app.post('/api/v1/integrations/settlements/lemon-squeezy/webhook'"));
+ assert.match(webhook,/lockBuyerWalletForException\(client,linkedIntent\.customer_id/);
+ assert.match(walletLocks,/pg_advisory_xact_lock\(hashtext\(\$1\),hashtext\(\$2\)\)/);
+ assert.match(walletLocks,/status='active'[\s\S]*FOR UPDATE/);
 });
 
 test('admin hold and unlinked exception endpoints enforce admin role and durable audit evidence',()=>{
