@@ -48,5 +48,5 @@ test('Buyer UI persists the Polar idempotency key, handles reconciliation-pendin
  assert.match(buyer,/Idempotency-Key/);
  assert.match(buyer,/result\.reconciliationRequired/);
  assert.match(buyer,/url\.hostname==='polar\.sh'\|\|url\.hostname\.endsWith\('\.polar\.sh'\)/);
- assert.match(buyer,/new Idempotency-Key/);
+ assert.match(buyer,/new Idempotency-Key/);\n assert.match(buyer,/\['polar','paypal','lemon_squeezy'\]\.includes\(item\.payment_method\)/);
 });
