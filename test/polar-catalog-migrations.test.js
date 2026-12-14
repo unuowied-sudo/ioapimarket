@@ -50,3 +50,17 @@ test('Polar catalog activation approval and lifecycle timestamps cannot be rewri
  assert.match(guardMigration,/activation requires an approving admin, timestamp and reviewed visibility/);
  assert.match(guardMigration,/Polar catalog versions are immutable and cannot be deleted/);
 });
+
+
+test('Polar catalog marketplace mapping pins listing and plan and verifies matching USD per-skill terms',async()=>{
+ const mapping=await readFile(new URL('../sql/migrations/065_polar_catalog_marketplace_plan_mapping.sql',import.meta.url),'utf8');
+ assert.match(mapping,/ADD COLUMN listing_id uuid NULL REFERENCES api_listings/);
+ assert.match(mapping,/ADD COLUMN plan_id uuid NULL REFERENCES api_listing_plans/);
+ assert.match(mapping,/marketplace_polar_catalog_listing_plan_pair_check/);
+ assert.match(mapping,/marketplace_polar_catalog_one_active_plan_idx/);
+ assert.match(mapping,/plan\.listing_id IS DISTINCT FROM NEW\.listing_id/);
+ assert.match(mapping,/plan\.charge_model<>'per_skill'/);
+ assert.match(mapping,/plan\.currency<>'USD'/);
+ assert.match(mapping,/plan\.price_minor IS DISTINCT FROM NEW\.price_amount_minor/);
+ assert.match(mapping,/NEW\.listing_id,NEW\.plan_id/);
+});
