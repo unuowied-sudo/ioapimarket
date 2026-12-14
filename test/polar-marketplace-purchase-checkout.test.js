@@ -52,6 +52,8 @@ test('Checkout creation persists an intent before contacting Polar and uncertain
 test('Polar webhook recovers direct checkout and verifies the authoritative paid order against the locked purchase snapshot',()=>{
  assert.match(webhook,/FROM marketplace_polar_purchase_intents WHERE id=\$1/);
  assert.match(webhook,/provider_checkout_id/);
+ assert.match(webhook,/data\.checkout_id/);
+ assert.match(webhook,/checkout_id_recovered_from_order:true/);
  assert.match(webhook,/fetchPolarOrder\(/);
  assert.match(webhook,/verifyPolarPaidOrder\(/);
  assert.match(webhook,/FOR UPDATE/);
