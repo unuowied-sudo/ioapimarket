@@ -109,6 +109,37 @@ export async function fetchPolarOrder({accessToken,orderId,apiBaseUrl='https://a
  return order;
 }
 
+export async function fetchPolarProduct({accessToken,productId,apiBaseUrl='https://api.polar.sh',fetchImpl=fetch}) {
+ if(typeof accessToken!=='string'||accessToken.length<20)throw new Error('Polar access token is not configured');
+ if(typeof productId!=='string'||!UUID_ANY.test(productId))throw new Error('A valid Polar product UUID is required');
+ let base;try{base=new URL(apiBaseUrl);}catch{throw new Error('Polar API base URL is invalid');}
+ if(base.protocol!=='https:'||base.hostname!=='api.polar.sh'||base.pathname!=='/'||base.search||base.hash)throw new Error('Polar API base URL must be the official production API origin');
+ const response=await fetchImpl('https://api.polar.sh/v1/products/'+encodeURIComponent(productId),{
+  method:'GET',
+  headers:{authorization:'Bearer '+accessToken,accept:'application/json'},
+  redirect:'error',
+  signal:AbortSignal.timeout(12000)
+ });
+ if(!response.ok){const error=new Error('Polar product lookup failed with HTTP '+response.status);error.providerStatus=response.status;throw error;}
+ const product=await response.json();
+ if(!product||typeof product!=='object'||Array.isArray(product)||product.id!==productId)throw new Error('Polar product lookup returned a mismatched product');
+ return product;
+}
+
+export function verifyPolarRecurringProduct(product,{productId,interval}) {
+ if(!product||typeof product!=='object'||Array.isArray(product)||!UUID_ANY.test(String(productId||'')))return false;
+ const customUsdPrice=Array.isArray(product.prices)&&product.prices.some(price=>
+  price&&price.amount_type==='custom'&&price.is_archived!==true&&(!price.price_currency||String(price.price_currency).toLowerCase()==='usd')
+ );
+ return product.id===productId
+  &&product.is_recurring===true
+  &&product.is_archived!==true
+  &&['public','private'].includes(product.visibility)
+  &&product.recurring_interval===interval
+  &&Number(product.recurring_interval_count||1)===1
+  &&customUsdPrice;
+}
+
 export function verifyPolarPaidOrder(order,{orderId,intentId,customerId,productId,checkoutId,amountMinor,minimumAmountMinor=1000,expectedRecurringInterval=null}) {
  if(!order||typeof order!=='object'||Array.isArray(order))return false;
  if(!UUID_ANY.test(String(orderId||''))||!UUID.test(String(intentId||''))||!UUID_ANY.test(String(customerId||''))||!UUID_ANY.test(String(productId||''))||!UUID_ANY.test(String(checkoutId||'')))return false;
