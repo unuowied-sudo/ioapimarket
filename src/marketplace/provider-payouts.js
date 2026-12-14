@@ -37,8 +37,8 @@ export async function verifyPayPalPayoutBatch({batchId,receiver,amountMinor,curr
  });
  if(matches.length!==1)return {verified:false,reason:matches.length?'ambiguous_batch_item':'matching_batch_item_not_found'};
  const item=matches[0];
- if(item.transaction_status!=='SUCCESS'||typeof item.transaction_id!=='string'||!item.transaction_id)return {verified:false,reason:'payout_item_not_successful',itemStatus:item.transaction_status||'unknown'};
- return {verified:true,batchId,payoutItemId:item.payout_item_id||null,transactionId:item.transaction_id,amountMinor,currency,receiver:receiver.toLowerCase()};
+ if(item.transaction_status!=='SUCCESS'||typeof item.payout_item_id!=='string'||!item.payout_item_id)return {verified:false,reason:'payout_item_not_successful',itemStatus:item.transaction_status||'unknown'};
+ return {verified:true,batchId,payoutItemId:item.payout_item_id,transactionId:typeof item.transaction_id==='string'?item.transaction_id:null,amountMinor,currency,receiver:receiver.toLowerCase()};
 }
 
 function wiseApiBase(env=process.env){
