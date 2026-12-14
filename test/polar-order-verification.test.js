@@ -33,3 +33,10 @@ test('Polar paid-order verification binds paid status, exact base amount, produc
  ])assert.equal(verifyPolarPaidOrder({...paidOrder,...patch},expected),false);
  assert.equal(verifyPolarPaidOrder(paidOrder,{...expected,amountMinor:0}),false);
 });
+
+test('Polar subscription order verification binds the monthly or annual recurring interval',()=>{
+ const monthly={...paidOrder,subscription:{recurring_interval:'month',recurring_interval_count:1}};
+ assert.equal(verifyPolarPaidOrder(monthly,{...expected,expectedRecurringInterval:'month'}),true);
+ assert.equal(verifyPolarPaidOrder(monthly,{...expected,expectedRecurringInterval:'year'}),false);
+ assert.equal(verifyPolarPaidOrder({...monthly,subscription:{recurring_interval:'month',recurring_interval_count:12}},{...expected,expectedRecurringInterval:'month'}),false);
+});
