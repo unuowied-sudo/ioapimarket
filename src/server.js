@@ -2156,7 +2156,7 @@ app.post('/api/v1/admin/payouts/:id/reconcile',{schema:{body:{type:'object',addi
    if(!profile||profile.verification_status!=='verified')return reply.code(409).send({error:'Seller identity must remain verified during reconciliation'});
   }else return reply.code(409).send({error:'Unsupported payout beneficiary type'});
   if(snapshot.destination_kind==='paypal'&&snapshot.provider==='paypal_business'){
-   if(snapshot.currency!=='USD'||snapshot.payout_currency!=='USD'||snapshot.ownership_proof_method!=='manual_paypal_review'||!snapshot.ownership_proof_verified_at||!req.body.providerReference)return reply.code(409).send({error:'Verified PayPal destination and payout batch reference are required'});
+   if(snapshot.currency!=='USD'||snapshot.payout_currency!=='USD'||snapshot.destination_asset||snapshot.destination_network||snapshot.payout_asset||snapshot.payout_network||snapshot.ownership_proof_method!=='manual_paypal_review'||!snapshot.ownership_proof_verified_at||!req.body.providerReference)return reply.code(409).send({error:'Verified PayPal destination and payout batch reference are required'});
    let receiver;try{receiver=decryptPayoutIdentifier(snapshot.payout_identifier_ciphertext);}catch{return reply.code(503).send({error:'PayPal destination cannot be decrypted'});}
    try{
     const checked=await verifyPayPalPayoutBatch({batchId:req.body.providerReference,senderItemId:snapshot.id,receiver,amountMinor:Number(snapshot.amount_minor),currency:snapshot.currency});
@@ -2170,10 +2170,10 @@ app.post('/api/v1/admin/payouts/:id/reconcile',{schema:{body:{type:'object',addi
    if(!checked.ok)return reply.code(checked.status).send({error:checked.error,reason:checked.reason});
    preverifiedCrypto=checked;verifiedTxHash=checked.transactionHash;settlementReference=checked.transactionHash;
   }else if(snapshot.destination_kind==='bank'&&snapshot.currency==='IDR'&&snapshot.provider==='bank_transfer'){
-   if(!req.body.providerReference)return reply.code(400).send({error:'Independent bank transfer reference is required'});
+   if(snapshot.payout_currency!=='IDR'||snapshot.destination_asset||snapshot.destination_network||snapshot.payout_asset||snapshot.payout_network||!req.body.providerReference)return reply.code(400).send({error:'IDR bank payout rail and independent bank transfer reference are required'});
    try{settlementReference=normalizeExternalReference(req.body.providerReference);}catch{return reply.code(400).send({error:'Invalid bank transfer reference'});}
   }else if(snapshot.destination_kind==='payoneer'&&snapshot.beneficiary_type==='owner'&&snapshot.provider==='payoneer_business'){
-   if(process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true'||!getPayoneerMassPayoutConfig().enabled||snapshot.currency!=='USD'||snapshot.payout_currency!=='USD'||snapshot.ownership_proof_method!=='manual_payoneer_payee_review'||!snapshot.ownership_proof_verified_at||snapshot.payout_asset||snapshot.payout_network||!req.body.providerReference||!req.body.providerBatchReference)return reply.code(409).send({error:'Verified Payoneer payee, active Mass Payout access, per-payee item and batch references are required'});
+   if(process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true'||!getPayoneerMassPayoutConfig().enabled||snapshot.currency!=='USD'||snapshot.payout_currency!=='USD'||snapshot.destination_asset||snapshot.destination_network||snapshot.payout_asset||snapshot.payout_network||snapshot.ownership_proof_method!=='manual_payoneer_payee_review'||!snapshot.ownership_proof_verified_at||snapshot.payout_asset||snapshot.payout_network||!req.body.providerReference||!req.body.providerBatchReference)return reply.code(409).send({error:'Verified Payoneer payee, active Mass Payout access, per-payee item and batch references are required'});
    try{settlementReference=normalizeExternalReference(req.body.providerReference);providerBatchReference=normalizeExternalReference(req.body.providerBatchReference);}catch{return reply.code(400).send({error:'Invalid Payoneer payout item or batch reference'});}
    if(settlementReference===providerBatchReference)return reply.code(400).send({error:'Payoneer per-payee item reference must differ from the shared batch ID'});
   }else return reply.code(409).send({error:'Payout destination rail is not supported by the reconciliation verifier'});
