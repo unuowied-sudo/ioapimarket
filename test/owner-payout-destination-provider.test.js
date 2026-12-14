@@ -9,12 +9,13 @@ const adminJs = await readFile(new URL('../public/app.js', import.meta.url), 'ut
 const migration = await readFile(new URL('../sql/migrations/014_billing_wallet_owner_payout.sql', import.meta.url), 'utf8');
 const railIntegrityMigration = await readFile(new URL('../sql/migrations/036_owner_payout_rail_integrity.sql', import.meta.url), 'utf8');
 const payoutProviderMigration = await readFile(new URL('../sql/migrations/038_payout_provider_reference_integrity.sql', import.meta.url), 'utf8');
+const payoneerMigration = await readFile(new URL('../sql/migrations/053_replace_wise_with_payoneer.sql', import.meta.url), 'utf8');
 const start = server.indexOf("app.post('/api/v1/owner/payout-destinations'");
 const end = server.indexOf("app.get('/api/v1/owner/finance'", start);
 const route = server.slice(start, end);
 
 test('Owner payout destination API supports bank, PayPal and exact crypto network rails', () => {
-  assert.match(route, /'bank_transfer','wise_business','paypal_business','usdt_trc20','usdt_bep20','usdc_solana'/);
+  assert.match(route, /'bank_transfer','payoneer_business','paypal_business','usdt_trc20','usdt_bep20','usdc_solana'/);
   assert.match(route, /encryptBankAccount\(req\.body\.accountNumber\)/);
   assert.match(route, /bankAccountFingerprint\(req\.body\.accountNumber\)/);
   assert.match(route, /encryptPayoutIdentifier\(value\)/);
@@ -43,17 +44,17 @@ test('Owner finance and admin payout queue return the payout rail without exposi
   assert.doesNotMatch(ownerFinanceRoute, /account_number_ciphertext/);
   assert.doesNotMatch(adminQueueRoute, /account_number_ciphertext/);
 });
-test('Owner UI exposes Wise Business as a manual payout rail and submits the selected provider', () => {
+test('Owner UI exposes Payoneer Business as a manual payout rail and submits the selected provider', () => {
   assert.match(ownerHtml, /id="payout-provider"/);
-  assert.match(ownerHtml, /value="wise_business">Wise Business/);
-  assert.match(ownerHtml, /Wise Business uses a manual transfer to the registered Indonesian bank account/);
+  assert.match(ownerHtml, /value="payoneer_business">Payoneer Business/);
+  assert.match(ownerHtml, /Payoneer Business uses a manual transfer to the registered Indonesian bank account/);
   assert.match(ownerJs, /provider:\$\('payout-provider'\)\.value/);
   assert.match(ownerJs, /x\.provider\.replaceAll\('_',' '\)/);
 });
 
-test('Admin review identifies the payout rail and Wise Business is an allowed stored destination provider', () => {
+test('Admin review identifies the payout rail and Payoneer Business is an allowed stored destination provider', () => {
   assert.match(adminJs, /esc\(item\.payout_provider\|\|'bank_transfer'\)/);
-  assert.match(migration, /provider text NOT NULL CHECK\(provider IN \('bank_transfer','wise_business'\)\)/);
+  assert.match(migration, /provider text NOT NULL CHECK\(provider IN \('bank_transfer','payoneer_business'\)\)/);
 });
 
 test('Owner payout rail schema prevents cross-network asset mismatches and plaintext destination exposure', () => {
@@ -110,7 +111,7 @@ test('Owner payout UI offers only verified IDR bank rails and safely labels othe
  assert.match(ownerJs,/function isOwnerPayoutEligible\(x\)/);
  assert.match(ownerJs,/x\.destination_kind==='bank'/);
  assert.match(ownerJs,/x\.payout_currency==='IDR'/);
- assert.match(ownerJs,/\['bank_transfer','wise_business'\]\.includes\(x\.provider\)/);
+ assert.match(ownerJs,/\['bank_transfer','payoneer_business'\]\.includes\(x\.provider\)/);
  assert.match(ownerJs,/function payoutDestinationLabel\(x\)/);
  assert.match(ownerJs,/x\.payout_identifier_masked/);
  assert.match(ownerHtml,/Bank payouts use IDR/);
