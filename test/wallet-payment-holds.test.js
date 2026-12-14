@@ -38,12 +38,9 @@ test('admin can release a hold only with UUID, reference, note and audit event',
  assert.match(route,/status='released'/);
 });
 
-test('admin UI loads Wise review and Buyer wallet hold resolution panels',()=>{
- assert.match(html,/id="wallet-payment-review-card"/);
+test('admin UI loads Buyer wallet hold resolution panel without retired Wise review UI',()=>{
  assert.match(html,/id="wallet-hold-review-card"/);
- assert.match(app,/loadWalletPaymentQueue/);
  assert.match(app,/loadWalletPaymentHolds/);
- assert.match(app,/data-wallet-payment-confirm/);
  assert.match(app,/data-wallet-hold-release/);
 });
 
