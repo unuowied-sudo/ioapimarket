@@ -14,6 +14,8 @@ test('Polar catalog publication requires explicit admin confirmation and a locke
  assert.match(route,/req\.user\.role!=='admin'/);
  assert.match(route,/pg_advisory_xact_lock/);
  assert.match(route,/FOR UPDATE/);
+ assert.match(route,/catalog\.status==='active'&&catalog\.visibility==='public'/);
+ assert.match(route,/alreadyPublished:true/);
  assert.match(route,/catalog\.status!=='draft'\|\|catalog\.visibility!=='draft'/);
  assert.match(route,/status='active',visibility='public',activated_by=\$1/);
  assert.match(route,/billing\.polar_catalog_published/);
