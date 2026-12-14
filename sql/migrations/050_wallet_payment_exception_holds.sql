@@ -1,5 +1,12 @@
 -- Freeze Buyer wallet spending after signed Lemon Squeezy refund/dispute exceptions.
 -- A hold is an operational control; it does not fabricate a ledger reversal.
+-- Preserve the related order identity even when a refund/dispute webhook arrives before order_created.
+ALTER TABLE marketplace_provider_webhook_events
+ ADD COLUMN IF NOT EXISTS related_order_id text;
+CREATE INDEX IF NOT EXISTS marketplace_provider_webhook_related_order_idx
+ ON marketplace_provider_webhook_events(provider,related_order_id,event_type)
+ WHERE related_order_id IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS marketplace_wallet_payment_holds (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  customer_id uuid NOT NULL REFERENCES marketplace_customers(id) ON DELETE RESTRICT,
