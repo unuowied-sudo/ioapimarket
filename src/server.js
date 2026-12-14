@@ -37,7 +37,7 @@ import { lockBuyerWalletForException, lockBuyerWalletForSpending } from './marke
 import { normalizeExternalReference } from './marketplace/provider-references.js';
 import { verifyPayPalPayoutBatch } from './marketplace/provider-payouts.js';
 import { getPayoneerMassPayoutConfig } from './integrations/payoneer.js';
-import { createPolarCheckout, fetchPolarOrder, verifyPolarPaidOrder, verifyPolarWebhook, polarWebhookEventIdentity, polarWebhookPayloadHash } from './integrations/polar.js';
+import { createPolarCheckout, fetchPolarOrder, fetchPolarProduct, verifyPolarPaidOrder, verifyPolarRecurringProduct, verifyPolarWebhook, polarWebhookEventIdentity, polarWebhookPayloadHash } from './integrations/polar.js';
 const POLAR_UUID_PATTERN=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const OFFICIAL_USDT_BEP20_CONTRACT='0x55d398326f99059ff775485246999027b3197955';
 const OFFICIAL_USDC_SOLANA_MINT='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
@@ -296,6 +296,8 @@ app.post('/api/v1/customers/orders/polar-checkout',{schema:{body:{type:'object',
   await client.query('COMMIT');
  }catch(error){await client.query('ROLLBACK');req.log.error({err:error},'Polar marketplace purchase intent creation failed');return reply.code(500).send({error:'Could not prepare Polar marketplace checkout'});}finally{client.release();}
  try{
+  const polarProduct=await fetchPolarProduct({accessToken:process.env.POLAR_ACCESS_TOKEN,productId:polarProductId});
+  if(!verifyPolarRecurringProduct(polarProduct,{productId:polarProductId,interval:intent.billing_interval})){const error=new Error('Configured Polar product must be an active USD custom-price subscription with the exact monthly or annual interval.');error.code='POLAR_PRODUCT_CONFIGURATION';throw error;}
   const checkout=await createPolarCheckout({accessToken:process.env.POLAR_ACCESS_TOKEN,productId:polarProductId,amountMinor:Number(intent.amount_minor),minimumAmountMinor:1,intentId:intent.id,customerId:customer.id,email:customer.email,successUrl:new URL('/marketplace?polar_purchase=complete',publicUrl).toString(),returnUrl:new URL('/marketplace',publicUrl).toString()});
   const saved=await pool.query("UPDATE marketplace_polar_purchase_intents SET provider_checkout_id=$1,checkout_url=$2,updated_at=now() WHERE id=$3 AND status='pending' AND provider_checkout_id IS NULL RETURNING id,status,checkout_url",[checkout.checkoutId,checkout.checkoutUrl,intent.id]);
   if(saved.rowCount)return reply.code(201).send({id:intent.id,status:saved.rows[0].status,checkoutUrl:saved.rows[0].checkout_url});
@@ -304,7 +306,7 @@ app.post('/api/v1/customers/orders/polar-checkout',{schema:{body:{type:'object',
   return reply.code(202).send({id:intent.id,status:recovered?.status||'manual_review',checkoutPending:true,reconciliationRequired:true,message:'Polar checkout outcome is being reconciled. Do not create another checkout.'});
  }catch(error){
   const status=Number.isInteger(error.providerStatus)?error.providerStatus:null;
-  const definiteRejection=status!==null&&status>=400&&status<500&&![408,409,425,429].includes(status);
+  const definiteRejection=error.code==='POLAR_PRODUCT_CONFIGURATION'||(status!==null&&status>=400&&status<500&&![408,409,425,429].includes(status));
   const nextStatus=definiteRejection?'failed':'manual_review';
   await pool.query("UPDATE marketplace_polar_purchase_intents SET status=$1,metadata=COALESCE(metadata,'{}'::jsonb)||$2::jsonb,updated_at=now() WHERE id=$3 AND status='pending'",[nextStatus,JSON.stringify({checkout_creation_uncertain:!definiteRejection,checkout_error_code:status}),intent.id]);
   req.log.warn({err:error,intentId:intent.id},'Polar marketplace checkout creation failed or requires reconciliation');
