@@ -103,6 +103,9 @@ test('Wise payout uses provider API verification while ordinary bank transfers r
  assert.match(adminUi,/Bank transfer reference \(manual verification\)/);
  assert.match(adminUi,/Independent settlement evidence/);
  assert.match(server,/verifyWiseTransfer\(\{transferId:req\.body\.providerReference/);
+ assert.match(server,/payout\.destination_id!==preverifiedWise\.destinationId/);
+ assert.match(server,/preverifiedWise\.bankCode!==destination\.bank_code/);
+ assert.match(server,/payout\.destination_id!==preverifiedPaypal\.destinationId/);
 });
 
 test('PayPal payout rejects Venmo wallet items even when receiver and amount match',async()=>{
