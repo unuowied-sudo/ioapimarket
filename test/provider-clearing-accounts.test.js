@@ -34,6 +34,8 @@ test('provider clearing migration creates distinct accounts and moves historical
 
 test('all Buyer funding handlers select their own provider clearing identity',()=>{
  for(const provider of ['paypal','lemon_squeezy','payoneer_transfer'])assert.ok(server.includes("providerClearingOwnerRef('"+provider+"')"));
+ assert.ok(server.includes('providerClearingOwnerRef(payout.payout_provider)'));
+ assert.equal(providerClearingOwnerRef('payoneer_business'),providerClearingOwnerRef('payoneer_transfer'));
  assert.ok(server.includes('providerClearingOwnerRef(locked.payment_method)'));
  assert.ok(server.includes('providerClearingOwnerRef(payout.payout_provider)'));
 });
