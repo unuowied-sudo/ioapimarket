@@ -187,9 +187,9 @@ $('wallet-topup-form').addEventListener('submit',async e=>{
    if(url.protocol!=='https:'||!allowed)throw new Error('Provider returned an untrusted checkout URL.');
    location.assign(url.toString());return;
   }
-  if(method.id==='wise_transfer'){
+  if(method.id==='payoneer_transfer'){
    const bank=result.bankTransfer||{};
-   showTopupInstructions('<strong>Wise bank transfer instructions</strong><p>Bank: '+escapeHtml(bank.bankName||'—')+'<br>Account name: '+escapeHtml(bank.accountName||'—')+'<br>Account number: '+escapeHtml(bank.accountNumber||'—')+'</p><p>Transfer exactly '+money(amountMinor,'IDR')+' and include this reference: <code>'+escapeHtml(result.reference||'')+'</code>.</p><p class="muted small">Wallet credit is pending until an independent admin confirms the bank statement.</p>');
+   showTopupInstructions('<strong>Payoneer receiving-account transfer</strong><p>Bank: '+escapeHtml(bank.bankName||'—')+'<br>Bank code: '+escapeHtml(bank.bankCode||'—')+'<br>Account name: '+escapeHtml(bank.accountName||'—')+'<br>Account number: '+escapeHtml(bank.accountNumber||'—')+'</p><p>Transfer exactly '+money(amountMinor,'IDR')+' and include this reference: <code>'+escapeHtml(result.reference||'')+'</code>.</p><p class="muted small">Only send if Payoneer has approved your payer account for this receiving account. Wallet credit remains pending until an independent admin confirms payer eligibility and the exact bank-statement amount/reference.</p>');
   }else{
    showTopupInstructions('<strong>Send exact token amount</strong><p>Network: '+escapeHtml(result.network||'')+'<br>Asset amount: <code>'+escapeHtml(result.assetAmount||'')+' '+escapeHtml(result.assetCode||'')+'</code><br>Deposit address: <code>'+escapeHtml(result.depositAddress||'')+'</code></p><p class="muted small">'+escapeHtml(result.instructions||'')+'</p>',{transactionForm:true});
    $('wallet-tx-reference').placeholder=method.id==='usdc_solana'?'Solana transaction signature':'Blockchain transaction hash';
