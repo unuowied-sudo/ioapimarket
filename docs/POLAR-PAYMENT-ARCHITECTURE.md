@@ -46,6 +46,8 @@ The owner-level PayPal, USDT TRC-20, USDT BEP-20, USDC Solana, and eligible Payo
 Polar webhook verification uses the documented Standard Webhooks headers (`webhook-id`, `webhook-timestamp`, `webhook-signature`) and signs `<id>.<timestamp>.<raw body>` with HMAC-SHA256. The verifier checks both Polar's legacy full-secret UTF-8 key and the Standard Webhooks base64-decoded `whsec_` key where applicable, uses constant-time comparison, and rejects timestamps outside a five-minute window. Keep this contract aligned with Polar's official SDK because secret-generation formats have changed over time.
 
 The receiver must:
+- require a Buyer-scoped `Idempotency-Key` for Polar checkout creation; a retry must return the same checkout or a reconciliation-pending state, never create a second checkout blindly;
+- recover a lost checkout response from a signed `checkout.created` webhook only when intent, Buyer, product, amount, currency and Polar URL all match;
 
 - retain the exact raw request bytes;
 - verify the signature, timestamp tolerance, and delivery identifier using the documented Polar scheme;
