@@ -4,10 +4,10 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}
 const UUID_ANY=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function polarSigningKeys(secret) {
- if(typeof secret!=='string'||!secret.startsWith('whsec_')||secret.length<16) return [];
+ if(typeof secret!=='string'||!(/^(whsec_|polar_whs_)/.test(secret))||secret.length<16) return [];
  const keys=[Buffer.from(secret,'utf8')];
- const encoded=secret.slice(6);
- if(/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
+ const encoded=secret.startsWith('whsec_')?secret.slice(6):'';
+ if(encoded&&/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
   const decoded=Buffer.from(encoded,'base64');
   if(decoded.length>=16&&decoded.toString('base64').replace(/=+$/,'')===encoded.replace(/=+$/,''))keys.push(decoded);
  }
