@@ -79,8 +79,8 @@ test('admin hold and unlinked exception endpoints enforce admin role and durable
  const settleStart=server.indexOf("app.post('/api/v1/integrations/settlements/lemon-squeezy/webhook'");
  assert.ok(listStart>=0&&resolveStart>listStart&&releaseStart>resolveStart&&settleStart>releaseStart);
  const routes=server.slice(listStart,settleStart);
- assert.equal((routes.match(/req\\.user\\.role!=='admin'/g)||[]).length,4);
- assert.match(routes,/app\\.post\\('\\/api\\/v1\\/admin\\/polar\\/catalog\\/:catalogKey\\/:version\\/publish'/);
+ assert.equal((routes.match(/req\.user\.role!=='admin'/g)||[]).length,4);
+ assert.match(routes,/app\.post\('\/api\/v1\/admin\/polar\/catalog\/:catalogKey\/:version\/publish'/);
  assert.match(routes,/billing\.wallet_payment_exception_resolved/);
  assert.match(routes,/billing\.wallet_payment_hold_released/);
  assert.match(routes,/FOR UPDATE/);
