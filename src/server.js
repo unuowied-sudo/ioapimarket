@@ -366,15 +366,16 @@ app.get('/api/v1/customers/wallet/payment-methods',async(req,reply)=>{
   {id:'usdt_trc20',label:'USDT (TRC-20)',currency:'USD',network:'TRON',enabled:Boolean(tronAddressHex(process.env.USDT_TRC20_DEPOSIT_ADDRESS)&&/^https:\/\//i.test(process.env.TRON_SOLIDITY_API_URL||'')),settlement:'on_chain'},
   {id:'usdt_bep20',label:'USDT (BEP-20)',currency:'USD',network:'BSC',enabled:Boolean(/^0x[0-9a-f]{40}$/i.test(process.env.USDT_BEP20_DEPOSIT_ADDRESS||'')&&/^https:\/\//i.test(process.env.USDT_BEP20_RPC_URL||'')&&String(process.env.USDT_BEP20_CONTRACT_ADDRESS||'').toLowerCase()===OFFICIAL_USDT_BEP20_CONTRACT&&Number.parseInt(process.env.USDT_BEP20_DECIMALS||'18',10)===18),settlement:'on_chain'},
   {id:'usdc_solana',label:'USDC (Solana)',currency:'USD',network:'Solana',enabled:Boolean(SOLANA_ADDRESS_PATTERN.test(process.env.USDC_SOLANA_DEPOSIT_ADDRESS||'')&&/^https:\/\//i.test(process.env.USDC_SOLANA_RPC_URL||'')&&process.env.USDC_SOLANA_MINT_ADDRESS===OFFICIAL_USDC_SOLANA_MINT&&Number.parseInt(process.env.USDC_SOLANA_DECIMALS||'6',10)===6),settlement:'on_chain'},
-  {id:'payoneer_transfer',label:'Payoneer (approved payers)',currency:'IDR',enabled:process.env.PAYONEER_RECEIVING_ACCOUNT_ENABLED==='true'&&Boolean(process.env.PAYONEER_RECEIVING_BANK_NAME&&process.env.PAYONEER_RECEIVING_BANK_CODE&&process.env.PAYONEER_RECEIVING_ACCOUNT_NAME&&process.env.PAYONEER_RECEIVING_ACCOUNT_NUMBER),settlement:'manual_bank_review'},
+  {id:'payoneer_transfer',label:'Payoneer (approved payers)',currency:process.env.PAYONEER_RECEIVING_CURRENCY==='IDR'?'IDR':'USD',enabled:process.env.PAYONEER_RECEIVING_ACCOUNT_ENABLED==='true'&&['USD','IDR'].includes(process.env.PAYONEER_RECEIVING_CURRENCY||'USD')&&Boolean(process.env.PAYONEER_RECEIVING_BANK_NAME&&process.env.PAYONEER_RECEIVING_BANK_CODE&&process.env.PAYONEER_RECEIVING_ACCOUNT_NAME&&process.env.PAYONEER_RECEIVING_ACCOUNT_NUMBER),settlement:'manual_bank_review'},
  ]};
 });
 app.post('/api/v1/customers/wallet/alternative-topups',{schema:{body:{type:'object',additionalProperties:false,required:['paymentMethod','amountMinor'],properties:{paymentMethod:{type:'string',enum:['paypal','lemon_squeezy','usdt_trc20','usdt_bep20','usdc_solana','payoneer_transfer']},amountMinor:{type:'integer',minimum:1000,maximum:1000000000}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  const customer=await getMarketplaceCustomer(req);if(!customer)return reply.code(401).send({error:'Customer authentication required'});
  const method=req.body.paymentMethod,amount=req.body.amountMinor;
- const isPayoneer=method==='payoneer_transfer',walletCurrency=isPayoneer?'IDR':'USD',assetCode=(method==='usdt_trc20'||method==='usdt_bep20')?'USDT':method==='usdc_solana'?'USDC':isPayoneer?'IDR':'USD';
- if(isPayoneer&&amount<10000)return reply.code(400).send({error:'Payoneer transfer minimum is IDR 10,000'});
+ const isPayoneer=method==='payoneer_transfer',payoneerCurrency=process.env.PAYONEER_RECEIVING_CURRENCY||'USD',walletCurrency=isPayoneer?payoneerCurrency:'USD',assetCode=(method==='usdt_trc20'||method==='usdt_bep20')?'USDT':method==='usdc_solana'?'USDC':walletCurrency;
+ if(isPayoneer&&!['USD','IDR'].includes(payoneerCurrency))return reply.code(503).send({error:'Payoneer receiving-account currency must be explicitly configured as USD or IDR'});
+ if(isPayoneer&&amount<(walletCurrency==='IDR'?10000:1000))return reply.code(400).send({error:walletCurrency==='IDR'?'Payoneer transfer minimum is IDR 10,000':'Payoneer transfer minimum is USD 10.00'});
  if(!isPayoneer&&amount<1000)return reply.code(400).send({error:'Minimum PayPal or stablecoin top-up is USD 10.00'});
  const now=new Date(),expires=new Date(now.getTime()+(isPayoneer?24*60*60*1000:30*60*1000)),reference='alt-'+randomUUID();
  let config={};
@@ -392,9 +393,9 @@ app.post('/api/v1/customers/wallet/alternative-topups',{schema:{body:{type:'obje
   if(!SOLANA_ADDRESS_PATTERN.test(process.env.USDC_SOLANA_DEPOSIT_ADDRESS||'')||!/^https:\/\//i.test(process.env.USDC_SOLANA_RPC_URL||'')||process.env.USDC_SOLANA_MINT_ADDRESS!==OFFICIAL_USDC_SOLANA_MINT||Number.parseInt(process.env.USDC_SOLANA_DECIMALS||'6',10)!==6)return reply.code(503).send({error:'USDC Solana requires a valid mainnet wallet, HTTPS RPC, official Circle mint and 6 decimals'});
   config={address:process.env.USDC_SOLANA_DEPOSIT_ADDRESS,mint:OFFICIAL_USDC_SOLANA_MINT,network:'Solana'};
  }
- if(isPayoneer&&(process.env.PAYONEER_RECEIVING_ACCOUNT_ENABLED!=='true'||!process.env.PAYONEER_RECEIVING_BANK_NAME||!process.env.PAYONEER_RECEIVING_BANK_CODE||!process.env.PAYONEER_RECEIVING_ACCOUNT_NAME||!process.env.PAYONEER_RECEIVING_ACCOUNT_NUMBER))return reply.code(503).send({error:'Payoneer IDR receiving account is not approved and configured for this payer flow'});
+ if(isPayoneer&&(process.env.PAYONEER_RECEIVING_ACCOUNT_ENABLED!=='true'||!['USD','IDR'].includes(payoneerCurrency)||!process.env.PAYONEER_RECEIVING_BANK_NAME||!process.env.PAYONEER_RECEIVING_BANK_CODE||!process.env.PAYONEER_RECEIVING_ACCOUNT_NAME||!process.env.PAYONEER_RECEIVING_ACCOUNT_NUMBER))return reply.code(503).send({error:'Payoneer IDR receiving account is not approved and configured for this payer flow'});
  const {rows}=await pool.query("INSERT INTO marketplace_alt_payment_intents(customer_id,payment_method,wallet_currency,amount_minor,asset_code,asset_amount,provider_reference,status,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,payment_method,wallet_currency,amount_minor,asset_code,asset_amount,status,expires_at",
- [customer.id,method,walletCurrency,amount,assetCode,isPayoneer?String(amount):(amount/100).toFixed(2),reference,method==='paypal'?'pending':'awaiting_payment',expires]);
+ [customer.id,method,walletCurrency,amount,assetCode,isPayoneer&&walletCurrency==='IDR'?String(amount):(amount/100).toFixed(2),reference,method==='paypal'?'pending':'awaiting_payment',expires]);
  const intent=rows[0];
  if(method==='lemon_squeezy'){
   try{
@@ -2224,8 +2225,8 @@ app.post('/api/v1/admin/wallet-payments/:id/confirm',{schema:{body:{type:'object
   await client.query("SELECT pg_advisory_xact_lock(hashtext('payoneer-bank-statement-reference'),hashtext($1))",[bankReference]);
   const reservedEvent=await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,'payoneer_transfer',$2,$3,'manual_bank_review','verified') ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING payment_intent_id",[intent.id,bankReference,createHash('sha256').update(bankReference).digest('hex')]);
   if(!reservedEvent.rowCount){await client.query('ROLLBACK');return reply.code(409).send({error:'Payoneer bank statement reference has already been used'});}
-  const walletId=await ensureBillingAccount(client,{type:'buyer_wallet',ownerRef:intent.customer_id,currency:'IDR',normalBalance:'credit'});
-  const clearingId=await ensureBillingAccount(client,{type:'psp_clearing',ownerRef:providerClearingOwnerRef('payoneer_transfer'),currency:'IDR',normalBalance:'debit'});
+  const walletId=await ensureBillingAccount(client,{type:'buyer_wallet',ownerRef:intent.customer_id,currency:intent.wallet_currency,normalBalance:'credit'});
+  const clearingId=await ensureBillingAccount(client,{type:'psp_clearing',ownerRef:providerClearingOwnerRef('payoneer_transfer'),currency:intent.wallet_currency,normalBalance:'debit'});
   await postBalancedTransaction(client,{idempotencyKey:'alt-wallet-topup:'+intent.id,source:'wallet_topup',description:'Payoneer bank transfer wallet top-up',metadata:{bankStatementReference:bankReference,payerApprovalReference,note},createdBy:req.user.id,postings:[{accountId:clearingId,debit:intent.amount_minor},{accountId:walletId,credit:intent.amount_minor}]});
   await client.query("UPDATE marketplace_alt_payment_intents SET status='paid',transaction_reference=$1,paid_at=now(),updated_at=now() WHERE id=$2",[bankReference,intent.id]);
   await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payoneer_transfer_confirmed','wallet_payment_intent',$2,$3::jsonb)",[req.user.id,intent.id,JSON.stringify({bankStatementReference:bankReference,payerApprovalReference,note})]);
