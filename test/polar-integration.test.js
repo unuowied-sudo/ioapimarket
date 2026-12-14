@@ -159,7 +159,7 @@ test('Polar catalog rejects unsafe or ambiguous pricing and public auto-publishi
  for(const patch of [
   {catalogKey:'bad key'}, {name:'x'}, {prices:[]}, {prices:[{amount_type:'fixed',price_amount:0}]},
   {prices:[{amount_type:'custom',price_currency:'usd'}]}, {prices:[{amount_type:'fixed',price_currency:'eur',price_amount:100}]},
-  {recurringInterval:'weekly'}, {recurringIntervalCount:0}, {visibility:'public'},
+  {recurringInterval:'weekly'}, {recurringIntervalCount:0}, {visibility:'public'}, {visibility:'private'},
   {metadata:{['x'.repeat(41)]:'bad'}}, {metadata:{x:{nested:true}}}
  ]) assert.throws(()=>buildPolarProductPayload({...catalogInput,...patch}));
 });
@@ -175,6 +175,7 @@ test('Polar product listing validates pagination and provider product records',a
  assert.equal(result.pagination.maxPage,1);
  await assert.rejects(()=>listPolarProducts({accessToken:'p'.repeat(32),page:0,fetchImpl:async()=>{throw new Error('must not call')}}),/pagination/);
  await assert.rejects(()=>listPolarProducts({accessToken:'p'.repeat(32),fetchImpl:async()=>({ok:true,json:async()=>({items:[{...product,id:'bad'}],pagination:{total_count:1,max_page:1}})})}),/invalid or duplicate/);
+ await assert.rejects(()=>listPolarProducts({accessToken:'p'.repeat(32),fetchImpl:async()=>({ok:true,json:async()=>({items:[product],pagination:{total_count:101,max_page:1}})})}),/pagination is inconsistent/);
 });
 
 test('Polar product creation is draft-only, binds catalog key, and refuses duplicate keys',async()=>{
