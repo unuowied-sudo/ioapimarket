@@ -50,7 +50,7 @@ test('an identical payout retry replays before rechecking mutable KYC status', (
 
 
 test('owner payout request locks its verified destination against concurrent disable or re-verification',()=>{
-  assert.match(route,/beneficiary_type='owner' AND beneficiary_id=\$2 AND destination_kind='bank' AND payout_currency='IDR' AND provider IN \('bank_transfer','payoneer_business'\) AND status='verified' FOR UPDATE/);
+  assert.match(route,/beneficiary_type='owner' AND beneficiary_id=\$2 AND destination_kind='bank' AND payout_currency='IDR' AND provider='bank_transfer' AND status='verified' FOR UPDATE/);
 });
 
 test('IDR and USD payout retries use separate durable idempotency slots', () => {
