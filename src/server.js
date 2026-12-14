@@ -2751,6 +2751,7 @@ for (const signal of ['SIGINT','SIGTERM']) {
  let providerPublished=false,providerOutcomeUncertain=false;
  try{
   await client.query('BEGIN');
+  await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',['ioapimarket:polar-catalog:'+req.params.catalogKey]);
   const catalog=(await client.query("SELECT id,catalog_key,version,charge_model,recurring_interval,recurring_interval_count,currency,price_amount_minor::text AS price_amount_minor,polar_product_id,polar_price_id,status,visibility FROM marketplace_polar_catalog_versions WHERE catalog_key=$1 AND version=$2 FOR UPDATE",[req.params.catalogKey,req.params.version])).rows[0];
   if(!catalog){await client.query('ROLLBACK');return reply.code(404).send({error:'Polar catalog version not found'});}
   if(catalog.status!=='draft'||catalog.visibility!=='draft'){await client.query('ROLLBACK');return reply.code(409).send({error:'Only an unpublished Polar catalog draft can be activated'});}
