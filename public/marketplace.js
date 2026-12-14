@@ -115,6 +115,7 @@ function renderPaymentMethods(){
  select.innerHTML=paymentMethods.map(item=>'<option value="'+escapeHtml(item.id)+'" '+(!item.enabled?'disabled':'')+'>'+escapeHtml(item.label)+' · '+escapeHtml(item.currency)+(!item.enabled?' (not configured)':'')+'</option>').join('');
  const first=paymentMethods.find(x=>x.enabled);if(first)select.value=first.id;
  $('wallet-topup-submit').disabled=!first;
+ const polarPortal=$('polar-portal');if(polarPortal){polarPortal.disabled=!paymentMethods.some(x=>x.id==='polar'&&x.enabled);polarPortal.title=polarPortal.disabled?'Polar billing is not configured for this environment.':'Manage subscriptions and invoices in Polar.';}
  updateWalletTopupHint();
 }
 function updateWalletTopupHint(){
