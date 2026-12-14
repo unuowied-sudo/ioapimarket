@@ -17,7 +17,7 @@ function polarSigningKeys(secret) {
 export function verifyPolarWebhook(rawBody,headers,secret,{now=Math.floor(Date.now()/1000),toleranceSeconds=300}={}) {
  if(typeof rawBody!=='string'||!Number.isFinite(now)||!Number.isInteger(toleranceSeconds)||toleranceSeconds<1||toleranceSeconds>900)return false;
  const id=String(headers?.['webhook-id']||''),timestamp=String(headers?.['webhook-timestamp']||''),signature=String(headers?.['webhook-signature']||'');
- if(!/^[A-Za-z0-9._:-]{1,200}$/.test(id)||!/^\d{10,13}$/.test(timestamp)||!signature||signature.length>4096)return false;
+ if(!/^[A-Za-z0-9._:-_]{1,200}$/.test(id)||!/^\d{10,13}$/.test(timestamp)||!signature||signature.length>4096)return false;
  const seconds=Number(timestamp);
  if(!Number.isSafeInteger(seconds)||Math.abs(now-seconds)>toleranceSeconds)return false;
  const signed=Buffer.concat([Buffer.from(id+'.'+timestamp+'.','utf8'),Buffer.from(rawBody,'utf8')]);
@@ -36,7 +36,7 @@ export function verifyPolarWebhook(rawBody,headers,secret,{now=Math.floor(Date.n
 
 export function polarWebhookEventIdentity(headers) {
  const id=String(headers?.['webhook-id']||'');
- return /^[A-Za-z0-9._:-]{1,200}$/.test(id)?id:null;
+ return /^[A-Za-z0-9._:-_]{1,200}$/.test(id)?id:null;
 }
 
 export function polarWebhookPayloadHash(rawBody) {
