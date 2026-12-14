@@ -8,6 +8,9 @@ ALTER TABLE marketplace_polar_catalog_versions
  ADD CONSTRAINT marketplace_polar_catalog_marketplace_terms_check
   CHECK (plan_id IS NULL OR (charge_model='subscription' AND recurring_interval_count=1 AND tier IN ('basic','plus','pro')));
 
+ALTER TABLE marketplace_polar_purchase_intents
+ ADD COLUMN catalog_version_id uuid NULL REFERENCES marketplace_polar_catalog_versions(id) ON DELETE RESTRICT;
+
 CREATE UNIQUE INDEX marketplace_polar_catalog_one_active_plan_idx
  ON marketplace_polar_catalog_versions(plan_id) WHERE status='active' AND plan_id IS NOT NULL;
 CREATE INDEX marketplace_polar_catalog_listing_plan_idx
