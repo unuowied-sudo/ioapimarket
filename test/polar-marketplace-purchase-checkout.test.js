@@ -76,6 +76,8 @@ test('Marketplace UI offers Polar only for USD per-skill plans and preserves wal
  assert.match(marketplaceHtml,/option value="polar"/);
  assert.match(marketplaceJs,/plan\.charge_model==='per_skill'&&plan\.currency==='USD'/);
  assert.match(marketplaceJs,/purchase-method/);
+ assert.match(marketplaceJs,/iom-polar-purchase:/);
+ assert.match(marketplaceJs,/localStorage\.setItem\(storageKey,key\)/);
  assert.match(marketplaceJs,/customers\/orders\/polar-checkout/);
  assert.match(marketplaceJs,/Buyer wallet balance/);
 });
