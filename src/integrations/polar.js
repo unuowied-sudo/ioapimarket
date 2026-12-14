@@ -203,7 +203,7 @@ export function buildPolarProductPayload({catalogKey,name,description=null,price
  const recurring=recurringInterval!==null;
  if(recurring&&!['month','year'].includes(recurringInterval))throw new Error('Only monthly or yearly subscription products are supported');
  if(!Number.isInteger(recurringIntervalCount)||recurringIntervalCount<1||recurringIntervalCount>999)throw new Error('Invalid Polar recurring interval count');
- if(!['draft','private'].includes(visibility))throw new Error('New Polar catalog products must remain draft or private until reviewed');
+ if(visibility!=='draft')throw new Error('New Polar catalog products must remain draft until explicitly approved');
  if(!metadata||typeof metadata!=='object'||Array.isArray(metadata))throw new Error('Polar product metadata must be an object');
  const entries=Object.entries(metadata);
  if(entries.length>49)throw new Error('Polar product metadata exceeds the safe key limit');
@@ -226,7 +226,9 @@ export async function listPolarProducts({accessToken,organizationId=null,page=1,
  const response=await fetchImpl(url.toString(),{method:'GET',headers:{authorization:'Bearer '+accessToken,accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(12000)});
  if(!response.ok){const error=new Error('Polar product catalog lookup failed with HTTP '+response.status);error.providerStatus=response.status;throw error;}
  const body=await response.json();
- if(!body||!Array.isArray(body.items)||!body.pagination||!Number.isInteger(body.pagination.max_page))throw new Error('Polar returned an invalid product catalog response');
+ if(!body||!Array.isArray(body.items)||!body.pagination||!Number.isSafeInteger(body.pagination.total_count)||body.pagination.total_count<0||!Number.isInteger(body.pagination.max_page)||body.pagination.max_page<1||body.items.length>limit||body.pagination.total_count<body.items.length)throw new Error('Polar returned an invalid product catalog response');
+ const expectedMaxPage=Math.max(1,Math.ceil(body.pagination.total_count/limit));
+ if(body.pagination.max_page!==expectedMaxPage||body.pagination.max_page<page)throw new Error('Polar product catalog pagination is inconsistent; refusing incomplete reconciliation');
  const seen=new Set();
  for(const product of body.items){
   if(!product||typeof product.id!=='string'||!UUID_ANY.test(product.id)||seen.has(product.id)||!Array.isArray(product.prices))throw new Error('Polar returned an invalid or duplicate catalog product');
