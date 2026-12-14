@@ -79,7 +79,7 @@ test('Marketplace UI offers Polar only for USD per-skill plans and preserves wal
  assert.match(marketplaceJs,/iom-polar-purchase:/);
  assert.match(marketplaceJs,/localStorage\.setItem\(storageKey,key\)/);
  assert.match(marketplaceJs,/customers\/orders\/polar-checkout/);
- assert.match(marketplaceJs,/Buyer wallet balance/);
+ assert.match(marketplaceHtml,/Buyer wallet balance/);
 });
 
 test('Polar browser return is not treated as proof of payment or immediate entitlement activation',()=>{
