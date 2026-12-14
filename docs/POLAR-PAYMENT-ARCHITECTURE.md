@@ -106,7 +106,7 @@ Never expose access tokens or webhook secrets to browser code, logs, API respons
 1. Confirm Polar account eligibility, business onboarding, and merchant-of-record approval for IO API Market's exact product category and legal entity.
 2. Confirm supported payout destination / country / currency for the actual Polar account. Do not infer Indonesia eligibility from Polar's general global-market claims.
 3. Confirm the current webhook signature implementation and exact event names using Polar's official documentation / SDK.
-4. Confirm the exact product and price catalog for one-time API purchases, Basic / Plus / Pro plans, monthly / annual subscriptions, usage overages, and prepaid credits.
+4. Confirm the exact product and price catalog for one-time API purchases, Basic / Plus / Pro plans, monthly / annual subscriptions, usage overages, and prepaid credits. The Buyer wallet top-up product must be configured as a Polar custom-price product; Polar ignores the checkout amount override for fixed/free prices, so the integration validates the returned checkout amount and fails closed if the catalog configuration is wrong.
 5. Confirm how marketplace seller allocation and refunds / chargebacks are handled contractually and operationally under the single Polar supplier account.
 6. Confirm whether any Polar native payout can be directed to a destination other than the supported connected payout account. Until proven, keep Polar settlement separate from platform alternative payout rails.
 
