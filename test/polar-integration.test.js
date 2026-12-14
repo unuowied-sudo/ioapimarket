@@ -240,6 +240,7 @@ test('Polar authoritative subscription lookup pins the official API and subscrip
 test('Polar subscription snapshot must match Buyer, customer, product, exact price and period',()=>{
  const args={subscriptionId:'123e4567-e89b-42d3-a456-426614174097',customerId:'123e4567-e89b-42d3-a456-426614174096',externalBuyerId:'123e4567-e89b-42d3-a456-426614174095',catalog:polarSubscriptionCatalog};
  assert.equal(verifyPolarSubscriptionSnapshot(polarSubscriptionFixture(),args),true);
+ assert.equal(verifyPolarSubscriptionSnapshot({...polarSubscriptionFixture(),status:'revoked'},args),true);
  for(const patch of [
   {customer:{...polarSubscriptionFixture().customer,external_id:'123e4567-e89b-42d3-a456-426614174001'}},
   {product_id:'123e4567-e89b-42d3-a456-426614174001'},
