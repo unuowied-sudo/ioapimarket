@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
-import {buildPolarCheckoutPayload,createPolarCheckout,ensurePolarCustomer,createPolarCustomerPortalSession,buildPolarProductPayload,listPolarProducts,createPolarProduct,withPolarCatalogAdvisoryLock,fetchPolarSubscription,verifyPolarSubscriptionSnapshot,verifyPolarWebhook,polarWebhookEventIdentity,polarWebhookPayloadHash} from '../src/integrations/polar.js';
+import {buildPolarCheckoutPayload,createPolarCheckout,ensurePolarCustomer,createPolarCustomerPortalSession,buildPolarProductPayload,listPolarProducts,createPolarProduct,withPolarCatalogAdvisoryLock,fetchPolarSubscription,verifyPolarSubscriptionSnapshot,persistPolarCatalogDraft,verifyPolarWebhook,polarWebhookEventIdentity,polarWebhookPayloadHash} from '../src/integrations/polar.js';
 
 const intentId='123e4567-e89b-42d3-a456-426614174000';
 const customerId='123e4567-e89b-42d3-a456-426614174001';
@@ -250,4 +250,35 @@ test('Polar subscription snapshot must match Buyer, customer, product, exact pri
   {current_period_end:'2026-11-30T00:00:00.000Z'}
  ]) assert.equal(verifyPolarSubscriptionSnapshot({...polarSubscriptionFixture(),...patch},args),false);
  assert.equal(verifyPolarSubscriptionSnapshot(polarSubscriptionFixture(),{...args,externalBuyerId:'123e4567-e89b-42d3-a456-426614174001'}),false);
+});
+
+
+test('Polar catalog draft persistence is versioned, immutable, and idempotent under a database lock',async()=>{
+ const state={row:null,version:0,calls:[]};
+ const pool={connect:async()=>({query:async(sql,args=[])=>{
+  state.calls.push(sql);
+  if(sql==='BEGIN'||sql==='COMMIT'||sql==='ROLLBACK'||sql.includes('pg_advisory_xact_lock'))return {rows:[]};
+  if(sql.startsWith('SELECT id,tier'))return {rows:state.row?[state.row]:[]};
+  if(sql.startsWith('SELECT COALESCE(MAX(version)'))return {rows:[{version:state.version}]};
+  if(sql.startsWith('INSERT INTO marketplace_polar_catalog_versions')){
+   state.row={id:'123e4567-e89b-42d3-a456-426614174090',tier:args[2],charge_model:args[3],recurring_interval:args[4],recurring_interval_count:args[5],currency:'USD',price_amount_minor:args[6],polar_product_id:args[7],polar_price_id:args[8],entitlement_config:JSON.parse(args[9]),metadata:JSON.parse(args[10]),status:'draft'};
+   state.version=args[1];return {rows:[{id:state.row.id}]};
+  }
+  throw new Error('Unexpected SQL: '+sql);
+ },release:()=>state.calls.push('RELEASE')})};
+ const catalog={catalogKey:'skill-basic-monthly-v1',version:1,tier:'basic',chargeModel:'subscription',recurringInterval:'month',recurringIntervalCount:1,priceAmountMinor:1900,productId:'123e4567-e89b-42d3-a456-426614174099',priceId:'123e4567-e89b-42d3-a456-426614174098',entitlementConfig:{includedCalls:1000},metadata:{iom_tier:'basic'}};
+ const first=await persistPolarCatalogDraft({dbPool:pool,catalog});
+ assert.equal(first.duplicate,false);
+ const duplicate=await persistPolarCatalogDraft({dbPool:pool,catalog});
+ assert.equal(duplicate.duplicate,true);
+ assert.equal(state.calls.filter(sql=>String(sql).includes('pg_advisory_xact_lock')).length,2);
+ await assert.rejects(()=>persistPolarCatalogDraft({dbPool:pool,catalog:{...catalog,version:3}}),/inserted sequentially/);
+ await assert.rejects(()=>persistPolarCatalogDraft({dbPool:pool,catalog:{...catalog,priceAmountMinor:2000}}),/different terms/);
+});
+
+test('Polar catalog draft persistence rejects unsafe recurrence and non-USD assumptions before DB access',async()=>{
+ let connected=false;const dbPool={connect:async()=>{connected=true;throw new Error('must not connect')}};
+ const base={catalogKey:'skill-basic-monthly-v1',version:1,tier:'basic',chargeModel:'subscription',recurringInterval:'week',recurringIntervalCount:1,priceAmountMinor:1900,productId:'123e4567-e89b-42d3-a456-426614174099',priceId:'123e4567-e89b-42d3-a456-426614174098'};
+ await assert.rejects(()=>persistPolarCatalogDraft({dbPool,catalog:base}),/monthly or yearly/);
+ assert.equal(connected,false);
 });
