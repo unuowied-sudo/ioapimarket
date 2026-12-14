@@ -281,6 +281,8 @@ app.post('/api/v1/customers/orders',{schema:{body:{type:'object',additionalPrope
   if(existing){await client.query('ROLLBACK');return reply.code(409).send({error:'An active package already exists for this API. Tier changes and renewals are available after the current term expires.',entitlementId:existing.id,activeTier:existing.plan_tier,chargeModel:existing.charge_model,expiresAt:existing.expires_at,orderId:existing.order_id});}
   if(amount>0){
    await client.query("SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))",[customer.id,pricing.currency]);
+   const walletHold=(await client.query("SELECT id,provider,reason FROM marketplace_wallet_payment_holds WHERE customer_id=$1 AND currency=$2 AND status='active' ORDER BY created_at ASC LIMIT 1 FOR UPDATE",[customer.id,pricing.currency])).rows[0];
+   if(walletHold){await client.query('ROLLBACK');return reply.code(423).send({error:'Wallet spending is temporarily locked pending payment-provider review',holdId:walletHold.id,provider:walletHold.provider,reason:walletHold.reason});}
    const balance=BigInt(await getBillingBalance(client,{type:'buyer_wallet',ownerRef:customer.id,currency:pricing.currency}));
    if(balance<BigInt(amount)){await client.query('ROLLBACK');return reply.code(409).send({error:'Insufficient wallet balance',requiredMinor:amount.toString(),availableMinor:balance.toString(),currency:pricing.currency});}
   }
@@ -537,6 +539,8 @@ app.post('/mcp/v1',async(req,reply)=>{
     const sellerId=await ensureBillingAccount(reservation,{type:'seller_payable',ownerRef:ent.developer_id,currency,normalBalance:'credit'});
     const platformId=await ensureBillingAccount(reservation,{type:'platform_revenue',currency,normalBalance:'credit'});
     await reservation.query('SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))',[key.customer_id,currency]);
+    const walletHold=(await reservation.query("SELECT id,provider,reason FROM marketplace_wallet_payment_holds WHERE customer_id=$1 AND currency=$2 AND status='active' ORDER BY created_at ASC LIMIT 1 FOR UPDATE",[key.customer_id,currency])).rows[0];
+    if(walletHold){await reservation.query('ROLLBACK');return {jsonrpc:'2.0',id,error:{code:-32007,message:'Wallet spending is temporarily locked pending payment-provider review',data:{holdId:walletHold.id,provider:walletHold.provider,reason:walletHold.reason}}};}
     const balance=BigInt(await getBillingBalance(reservation,{type:'buyer_wallet',ownerRef:key.customer_id,currency}));
     if(balance<charge){await reservation.query('ROLLBACK');return {jsonrpc:'2.0',id,error:{code:-32004,message:'Insufficient wallet balance for this paid call',requiredMinor:charge.toString(),currency}};}
     const bps=Number.parseInt(process.env.MARKETPLACE_COMMISSION_BPS||'1500',10);
@@ -2039,8 +2043,35 @@ app.post('/api/v1/integrations/lemon-squeezy/buyer-webhook',{config:{rawBody:tru
  const hash=providerWebhookPayloadHash(req.rawBody),eventId=settlementEventIdentity('lemon_squeezy',body,null,hash);
  if(!eventId)return reply.code(400).send({error:'Missing Lemon Squeezy event identity'});
  if(eventName!=='order_created'){
-  await pool.query("INSERT INTO marketplace_provider_webhook_events(provider,external_event_id,event_type,payload_hash,signature_scheme,signature_valid,processing_status) VALUES('lemon_squeezy',$1,$2,$3,'hmac_sha256',true,'manual_review') ON CONFLICT(provider,external_event_id) DO NOTHING",[eventId,eventName,hash]);
-  return {accepted:true,processing:'manual_review'};
+  const resourceId=String(body?.data?.id||''),resourceType=String(body?.data?.type||'');
+  const linkedOrderId=resourceType==='orders'?resourceId:String(body?.data?.attributes?.order_id||body?.data?.attributes?.order?.data?.id||'');
+  const eventAttributes=body?.data?.attributes||{};
+  const eventStoreMatches=String(eventAttributes.store_id||'')===String(process.env.LEMON_SQUEEZY_STORE_ID||'');
+  const eventModeMatches=typeof eventAttributes.test_mode==='boolean'&&eventAttributes.test_mode===(process.env.LEMON_SQUEEZY_TEST_MODE==='true');
+  const requiresPaymentReview=['order_refunded','subscription_payment_refunded','dispute_created','dispute_resolved'].includes(eventName)&&/^[0-9]{1,24}$/.test(linkedOrderId)&&eventStoreMatches&&eventModeMatches;
+  const client=await pool.connect();
+  try{
+   await client.query('BEGIN');
+   let linkedIntent=null;
+   const customIntentId=String(body?.meta?.custom_data?.wallet_topup_intent_id||'');
+   if(/^[0-9a-f-]{36}$/i.test(customIntentId))linkedIntent=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE id=$1 AND payment_method='lemon_squeezy' FOR UPDATE",[customIntentId])).rows[0];
+   if(!linkedIntent&&requiresPaymentReview)linkedIntent=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE payment_method='lemon_squeezy' AND transaction_reference=$1 FOR UPDATE",[linkedOrderId])).rows[0];
+   let walletHoldCreated=false;
+   if(linkedIntent&&requiresPaymentReview&&String(linkedIntent.transaction_reference||'')===linkedOrderId){
+    await client.query("SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))",[linkedIntent.customer_id,linkedIntent.wallet_currency||'USD']);
+    await client.query("UPDATE marketplace_alt_payment_intents SET status='manual_review',updated_at=now() WHERE id=$1 AND status IN ('pending','paid','awaiting_payment')",[linkedIntent.id]);
+    await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,'lemon_squeezy',$2,$3,'lemon_squeezy_webhook','pending') ON CONFLICT(provider,external_event_id) DO NOTHING",[linkedIntent.id,eventName+':'+linkedOrderId,hash]);
+    const holdInsert=await client.query("INSERT INTO marketplace_wallet_payment_holds(customer_id,payment_intent_id,provider,external_event_id,currency,amount_minor,reason,status) VALUES($1,$2,'lemon_squeezy',$3,$4,$5,$6,'active') ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[linkedIntent.customer_id,linkedIntent.id,eventId,linkedIntent.wallet_currency||'USD',linkedIntent.amount_minor,eventName]);
+    walletHoldCreated=Boolean(holdInsert.rowCount);
+   }
+   const webhookInsert=await client.query("INSERT INTO marketplace_provider_webhook_events(provider,external_event_id,event_type,payload_hash,signature_scheme,signature_valid,processing_status) VALUES('lemon_squeezy',$1,$2,$3,'hmac_sha256',true,'manual_review') ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[eventId,eventName,hash]);
+   if(!webhookInsert.rowCount){
+    const priorWebhook=(await client.query("SELECT payload_hash,event_type FROM marketplace_provider_webhook_events WHERE provider='lemon_squeezy' AND external_event_id=$1 FOR UPDATE",[eventId])).rows[0];
+    const incoming=Buffer.from(hash,'hex'),stored=Buffer.from(priorWebhook?.payload_hash||'','hex');
+    if(!priorWebhook||priorWebhook.event_type!==eventName||incoming.length!==stored.length||!timingSafeEqual(incoming,stored)){await client.query('ROLLBACK');return reply.code(409).send({error:'Lemon Squeezy event identity was reused with a different payload'});}
+   }
+   await client.query('COMMIT');return {accepted:true,processing:'manual_review',walletHoldCreated};
+  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
  }
  const orderId=String(body?.data?.id||''),intentId=String(body?.meta?.custom_data?.wallet_topup_intent_id||'');
  if(!/^[0-9]{1,24}$/.test(orderId)||!/^[0-9a-f-]{36}$/i.test(intentId))return reply.code(400).send({error:'Invalid Lemon Squeezy order or payment intent reference'});
@@ -2084,6 +2115,43 @@ app.post('/api/v1/integrations/settlements/lemon-squeezy/webhook',{config:{rawBo
   if(incoming.length!==stored.length||!timingSafeEqual(incoming,stored))return reply.code(409).send({error:'Lemon Squeezy event identity was reused with a different payload'});
  }
  return {accepted:true,duplicate:!result.rowCount,processing:'manual_review'};
+});
+app.get('/api/v1/admin/wallet-payment-holds',async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Admin access required'});
+ const items=(await pool.query("SELECT h.id,h.customer_id,c.email,h.payment_intent_id,h.provider,h.external_event_id,h.currency,h.amount_minor,h.reason,h.status,h.created_at FROM marketplace_wallet_payment_holds h JOIN marketplace_customers c ON c.id=h.customer_id WHERE h.status='active' ORDER BY h.created_at ASC LIMIT 200")).rows;
+ const unlinkedEvents=(await pool.query("SELECT e.external_event_id,e.event_type,e.processing_status FROM marketplace_provider_webhook_events e WHERE e.provider='lemon_squeezy' AND e.processing_status='manual_review' AND e.event_type IN ('order_refunded','subscription_payment_refunded','dispute_created','dispute_resolved') AND NOT EXISTS(SELECT 1 FROM marketplace_wallet_payment_holds h WHERE h.provider=e.provider AND h.external_event_id=e.external_event_id) AND NOT EXISTS(SELECT 1 FROM marketplace_wallet_payment_exception_reviews r WHERE r.provider=e.provider AND r.external_event_id=e.external_event_id) ORDER BY e.external_event_id ASC LIMIT 100")).rows;
+ return {items,unlinkedEvents};
+});
+app.post('/api/v1/admin/wallet-payment-exceptions/:eventId/resolve',{schema:{params:{type:'object',additionalProperties:false,required:['eventId'],properties:{eventId:{type:'string',minLength:1,maxLength:255}}},body:{type:'object',additionalProperties:false,required:['resolutionReference','resolutionNote'],properties:{resolutionReference:{type:'string',minLength:3,maxLength:500,pattern:'.*\\S.*'},resolutionNote:{type:'string',minLength:8,maxLength:1000,pattern:'.*\\S.*'}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Admin access required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const event=(await client.query("SELECT * FROM marketplace_provider_webhook_events WHERE provider='lemon_squeezy' AND external_event_id=$1 AND event_type IN ('order_refunded','subscription_payment_refunded','dispute_created','dispute_resolved') AND processing_status='manual_review' FOR UPDATE",[req.params.eventId])).rows[0];
+  if(!event){await client.query('ROLLBACK');return reply.code(404).send({error:'Unlinked provider exception not found or already resolved'});}
+  const hold=(await client.query("SELECT id FROM marketplace_wallet_payment_holds WHERE provider='lemon_squeezy' AND external_event_id=$1",[req.params.eventId])).rows[0];
+  if(hold){await client.query('ROLLBACK');return reply.code(409).send({error:'This provider event has a linked wallet hold; resolve the hold instead'});}
+  const inserted=await client.query("INSERT INTO marketplace_wallet_payment_exception_reviews(provider,external_event_id,event_type,resolution_reference,resolution_note,resolved_by) VALUES('lemon_squeezy',$1,$2,$3,$4,$5) ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[req.params.eventId,event.event_type,req.body.resolutionReference.trim(),req.body.resolutionNote.trim(),req.user.id]);
+  if(!inserted.rowCount){await client.query('ROLLBACK');return reply.code(409).send({error:'Provider exception has already been resolved'});}
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.wallet_payment_exception_resolved','provider_webhook_event',$2,$3::jsonb)",[req.user.id,req.params.eventId,JSON.stringify({provider:'lemon_squeezy',eventType:event.event_type,resolutionReference:req.body.resolutionReference.trim(),resolutionNote:req.body.resolutionNote.trim()})]);
+  await client.query('COMMIT');return {externalEventId:req.params.eventId,status:'resolved'};
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+});
+app.post('/api/v1/admin/wallet-payment-holds/:id/release',{schema:{params:{type:'object',additionalProperties:false,required:['id'],properties:{id:{type:'string',format:'uuid'}}},body:{type:'object',additionalProperties:false,required:['resolutionReference','resolutionNote'],properties:{resolutionReference:{type:'string',minLength:3,maxLength:500,pattern:'.*\\S.*'},resolutionNote:{type:'string',minLength:8,maxLength:1000,pattern:'.*\\S.*'}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Admin access required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const hold=(await client.query("SELECT * FROM marketplace_wallet_payment_holds WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  if(!hold){await client.query('ROLLBACK');return reply.code(404).send({error:'Wallet payment hold not found'});}
+  if(hold.status==='released'){await client.query('COMMIT');return {id:hold.id,status:'released',duplicate:true};}
+  await client.query("UPDATE marketplace_wallet_payment_holds SET status='released',released_at=now(),released_by=$1,resolution_reference=$2,resolution_note=$3 WHERE id=$4",[req.user.id,req.body.resolutionReference.trim(),req.body.resolutionNote.trim(),hold.id]);
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.wallet_payment_hold_released','wallet_payment_hold',$2,$3::jsonb)",[req.user.id,hold.id,JSON.stringify({provider:hold.provider,externalEventId:hold.external_event_id,currency:hold.currency,amountMinor:hold.amount_minor,resolutionReference:req.body.resolutionReference.trim(),resolutionNote:req.body.resolutionNote.trim()})]);
+  await client.query('COMMIT');return {id:hold.id,status:'released'};
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
 app.get('/api/v1/admin/marketplace-refunds',async(req,reply)=>{
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
