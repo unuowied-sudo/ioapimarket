@@ -26,7 +26,7 @@ test('Polar Buyer checkout stores an internal intent before calling Polar and bi
  assert.match(checkout,/intentId:intent\.id/);
  assert.match(checkout,/amountMinor:amount/);
  assert.match(checkout,/provider_reference=\$1,checkout_url=\$2/);
- assert.match(checkout,/status='failed'/);
+ assert.ok(checkout.includes("definiteRejection?'failed':'manual_review'"));
 });
 
 test('Polar webhook validates the exact raw body before writing a durable inbox event',()=>{
