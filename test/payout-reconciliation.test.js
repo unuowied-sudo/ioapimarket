@@ -84,6 +84,8 @@ test('admin UI exposes evidence-backed not-sent and paid reconciliation decision
  assert.match(adminUi,/data-payout-reconcile="paid"/);
  assert.match(adminUi,/data-payout-reconcile-evidence/);
  assert.match(adminUi,/data-payout-reconcile-note/);
+ assert.match(adminUi,/reveal\+settle\+reconciliation/);
+ assert.doesNotMatch(adminUi,/reveal\+settle\+held\+reconciliation/);
  assert.match(adminUi,/const claimBlocked=/);
  assert.match(adminUi,/const canResolveHold=/);
  assert.match(adminUi,/\/api\/v1\/admin\/payouts\/\x27\+encodeURIComponent\(id\)\+\x27\/reconcile/);
