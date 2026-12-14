@@ -22,7 +22,7 @@ const financeRoute=server.slice(financeStart,financeEnd);
 test('Owner Polar supplier settlement is a separate, gated provider account, not a withdrawal destination',()=>{
  assert.match(ownerRoute,/provider:\{type:'string',enum:\['polar','lemon_squeezy','payoneer_business'\]\}/);
  assert.match(ownerRoute,/payoutMethod:\{type:'string',enum:\['bank_transfer','paypal','receiving_account','polar_connect'\]\}/);
- assert.match(ownerRoute,/POLAR_OWNER_SETTLEMENT_ENABLED==='true'/);
+ assert.ok(ownerRoute.includes("POLAR_OWNER_SETTLEMENT_ENABLED!=='true'"));
  assert.match(ownerRoute,/externalAccountReference\|\|'?\)?\)\.trim\(\)!==String\(process\.env\.POLAR_PAYOUT_ACCOUNT_ID/);
  assert.match(ownerRoute,/payoutMethod!=='polar_connect'/);
  assert.match(ownerRoute,/settlementCurrency!=='USD'/);
