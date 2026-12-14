@@ -370,7 +370,7 @@ test('Polar catalog publication verifies exact immutable product and price befor
  const result=await publishPolarCatalogProduct({accessToken:'p'.repeat(32),productId:product.id,catalogKey:catalogInput.catalogKey,priceId:product.prices[0].id,priceAmountMinor:1900,recurringInterval:'month',recurringIntervalCount:1,fetchImpl:async(url,options)=>{
   calls.push([url,options.method]);
   if(options.method==='GET')return {ok:true,json:async()=>product};
-  assert.deepEqual(JSON.parse(options.body),{visibility:'public'});
+  assert.deepEqual(JSON.parse(options.body),{visibility:'public',prices:[{id:product.prices[0].id}]});
   return {ok:true,json:async()=>({...product,visibility:'public'})};
  }});
  assert.deepEqual(result,{productId:product.id,visibility:'public',alreadyPublished:false});
