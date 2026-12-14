@@ -34,7 +34,8 @@ CREATE TABLE marketplace_polar_catalog_versions (
     (status='active' AND visibility IN ('private','public') AND activated_at IS NOT NULL AND activated_by IS NOT NULL)
     OR status<>'active'
   ),
-  CHECK (status<>'retired' OR retired_at IS NOT NULL)
+  CHECK (status<>'retired' OR retired_at IS NOT NULL),
+  CHECK (status<>'draft' OR visibility='draft')
 );
 
 CREATE UNIQUE INDEX marketplace_polar_catalog_one_active_version_idx
@@ -79,7 +80,7 @@ FOR EACH ROW EXECUTE FUNCTION marketplace_polar_catalog_immutable_guard();
 
 CREATE TABLE marketplace_polar_subscriptions (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  customer_id uuid NOT NULL,
+  customer_id uuid NOT NULL REFERENCES marketplace_customers(id),
   polar_customer_id uuid NOT NULL,
   polar_subscription_id uuid NOT NULL UNIQUE,
   charge_model text NOT NULL DEFAULT 'subscription' CHECK (charge_model='subscription'),
