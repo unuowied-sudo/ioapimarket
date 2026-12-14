@@ -34,5 +34,6 @@ test('historical Wise provider identities remain allowed only in database constr
 test('Payoneer does not receive a fabricated webhook verifier or API payout verification path',()=>{
  assert.doesNotMatch(server,/verifyPayoneer|verifyWise|integrations\/settlements\/payoneer/i);
  assert.match(server,/PAYONEER_RECEIVING_BANK_NAME/);
+ assert.match(server,/PAYONEER_RECEIVING_ACCOUNT_ENABLED==='true'/);
  assert.match(server,/billing\.payoneer_transfer_confirmed/);
 });
