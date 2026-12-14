@@ -420,6 +420,11 @@ html[data-theme="dark"] .portal-login-links{
         <p class="muted small">Admin-only review for billed and included/free calls. Verify upstream outcomes before refunding or restoring quota. Never paste credentials or raw request arguments into review notes.</p>
         <div id="refund-review-items" class="stack"><p class="muted small">Queue not loaded.</p></div>
       </section>
+      <section class="card hidden" id="wallet-hold-review-card">
+        <div class="row"><strong>Buyer wallet payment holds</strong><button id="wallet-hold-refresh" class="secondary" type="button">Refresh</button></div>
+        <p class="muted small">Refund/dispute exceptions block wallet spending until an admin documents an independent resolution. Releasing a hold does not reverse or alter ledger entries.</p>
+        <div id="wallet-hold-review-items" class="stack"><p class="muted small">No active holds loaded.</p></div>
+      </section>
       <section class="card hidden" id="payout-review-card">
         <div class="row"><strong>Owner & Seller payout review</strong><button id="payout-refresh" class="secondary" type="button">Refresh queue</button></div>
         <p class="muted small">Admin-only. Verify beneficiary, destination and supporting evidence before approval or settlement. Approval and settlement must be performed by different administrators.</p>
