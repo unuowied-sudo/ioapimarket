@@ -2168,7 +2168,7 @@ app.post('/api/v1/admin/payouts/:id/reconcile',{schema:{body:{type:'object',addi
     const checked=await verifyPayPalPayoutBatch({batchId:req.body.providerReference,senderItemId:snapshot.id,receiver,amountMinor:Number(snapshot.amount_minor),currency:snapshot.currency});
     if(!checked.verified)return reply.code(409).send({error:'PayPal has not confirmed this exact payout item as successful',reason:checked.reason});
     preverifiedPaypal={...checked,destinationId:snapshot.destination_id,beneficiaryId:snapshot.beneficiary_id,beneficiaryType:snapshot.beneficiary_type,destinationFingerprint:snapshot.payout_identifier_fingerprint,amountMinor:String(snapshot.amount_minor),currency:snapshot.currency};
-    settlementReference=checked.payoutItemId;
+    settlementReference=checked.payoutItemId;providerBatchReference=checked.batchId||req.body.providerReference;
    }catch(error){req.log.warn({err:error},'PayPal reconciliation verification unavailable');return reply.code(503).send({error:'PayPal Payouts API verification is unavailable; funds remain on reconciliation hold'});}
   }else if(snapshot.destination_kind==='crypto'&&snapshot.payout_asset){
    if(!req.body.transactionHash)return reply.code(400).send({error:'Exact outgoing blockchain transaction hash / signature is required'});
