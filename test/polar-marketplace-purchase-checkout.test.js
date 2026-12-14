@@ -42,7 +42,7 @@ test('Polar checkout has buyer-scoped idempotency and blocks duplicate active or
 test('Checkout creation persists an intent before contacting Polar and uncertain outcomes remain held for reconciliation',()=>{
  assert.match(checkoutRoute,/INSERT INTO marketplace_polar_purchase_intents/);
  assert.ok(checkoutRoute.indexOf("COMMIT")<checkoutRoute.indexOf("createPolarCheckout("));
- assert.match(checkoutRoute,/status='manual_review'/);
+ assert.match(checkoutRoute,/nextStatus=definiteRejection\?'failed':'manual_review'/);
  assert.match(checkoutRoute,/reconciliationRequired:true/);
  assert.doesNotMatch(checkoutRoute,/postBalancedTransaction|INSERT INTO api_purchase_entitlements|UPDATE api_purchase_entitlements/);
 });
@@ -61,4 +61,23 @@ test('Verified Polar subscription purchase does not activate entitlements or pos
  assert.doesNotMatch(webhook,/postBalancedTransaction|ensureBillingAccount|wallet_credit|seller_payable|owner_payable|INSERT INTO api_purchase_entitlements/);
  assert.match(migration,/manual_review/);
  assert.match(migration,/no entitlement or ledger posting is created here/i);
+});
+
+const marketplaceJs=await readFile(new URL('../public/marketplace.js',import.meta.url),'utf8');
+const marketplaceHtml=await readFile(new URL('../public/marketplace.html',import.meta.url),'utf8');
+
+test('Marketplace UI offers Polar only for USD per-skill plans and preserves wallet purchase as an alternative',()=>{
+ assert.match(marketplaceHtml,/id="purchase-method-wrap"/);
+ assert.match(marketplaceHtml,/option value="wallet"/);
+ assert.match(marketplaceHtml,/option value="polar"/);
+ assert.match(marketplaceJs,/plan\.charge_model==='per_skill'&&plan\.currency==='USD'/);
+ assert.match(marketplaceJs,/purchase-method/);
+ assert.match(marketplaceJs,/customers\/orders\/polar-checkout/);
+ assert.match(marketplaceJs,/Buyer wallet balance/);
+});
+
+test('Polar browser return is not treated as proof of payment or immediate entitlement activation',()=>{
+ assert.match(marketplaceJs,/polar_purchase/);
+ assert.match(marketplaceJs,/server-side order verification and settlement review/);
+ assert.doesNotMatch(marketplaceJs,/Polar checkout returned[^;]*API calls are now available/);
 });
