@@ -5,7 +5,7 @@ import { normalizeExternalReference } from '../src/marketplace/provider-referenc
 test('provider references normalize case, Unicode compatibility and whitespace consistently',()=>{
  assert.equal(normalizeExternalReference('  abC  123 '),'ABC123');
  assert.equal(normalizeExternalReference('ＡＢＣ１２３'),'ABC123');
- assert.equal(normalizeExternalReference('abc\t123'),'ABC123');
+ assert.throws(()=>normalizeExternalReference('abc\t123'));
 });
 
 test('provider reference normalization rejects empty, control-only, and out-of-range values',()=>{
