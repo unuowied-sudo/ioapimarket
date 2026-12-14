@@ -96,3 +96,16 @@ Payoneer can be enabled only after:
 - Mass Payout submission: https://www.payoneer.com/developers-docs/mass-payout/mass-submit-payout/
 - Withdrawal to bank: https://www.payoneer.com/developers-docs/withdrawal/withdraw-to-bank/
 - Payoneer Checkout eligibility and product notes: https://www.payoneer.com/checkout/
+
+## 7. Implemented safe foundation (merged, not activated)
+
+The repository now includes `src/integrations/payoneer.js` and `test/payoneer-integration-foundation.test.js`.
+
+Implemented and tested:
+- Fixed Payoneer sandbox/production API origins (caller-supplied base URLs are ignored).
+- Provider remains disabled by default; activation requires explicit program-access and feature gates, and production additionally requires a production approval gate.
+- Payee registration request builder with opaque internal payee IDs and HTTPS-only redirect validation.
+- Mass Payout request builder with exact decimal-string amounts, unique client references, and the documented maximum batch size of 500.
+- Payout status path builder with identifier validation and URL encoding.
+
+Not implemented yet: OAuth/token lifecycle, live API calls, callback authentication, persistence of Payoneer payee IDs, onboarding/payout routes, Buyer collection, and Owner withdrawal. These remain gated on the exact Payoneer integration package and account approvals. The foundation is not wired into any payment UI or payout workflow.
