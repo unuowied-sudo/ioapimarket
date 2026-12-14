@@ -24,6 +24,7 @@ test('Owner payout destination API supports bank, Payoneer Mass Payout payees, P
   assert.match(route, /USDT BEP-20 requires a valid EVM address/);
   assert.match(route, /USDC Solana requires a valid Solana address/);
   assert.match(route, /PayPal Business payout identifier must be a valid email address/);
+  assert.match(route, /Payoneer requires a registered Mass Payout payee ID/);
   assert.match(route, /destinationKind=provider==='paypal_business'\?'paypal':provider==='payoneer_business'\?'payoneer':'crypto'/);
   assert.match(route, /payout_currency,payout_asset,payout_network,payout_identifier_ciphertext,payout_identifier_fingerprint,payout_identifier_masked/);
   assert.match(route, /Bank account holder name must match verified owner legal name/);
