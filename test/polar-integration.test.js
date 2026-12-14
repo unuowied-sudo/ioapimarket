@@ -160,7 +160,7 @@ test('Polar catalog rejects unsafe or ambiguous pricing and public auto-publishi
   {catalogKey:'bad key'}, {name:'x'}, {prices:[]}, {prices:[{amount_type:'fixed',price_amount:0}]},
   {prices:[{amount_type:'custom',price_currency:'usd'}]}, {prices:[{amount_type:'fixed',price_currency:'eur',price_amount:100}]},
   {recurringInterval:'weekly'}, {recurringIntervalCount:0}, {visibility:'public'},
-  {metadata:{'x'.repeat(41):'bad'}}, {metadata:{x:{nested:true}}}
+  {metadata:{['x'.repeat(41)]:'bad'}}, {metadata:{x:{nested:true}}}
  ]) assert.throws(()=>buildPolarProductPayload({...catalogInput,...patch}));
 });
 
