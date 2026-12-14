@@ -50,6 +50,8 @@ test('only a new administrator can resolve a hold, distinct from reviewer, prior
  assert.match(reconcile,/snapshot\.reviewed_by/);
  assert.match(reconcile,/includes\(req\.user\.id\)/);
  assert.match(reconcile,/legacy hold lacks complete reviewer\/executor provenance/);
+ assert.match(reconcile,/payout\.provider_reference!==snapshot\.provider_reference/);
+ assert.match(reconcile,/payout\.reconciliation_provider_batch_reference!==snapshot\.reconciliation_provider_batch_reference/);
 });
 
 test('not-sent resolution returns to approved without releasing reserved funds',()=>{
