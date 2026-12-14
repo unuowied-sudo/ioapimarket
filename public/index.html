@@ -432,6 +432,11 @@ html[data-theme="dark"] .portal-login-links{
         <div class="row"><select id="payout-status"><option value="">All statuses</option><option value="requested">Requested</option><option value="approved">Approved</option><option value="processing">Processing / claimed</option><option value="paid">Paid</option><option value="failed">Failed</option><option value="cancelled">Cancelled</option></select><select id="payout-beneficiary"><option value="">All beneficiaries</option><option value="owner">Owner</option><option value="developer">Seller</option></select></div>
         <div id="payout-review-items" class="stack"><p class="muted small">Queue not loaded.</p></div>
       </section>
+      <section class="card hidden" id="wallet-hold-review-card">
+        <div class="row"><strong>Buyer wallet refund & dispute holds</strong><button id="wallet-hold-refresh" class="secondary" type="button">Refresh</button></div>
+        <p class="muted small">Signed Lemon Squeezy refund/dispute exceptions pause Buyer wallet spending until an administrator records independent resolution evidence. Releasing a hold does not reverse or alter ledger entries.</p>
+        <div id="wallet-hold-review-items" class="stack"><p class="muted small">No active holds loaded.</p></div>
+      </section>
       <section class="card hidden" id="payout-destination-review-card">
         <div class="row"><strong>Owner PayPal & crypto destination verification</strong><button id="payout-destination-refresh" class="secondary" type="button">Refresh</button></div>
         <p class="muted small">PayPal email ownership is manually checked by an independent admin using external provider evidence. Crypto destinations require a valid wallet signature before admin approval.</p>
