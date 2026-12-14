@@ -15,7 +15,7 @@ test('PayPal duplicate capture must match the original provider order and cannot
  assert.match(paypal,/duplicateCapture/);
 });
 
-test('Wise bank statement reference cannot be reused to credit a second Buyer wallet',()=>{
+test('Payoneer bank statement reference cannot be reused to credit a second Buyer wallet',()=>{
  assert.match(wise,/provider='wise_transfer' AND external_event_id=\$1/);
  assert.match(wise,/duplicateWiseReference/);
  assert.match(wise,/Wise bank statement reference has already been used/);
