@@ -30,6 +30,12 @@ COMMENT ON TABLE marketplace_wallet_payment_holds IS
 
 CREATE OR REPLACE FUNCTION guard_marketplace_wallet_payment_hold_mutation() RETURNS trigger AS $$
 BEGIN
+ IF TG_OP='INSERT' THEN
+  IF NEW.status<>'active' OR NEW.released_at IS NOT NULL OR NEW.released_by IS NOT NULL OR NEW.resolution_reference IS NOT NULL OR NEW.resolution_note IS NOT NULL THEN
+   RAISE EXCEPTION 'Wallet payment holds must be created active without release evidence';
+  END IF;
+  RETURN NEW;
+ END IF;
  IF TG_OP='DELETE' THEN
   RAISE EXCEPTION 'Wallet payment holds are durable and cannot be deleted';
  END IF;
@@ -53,5 +59,5 @@ $$ LANGUAGE plpgsql;
 
 DROP TRIGGER IF EXISTS guard_marketplace_wallet_payment_hold_mutation ON marketplace_wallet_payment_holds;
 CREATE TRIGGER guard_marketplace_wallet_payment_hold_mutation
- BEFORE UPDATE OR DELETE ON marketplace_wallet_payment_holds
+ BEFORE INSERT OR UPDATE OR DELETE ON marketplace_wallet_payment_holds
  FOR EACH ROW EXECUTE FUNCTION guard_marketplace_wallet_payment_hold_mutation();
