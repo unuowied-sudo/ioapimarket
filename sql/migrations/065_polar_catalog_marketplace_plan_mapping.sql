@@ -11,6 +11,39 @@ ALTER TABLE marketplace_polar_catalog_versions
 ALTER TABLE marketplace_polar_purchase_intents
  ADD COLUMN catalog_version_id uuid NULL REFERENCES marketplace_polar_catalog_versions(id) ON DELETE RESTRICT;
 
+
+CREATE OR REPLACE FUNCTION marketplace_polar_purchase_intent_catalog_guard()
+RETURNS trigger LANGUAGE plpgsql AS $
+DECLARE
+ catalog marketplace_polar_catalog_versions%ROWTYPE;
+BEGIN
+ IF TG_OP='UPDATE' THEN
+  IF ROW(NEW.catalog_version_id,NEW.listing_id,NEW.plan_id,NEW.amount_minor,NEW.currency,NEW.billing_interval,NEW.pricing_snapshot)
+     IS DISTINCT FROM
+     ROW(OLD.catalog_version_id,OLD.listing_id,OLD.plan_id,OLD.amount_minor,OLD.currency,OLD.billing_interval,OLD.pricing_snapshot) THEN
+   RAISE EXCEPTION 'Polar purchase intent catalog and pricing snapshot are immutable';
+  END IF;
+  RETURN NEW;
+ END IF;
+ IF NEW.catalog_version_id IS NULL THEN RETURN NEW; END IF;
+ SELECT * INTO catalog FROM marketplace_polar_catalog_versions
+  WHERE id=NEW.catalog_version_id FOR SHARE;
+ IF NOT FOUND OR catalog.status<>'active' OR catalog.visibility<>'public'
+    OR catalog.listing_id IS DISTINCT FROM NEW.listing_id
+    OR catalog.plan_id IS DISTINCT FROM NEW.plan_id
+    OR catalog.price_amount_minor IS DISTINCT FROM NEW.amount_minor
+    OR catalog.currency IS DISTINCT FROM NEW.currency
+    OR catalog.recurring_interval IS DISTINCT FROM NEW.billing_interval
+    OR catalog.charge_model<>'subscription' THEN
+  RAISE EXCEPTION 'Polar purchase intent must match an active published immutable catalog version';
+ END IF;
+ RETURN NEW;
+END $;
+
+CREATE TRIGGER marketplace_polar_purchase_intent_catalog_guard_trg
+BEFORE INSERT OR UPDATE ON marketplace_polar_purchase_intents
+FOR EACH ROW EXECUTE FUNCTION marketplace_polar_purchase_intent_catalog_guard();
+
 CREATE UNIQUE INDEX marketplace_polar_catalog_one_active_plan_idx
  ON marketplace_polar_catalog_versions(plan_id) WHERE status='active' AND plan_id IS NOT NULL;
 CREATE INDEX marketplace_polar_catalog_listing_plan_idx
