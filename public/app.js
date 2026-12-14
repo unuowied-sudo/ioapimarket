@@ -18,7 +18,7 @@
         api('/api/v1/overview'), api('/api/v1/campaigns'), api('/api/v1/marketing/channels'), api('/api/v1/content/drafts'), api('/api/v1/research/communities'), api('/api/v1/analytics/summary')
       ]);
       if (currentUser.role === 'viewer') $('mcp-skills-card').classList.add('hidden');
-      if (currentUser.role === 'admin') { await Promise.all([loadRefundQueue(),loadPayoutQueue(),loadPayoutDestinationQueue(),loadWalletPaymentQueue(),loadWalletPaymentHolds(),loadOwnerCommissionReconciliation()]); }
+      if (currentUser.role === 'admin') { await Promise.all([loadRefundQueue(),loadPayoutQueue(),loadPayoutDestinationQueue(),loadWalletPaymentQueue(),loadWalletPaymentHolds(),loadSettlementAccountQueue(),loadOwnerCommissionReconciliation()]); }
       else { const mcpData = await api('/api/v1/mcp/connections'); await loadMcpWorkspace(mcpData.items); }
       $('mcps').textContent = overview.mcpConnections;
       $('drafts').textContent = overview.campaigns.drafts;
@@ -137,6 +137,16 @@
       const holdsHtml=items.length?items.map(item=>'<article class="item"><div class="row"><strong>'+esc(formatLedgerBalance(item.amount_minor,item.currency))+'</strong>'+statusPill(item.reason)+'</div><p class="muted small">'+esc(item.email)+' · '+esc(item.provider)+' · '+esc(item.external_event_id)+'</p><label>Independent resolution reference</label><input maxlength="500" data-wallet-hold-reference="'+esc(item.id)+'" placeholder="Provider case / refund reconciliation evidence"><label>Resolution note</label><input maxlength="1000" data-wallet-hold-note="'+esc(item.id)+'" placeholder="Why Buyer spending can safely resume"><div class="actions"><button data-wallet-hold-release="'+esc(item.id)+'">Release wallet hold</button></div></article>').join(''):'<p class="muted small">No active Buyer wallet payment holds.</p>';
       $('wallet-hold-review-items').innerHTML=orphanHtml+holdsHtml;
     }
+    async function loadSettlementAccountQueue(){
+      if(currentUser?.role!=='admin')return;
+      const result=await api('/api/v1/admin/settlement-accounts?status=pending');
+      const items=result.items||[];
+      $('settlement-account-review-items').innerHTML=items.length?items.map(item=>{
+       const payoneer=item.provider==='payoneer_business';
+       const disabled=payoneer&&!result.payoneerReceivingAccountEnabled;
+       return '<article class="item"><div class="row"><strong>'+esc(item.account_label||item.provider)+'</strong>'+statusPill(item.eligibility_status+'/'+item.verification_status)+'</div><p class="muted small">'+esc(item.company_name||item.legal_name||item.owner_user_id)+' · '+esc(item.provider)+' · '+esc(item.payout_method)+' · '+esc(item.settlement_currency)+'</p><p class="muted small">'+esc(item.account_email||'')+' · '+esc(item.external_account_reference||'')+'</p><label>Independent ownership / eligibility review note</label><input maxlength="500" data-settlement-account-note="'+esc(item.id)+'" placeholder="Provider account and legal entity verification evidence"><div class="actions"><button data-settlement-account-review="eligible" data-id="'+esc(item.id)+'" '+(disabled?'disabled':'')+'>Verify & enable</button><button class="danger" data-settlement-account-review="disabled" data-id="'+esc(item.id)+'">Disable / reject</button></div>'+(disabled?'<p class="muted small">Payoneer receiving-account gate is disabled.</p>':'')+'</article>';
+      }).join(''):'<p class="muted small">No pending Owner settlement accounts.</p>';
+    }
     async function loadPayoutDestinationQueue(){
       if(currentUser?.role!=='admin')return;
       const result=await api('/api/v1/admin/payout-destinations?status=pending');
@@ -232,7 +242,7 @@
       if (!['owner','admin'].includes(user.role)) $('mcp-create-card').classList.add('hidden');
       if (!['owner','admin'].includes(user.role)) $('mcp-approvals-card').classList.add('hidden');
       $('refund-review-card').classList.toggle('hidden', user.role !== 'admin');
-      $('payout-review-card').classList.toggle('hidden', user.role !== 'admin');$('payout-destination-review-card').classList.toggle('hidden', user.role !== 'admin');$('wallet-payment-review-card').classList.toggle('hidden',user.role!=='admin');$('wallet-hold-review-card').classList.toggle('hidden',user.role!=='admin');
+      $('payout-review-card').classList.toggle('hidden', user.role !== 'admin');$('payout-destination-review-card').classList.toggle('hidden', user.role !== 'admin');$('settlement-account-review-card').classList.toggle('hidden',user.role!=='admin');$('wallet-payment-review-card').classList.toggle('hidden',user.role!=='admin');$('wallet-hold-review-card').classList.toggle('hidden',user.role!=='admin');
       if (user.role === 'viewer') $('campaign-form-card').classList.add('hidden');
     }
     $('login').addEventListener('click', async () => {
@@ -322,6 +332,19 @@
        if(isException)await api('/api/v1/admin/wallet-payment-exceptions/'+encodeURIComponent(id)+'/resolve',{method:'POST',body:JSON.stringify({resolutionReference:reference,resolutionNote:note})});
        else await api('/api/v1/admin/wallet-payment-holds/'+encodeURIComponent(id)+'/release',{method:'POST',body:JSON.stringify({resolutionReference:reference,resolutionNote:note})});
        await loadWalletPaymentHolds();$('message').textContent=isException?'Provider exception disposition saved and audited.':'Wallet spending hold released and audited.';
+      }catch(error){$('message').textContent=error.message;button.disabled=false;}
+    });
+    $('settlement-account-refresh').addEventListener('click',async()=>{try{await loadSettlementAccountQueue();}catch(error){$('message').textContent=error.message;}});
+    $('settlement-account-review-items').addEventListener('click',async event=>{
+      const button=event.target.closest('[data-settlement-account-review]');if(!button)return;
+      const id=button.dataset.id,decision=button.dataset.settlementAccountReview;
+      const note=$('settlement-account-review-items').querySelector('[data-settlement-account-note="'+CSS.escape(id)+'"]')?.value.trim()||'';
+      if(note.length<8){$('message').textContent='Independent review evidence note must contain at least 8 characters.';return;}
+      if(!window.confirm(decision==='eligible'?'Enable this Owner settlement account after independent verification?':'Disable/reject this Owner settlement account?'))return;
+      button.disabled=true;
+      try{
+       await api('/api/v1/admin/settlement-accounts/'+encodeURIComponent(id)+'/review',{method:'POST',body:JSON.stringify({eligibilityStatus:decision==='eligible'?'eligible':'disabled',verificationStatus:decision==='eligible'?'verified':'rejected',note})});
+       await loadSettlementAccountQueue();$('message').textContent='Owner settlement account review saved and audited.';
       }catch(error){$('message').textContent=error.message;button.disabled=false;}
     });
     $('payout-destination-refresh').addEventListener('click',async()=>{try{await loadPayoutDestinationQueue();}catch(error){$('message').textContent=error.message;}});
