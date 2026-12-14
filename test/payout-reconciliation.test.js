@@ -39,6 +39,8 @@ test('failed settlement records the executor as hold creator and prior executor'
  assert.match(settle,/reconciliation_hold_created_by=\$3/);
  assert.match(settle,/reconciliation_hold_previous_executor=\$3/);
  assert.match(settle,/reconciliation_hold_evidence_reference=\$2/);
+ assert.match(settle,/provider_reference=COALESCE\(\$5,provider_reference\)/);
+ assert.match(settle,/reconciliation_provider_batch_reference=\$6/);
 });
 
 test('only a new administrator can resolve a hold, distinct from reviewer, prior executor and hold creator',()=>{
@@ -56,11 +58,14 @@ test('not-sent resolution returns to approved without releasing reserved funds',
  assert.match(reconcile,/reservedFundsRetained:true/);
  assert.match(reconcile,/returnedToApprovedQueue:true/);
  assert.match(reconcile,/payout with an external transfer reference cannot be declared not sent/);
+ assert.match(reconcile,/Not-sent resolution requires a new independent evidence reference/);
 });
 
 test('paid resolution verifies exact PayPal item or on-chain transfer and posts balanced ledger settlement',()=>{
  assert.match(reconcile,/verifyPayPalPayoutBatch\(\{batchId:req\.body\.providerReference,senderItemId:snapshot\.id/);
  assert.match(reconcile,/verifyOwnerCryptoPayoutOnChain\(snapshot\.id,req\.body\.transactionHash,req\.user\.id,true\)/);
+ assert.match(reconcile,/Bank transfer reference does not match the reference recorded when the payout entered hold/);
+ assert.match(reconcile,/Payoneer item or batch reference does not match the evidence recorded when the payout entered hold/);
  assert.match(reconcile,/postBalancedTransaction\(client,\{idempotencyKey:'payout-paid:'/);
  assert.match(reconcile,/reconciliation_outcome='paid'/);
  assert.match(reconcile,/Payout provider reference or transaction hash has already been used/);
@@ -79,5 +84,7 @@ test('admin UI exposes evidence-backed not-sent and paid reconciliation decision
  assert.match(adminUi,/data-payout-reconcile="paid"/);
  assert.match(adminUi,/data-payout-reconcile-evidence/);
  assert.match(adminUi,/data-payout-reconcile-note/);
+ assert.match(adminUi,/const claimBlocked=/);
+ assert.match(adminUi,/const canResolveHold=/);
  assert.match(adminUi,/\/api\/v1\/admin\/payouts\/\x27\+encodeURIComponent\(id\)\+\x27\/reconcile/);
 });
