@@ -180,6 +180,15 @@ $('logout').addEventListener('click',async()=>{
  window.location.assign('/');
 });
 $('refresh-buyer').addEventListener('click',()=>loadBuyer().then(()=>notice('Wallet and purchases refreshed.')).catch(e=>notice(e.message)));
+$('polar-portal').addEventListener('click',async()=>{
+ const button=$('polar-portal');button.disabled=true;
+ try{
+  const result=await api('/api/v1/customers/polar/portal',{method:'POST',body:'{}'});
+  const url=new URL(result.portalUrl);
+  if(url.protocol!=='https:'||!(url.hostname==='polar.sh'||url.hostname.endsWith('.polar.sh')))throw new Error('Polar returned an untrusted billing portal URL.');
+  location.assign(url.toString());
+ }catch(error){notice(error.message);}finally{button.disabled=false;}
+});
 $('wallet-topup-method').addEventListener('change',updateWalletTopupHint);
 $('wallet-topup-form').addEventListener('submit',async e=>{
  e.preventDefault();if(!customerToken)return;
