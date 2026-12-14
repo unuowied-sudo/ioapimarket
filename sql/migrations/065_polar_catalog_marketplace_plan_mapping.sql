@@ -13,7 +13,7 @@ ALTER TABLE marketplace_polar_purchase_intents
 
 
 CREATE OR REPLACE FUNCTION marketplace_polar_purchase_intent_catalog_guard()
-RETURNS trigger LANGUAGE plpgsql AS $
+RETURNS trigger LANGUAGE plpgsql AS $polar_intent_guard$
 DECLARE
  catalog marketplace_polar_catalog_versions%ROWTYPE;
 BEGIN
@@ -38,7 +38,7 @@ BEGIN
   RAISE EXCEPTION 'Polar purchase intent must match an active published immutable catalog version';
  END IF;
  RETURN NEW;
-END $;
+END $polar_intent_guard$;
 
 CREATE TRIGGER marketplace_polar_purchase_intent_catalog_guard_trg
 BEFORE INSERT OR UPDATE ON marketplace_polar_purchase_intents
