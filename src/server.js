@@ -2095,13 +2095,13 @@ app.post('/api/v1/admin/settlement-records/:id/reconcile',{schema:{body:{type:'o
   const providerRef=providerClearingOwnerRef(record.provider);
   const clearingId=await ensureBillingAccount(client,{type:'psp_clearing',ownerRef:providerRef,currency:record.currency,normalBalance:'debit'});
   const bankId=await ensureBillingAccount(client,{type:'bank_cash',ownerRef:record.owner_user_id,currency:record.currency,normalBalance:'debit'});
+  const feeId=fee>0n?await ensureBillingAccount(client,{type:'provider_fee_expense',ownerRef:providerRef,currency:record.currency,normalBalance:'debit'}):null;
+  // Lock every affected ledger account in a stable global order before reading shared clearing funds.
+  await lockBillingAccounts(client,[clearingId,bankId,...(feeId?[feeId]:[])]);
   const clearingBalance=BigInt(await getBillingBalance(client,{type:'psp_clearing',ownerRef:providerRef,currency:record.currency}));
   if(clearingBalance<gross){await client.query('ROLLBACK');return reply.code(409).send({error:'Insufficient verified provider clearing balance; do not reconcile funds that have not been received'});}
   const postings=[{accountId:bankId,debit:net},{accountId:clearingId,credit:gross}];
-  if(fee>0n){
-   const feeId=await ensureBillingAccount(client,{type:'provider_fee_expense',ownerRef:providerRef,currency:record.currency,normalBalance:'debit'});
-   postings.splice(1,0,{accountId:feeId,debit:fee});
-  }
+  if(feeId)postings.splice(1,0,{accountId:feeId,debit:fee});
   await postBalancedTransaction(client,{idempotencyKey:'settlement-reconciled:'+record.id,source:'provider_settlement',description:'Provider settlement reconciled to PT bank account',metadata:{provider:record.provider,externalPayoutReference:record.external_payout_reference,grossAmountMinor:String(gross),feeAmountMinor:String(fee),netAmountMinor:String(net),bankStatementReference:bankReference},createdBy:req.user.id,postings});
   await client.query("UPDATE marketplace_owner_settlement_records SET status='reconciled',bank_statement_reference=$1,settled_at=$2,updated_at=now() WHERE id=$3",[bankReference,req.body.settledAt||new Date().toISOString(),record.id]);
   await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.settlement_reconciled','owner_settlement_record',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({provider:record.provider,grossAmountMinor:String(gross),feeAmountMinor:String(fee),netAmountMinor:String(net),bankStatementReference:bankReference})]);
