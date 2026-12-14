@@ -145,10 +145,17 @@ test('Wise payout rejects pending or issue-flagged transfers before looking up t
  assert.equal(calls,1);
 });
 
-test('Wise payout rejects recipient bank account, bank code or legal name mismatches',async()=>{
- const fetchImpl=async url=>new Response(JSON.stringify(url.includes('/transfers/')?wiseTransfer:{...wiseRecipient,details:{accountNumber:'9999999999',bankCode:'BCA'}}),{status:200});
- const result=await verifyWiseTransfer({transferId:'12345',amountMinor:250000,bankCode:'BCA',accountName:'PT EXAMPLE INDONESIA',accountNumber:'1234567890',fetchImpl,env:wiseEnv});
- assert.deepEqual(result,{verified:false,reason:'recipient_bank_details_mismatch'});
+test('Wise payout rejects recipient account number, bank code and legal name mismatches',async()=>{
+ const mismatches=[
+  {...wiseRecipient,details:{...wiseRecipient.details,accountNumber:'9999999999'}},
+  {...wiseRecipient,details:{...wiseRecipient.details,bankCode:'BNI'}},
+  {...wiseRecipient,name:{fullName:'OTHER COMPANY'}}
+ ];
+ for(const recipient of mismatches){
+  const fetchImpl=async url=>new Response(JSON.stringify(url.includes('/transfers/')?wiseTransfer:recipient),{status:200});
+  const result=await verifyWiseTransfer({transferId:'12345',amountMinor:250000,bankCode:'BCA',accountName:'PT EXAMPLE INDONESIA',accountNumber:'1234567890',fetchImpl,env:wiseEnv});
+  assert.deepEqual(result,{verified:false,reason:'recipient_bank_details_mismatch'});
+ }
 });
 
 test('Wise payout rejects transfer amount/currency mismatch, malformed IDs and untrusted API hosts',async()=>{
