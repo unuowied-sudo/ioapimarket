@@ -53,7 +53,7 @@ test('Payoneer Owner payouts require the outgoing gate and independently verifie
 test('retired Wise destinations and settlement accounts cannot be reactivated through Admin routes',()=>{
  assert.match(server,/destination\.provider==='wise_business'&&req\.body\.decision==='verified'/);
  assert.match(server,/existingAccount\.provider==='wise_business'[\s\S]*cannot be reactivated/);
- assert.match(server,/payout\.payout_provider==='wise_business'[\s\S]*cannot be claimed/);
+ assert.match(server,/payout\?\.payout_provider==='wise_business'[\s\S]*cannot be claimed/);
  assert.match(server,/payout\.payout_provider==='wise_business'[\s\S]*cannot be newly settled/);
  assert.match(server,/app\.post\('\/api\/v1\/admin\/payout-destinations\/:id\/reveal'/);
  assert.match(server,/billing\.payout_destination_identifier_revealed/);
