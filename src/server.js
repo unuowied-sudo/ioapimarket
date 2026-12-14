@@ -2619,7 +2619,7 @@ app.post('/api/v1/admin/polar/catalog/:catalogKey/:version/publish',async(req,re
   const active=(await client.query("SELECT version FROM marketplace_polar_catalog_versions WHERE catalog_key=$1 AND status='active' FOR UPDATE",[catalog.catalog_key])).rows[0];
   if(active){await client.query('ROLLBACK');return reply.code(409).send({error:'Retire the current active catalog version before publishing a replacement',activeVersion:active.version});}
   if(catalog.currency!=='USD'){await client.query('ROLLBACK');return reply.code(409).send({error:'Polar catalog publication is USD-only'});}
-  const publicationArgs={accessToken:process.env.POLAR_ACCESS_TOKEN,productId:catalog.polar_product_id,catalogKey:catalog.catalog_key,priceId:catalog.polar_price_id,priceAmountMinor:Number(catalog.price_amount_minor),recurringInterval:catalog.recurring_interval,recurringIntervalCount:catalog.recurring_interval_count};
+  const publicationArgs={accessToken:process.env.POLAR_ACCESS_TOKEN,productId:catalog.polar_product_id,catalogKey:catalog.catalog_key,catalogVersion:catalog.version,priceId:catalog.polar_price_id,priceAmountMinor:Number(catalog.price_amount_minor),recurringInterval:catalog.recurring_interval,recurringIntervalCount:catalog.recurring_interval_count};
   try{await publishPolarCatalogProduct(publicationArgs);}
   catch(firstError){
    // PATCH may have succeeded remotely even when the response timed out. Re-read and retry idempotently.
