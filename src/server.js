@@ -380,9 +380,10 @@ app.post('/api/v1/customers/wallet/alternative-topups',{schema:{body:{type:'obje
  if(isPayoneer&&!['USD','IDR'].includes(payoneerCurrency))return reply.code(503).send({error:'Payoneer receiving-account currency must be explicitly configured as USD or IDR'});
  if(isPayoneer&&amount<(walletCurrency==='IDR'?10000:1000))return reply.code(400).send({error:walletCurrency==='IDR'?'Payoneer transfer minimum is IDR 10,000':'Payoneer transfer minimum is USD 10.00'});
  if(!isPayoneer&&amount<1000)return reply.code(400).send({error:'Minimum Polar, PayPal or stablecoin top-up is USD 10.00'});
+ if(isPolar&&amount>99999999)return reply.code(400).send({error:'Polar custom checkout amount cannot exceed 99,999,999 cents'});
  const now=new Date(),expires=new Date(now.getTime()+(isPayoneer?24*60*60*1000:30*60*1000)),reference='alt-'+randomUUID();
  let config={};
- if(isPolar&&(!process.env.POLAR_ACCESS_TOKEN||!process.env.POLAR_PRODUCT_ID||!/^(whsec_|polar_whs_)/.test(String(process.env.POLAR_WEBHOOK_SECRET||''))||!/^https:\/\//i.test(publicUrl)))return reply.code(503).send({error:'Polar access token, product, webhook secret and HTTPS app URL must be configured'});
+ if(isPolar&&(!process.env.POLAR_ACCESS_TOKEN||!POLAR_UUID_PATTERN.test(process.env.POLAR_PRODUCT_ID||'')||!/^(whsec_|polar_whs_)/.test(String(process.env.POLAR_WEBHOOK_SECRET||''))||!/^https:\/\//i.test(publicUrl)))return reply.code(503).send({error:'Polar access token, product, webhook secret and HTTPS app URL must be configured'});
  if(method==='paypal'&&(!process.env.PAYPAL_CLIENT_ID||!process.env.PAYPAL_CLIENT_SECRET))return reply.code(503).send({error:'PayPal is not configured'});
  if(method==='lemon_squeezy'&&(process.env.LEMON_SQUEEZY_ENABLED!=='true'||!process.env.LEMON_SQUEEZY_API_KEY||!process.env.LEMON_SQUEEZY_STORE_ID||!process.env.LEMON_SQUEEZY_VARIANT_ID||String(process.env.LEMON_SQUEEZY_WEBHOOK_SECRET||'').length<16))return reply.code(503).send({error:'Lemon Squeezy API, store, variant and webhook secrets must be configured'});
  if(method==='usdt_trc20'){
