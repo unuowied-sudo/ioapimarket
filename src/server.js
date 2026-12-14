@@ -279,7 +279,7 @@ app.post('/api/v1/customers/orders/polar-checkout',{schema:{body:{type:'object',
   const amount=Number(pricing.unit_amount_minor);
   const polarProductId=pricing.billing_interval==='month'?process.env.POLAR_MONTHLY_PRODUCT_ID:process.env.POLAR_ANNUAL_PRODUCT_ID;
   if(!POLAR_UUID_PATTERN.test(polarProductId||'')){await client.query('ROLLBACK');return reply.code(503).send({error:'The Polar recurring product for this billing interval is not configured'});}
-  if(!Number.isSafeInteger(amount)||amount<1000||amount>99999999){await client.query('ROLLBACK');return reply.code(409).send({error:'Subscription price is outside Polar custom-checkout limits.'});}
+  if(!Number.isSafeInteger(amount)||amount<1||amount>99999999){await client.query('ROLLBACK');return reply.code(409).send({error:'Subscription price is outside Polar custom-checkout limits.'});}
   if(!Number.isSafeInteger(Number(pricing.included_calls))||Number(pricing.included_calls)<=0){await client.query('ROLLBACK');return reply.code(409).send({error:'Subscription must include a positive call quota.'});}
   const snapshot={listingId:listing.id,listingSlug:listing.slug,listingName:listing.name,developerId:listing.developer_id,planId:pricing.plan_id||null,planTier:pricing.plan_tier||null,chargeModel:pricing.charge_model||null,pricingModel:pricing.model,billingInterval:pricing.billing_interval,includedCalls:Number(pricing.included_calls),maxCalls:pricing.max_calls===null?null:Number(pricing.max_calls),overageEnabled:Boolean(pricing.overage_enabled),overagePriceMinor:String(pricing.overage_price_minor||0),perCallPriceMinor:String(pricing.per_call_price_minor||0),currency:'USD',amountMinor:String(amount),polarProductId};
   const requestHash=createHash('sha256').update(JSON.stringify({customerId:customer.id,...snapshot})).digest('hex');
@@ -296,7 +296,7 @@ app.post('/api/v1/customers/orders/polar-checkout',{schema:{body:{type:'object',
   await client.query('COMMIT');
  }catch(error){await client.query('ROLLBACK');req.log.error({err:error},'Polar marketplace purchase intent creation failed');return reply.code(500).send({error:'Could not prepare Polar marketplace checkout'});}finally{client.release();}
  try{
-  const checkout=await createPolarCheckout({accessToken:process.env.POLAR_ACCESS_TOKEN,productId:polarProductId,amountMinor:Number(intent.amount_minor),intentId:intent.id,customerId:customer.id,email:customer.email,successUrl:new URL('/marketplace?polar_purchase=complete',publicUrl).toString(),returnUrl:new URL('/marketplace',publicUrl).toString()});
+  const checkout=await createPolarCheckout({accessToken:process.env.POLAR_ACCESS_TOKEN,productId:polarProductId,amountMinor:Number(intent.amount_minor),minimumAmountMinor:1,intentId:intent.id,customerId:customer.id,email:customer.email,successUrl:new URL('/marketplace?polar_purchase=complete',publicUrl).toString(),returnUrl:new URL('/marketplace',publicUrl).toString()});
   const saved=await pool.query("UPDATE marketplace_polar_purchase_intents SET provider_checkout_id=$1,checkout_url=$2,updated_at=now() WHERE id=$3 AND status='pending' AND provider_checkout_id IS NULL RETURNING id,status,checkout_url",[checkout.checkoutId,checkout.checkoutUrl,intent.id]);
   if(saved.rowCount)return reply.code(201).send({id:intent.id,status:saved.rows[0].status,checkoutUrl:saved.rows[0].checkout_url});
   const recovered=(await pool.query("SELECT id,status,checkout_url FROM marketplace_polar_purchase_intents WHERE id=$1",[intent.id])).rows[0];
@@ -2661,7 +2661,7 @@ app.post('/api/v1/integrations/polar/webhook',{config:{rawBody:true}},async(req,
      try{
       const checkoutId=purchase.provider_checkout_id||String(data.checkout_id);
       const order=await fetchPolarOrder({accessToken:process.env.POLAR_ACCESS_TOKEN,orderId:data.id});
-      const verified=verifyPolarPaidOrder(order,{orderId:data.id,intentId,customerId:String(purchase.customer_id),productId:purchase.pricing_snapshot?.polarProductId,checkoutId,amountMinor:Number(purchase.amount_minor),expectedRecurringInterval:purchase.billing_interval});
+      const verified=verifyPolarPaidOrder(order,{orderId:data.id,intentId,customerId:String(purchase.customer_id),productId:purchase.pricing_snapshot?.polarProductId,checkoutId,amountMinor:Number(purchase.amount_minor),minimumAmountMinor:1,expectedRecurringInterval:purchase.billing_interval});
       if(verified){
        const client=await pool.connect();
        try{
