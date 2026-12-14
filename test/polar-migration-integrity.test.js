@@ -39,12 +39,14 @@ test('Polar catalog versions are immutable and subscriptions are pinned to exact
  assert.match(catalog,/polar_price_id uuid NOT NULL UNIQUE/);
  assert.match(catalog,/Polar catalog terms are immutable; create a new catalog version/);
  assert.match(catalog,/CREATE UNIQUE INDEX marketplace_polar_catalog_one_active_version_idx/);
+ assert.match(catalog,/CHECK \(status<>'draft' OR visibility='draft'\)/);
  assert.match(catalog,/FOREIGN KEY \(catalog_key,catalog_version,charge_model,polar_product_id,polar_price_id,currency,price_amount_minor,recurring_interval,recurring_interval_count\)/);
 });
 
 test('Polar subscription event evidence is idempotent and finalized event facts cannot be rewritten',()=>{
  assert.match(catalog,/CREATE TABLE marketplace_polar_subscriptions/);
  assert.match(catalog,/polar_subscription_id uuid NOT NULL UNIQUE/);
+ assert.match(catalog,/customer_id uuid NOT NULL REFERENCES marketplace_customers\(id\)/);
  assert.match(catalog,/CREATE UNIQUE INDEX marketplace_polar_subscriptions_one_current_per_sku_idx/);
  assert.match(catalog,/CREATE TABLE marketplace_polar_subscription_events/);
  assert.match(catalog,/provider_event_id text NOT NULL UNIQUE/);
