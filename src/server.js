@@ -2786,42 +2786,6 @@ for (const signal of ['SIGINT','SIGTERM']) {
   catch (error) { app.log.error({err:error},'Graceful shutdown failed'); process.exit(1); }
  });
 }
-},version:{type:'integer',minimum:1}}},body:{type:'object',additionalProperties:false,required:['confirm'],properties:{confirm:{type:'boolean',const:true}}}}},async(req,reply)=>{
- if(!pool)return reply.code(503).send({error:'Database is required'});
- if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin approval required'});
- if(!process.env.POLAR_ACCESS_TOKEN)return reply.code(503).send({error:'Polar product management is not configured'});
- const client=await pool.connect();
- let providerPublished=false,providerOutcomeUncertain=false;
- try{
-  await client.query('BEGIN');
-  await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',['ioapimarket:polar-catalog:'+req.params.catalogKey]);
-  const catalog=(await client.query("SELECT id,catalog_key,version,charge_model,recurring_interval,recurring_interval_count,currency,price_amount_minor::text AS price_amount_minor,polar_product_id,polar_price_id,status,visibility FROM marketplace_polar_catalog_versions WHERE catalog_key=$1 AND version=$2 FOR UPDATE",[req.params.catalogKey,req.params.version])).rows[0];
-  if(!catalog){await client.query('ROLLBACK');return reply.code(404).send({error:'Polar catalog version not found'});}
-  if(catalog.status!=='draft'||catalog.visibility!=='draft'){await client.query('ROLLBACK');return reply.code(409).send({error:'Only an unpublished Polar catalog draft can be activated'});}
-  const active=(await client.query("SELECT version FROM marketplace_polar_catalog_versions WHERE catalog_key=$1 AND status='active' FOR UPDATE",[catalog.catalog_key])).rows[0];
-  if(active){await client.query('ROLLBACK');return reply.code(409).send({error:'Retire the current active catalog version before publishing a replacement',activeVersion:active.version});}
-  if(catalog.currency!=='USD'){await client.query('ROLLBACK');return reply.code(409).send({error:'Polar catalog publication is USD-only'});}
-  const publicationArgs={accessToken:process.env.POLAR_ACCESS_TOKEN,productId:catalog.polar_product_id,catalogKey:catalog.catalog_key,priceId:catalog.polar_price_id,priceAmountMinor:Number(catalog.price_amount_minor),recurringInterval:catalog.recurring_interval,recurringIntervalCount:catalog.recurring_interval_count};
-  try{await publishPolarCatalogProduct(publicationArgs);}
-  catch(firstError){
-   // PATCH may have succeeded remotely even when the response timed out. Re-read and retry idempotently.
-   providerOutcomeUncertain=true;
-   await publishPolarCatalogProduct(publicationArgs);
-  }
-  providerPublished=true;providerOutcomeUncertain=false;
-  const updated=await client.query("UPDATE marketplace_polar_catalog_versions SET status='active',visibility='public',activated_by=$1,activated_at=COALESCE(activated_at,now()),updated_at=now() WHERE id=$2 AND status='draft' AND visibility='draft' RETURNING id,catalog_key,version,status,visibility,activated_at",[req.user.id,catalog.id]);
-  if(!updated.rowCount)throw new Error('Polar catalog database activation lost its locked draft state');
-  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.polar_catalog_published','polar_catalog_version',$2,$3::jsonb)",[req.user.id,catalog.id,JSON.stringify({catalogKey:catalog.catalog_key,version:catalog.version,polarProductId:catalog.polar_product_id,polarPriceId:catalog.polar_price_id})]);
-  await client.query('COMMIT');
-  return {item:updated.rows[0],provider:'polar',providerPublished:true};
- }catch(error){
-  try{await client.query('ROLLBACK');}catch{}
-  req.log.warn({err:error,providerPublished,catalogKey:req.params.catalogKey,version:req.params.version},'Polar catalog publication did not complete atomically');
-  if(providerPublished)return reply.code(202).send({error:'Polar product is public but local catalog activation requires reconciliation. Retry this exact version; do not create a replacement product.',reconciliationRequired:true});
-  if(providerOutcomeUncertain)return reply.code(202).send({error:'Polar publication outcome is uncertain. Reconcile this exact catalog version before retrying; do not create a replacement product.',reconciliationRequired:true});
-  return reply.code(502).send({error:'Polar product could not be published. The local catalog remains unchanged.'});
- }finally{client.release();}
-});
 
 app.post('/api/v1/integrations/polar/webhook',{config:{rawBody:true}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
