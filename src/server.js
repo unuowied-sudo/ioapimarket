@@ -285,6 +285,7 @@ app.post('/api/v1/customers/orders/polar-checkout',{schema:{body:{type:'object',
   if(!inserted.rowCount){
    intent=(await client.query("SELECT * FROM marketplace_polar_purchase_intents WHERE customer_id=$1 AND idempotency_key=$2 FOR UPDATE",[customer.id,req.body.idempotencyKey])).rows[0];
    if(!intent||intent.request_hash!==requestHash){await client.query('ROLLBACK');return reply.code(409).send({error:'Idempotency key was already used for a different marketplace purchase'});}
+   if(['failed','expired'].includes(intent.status)){await client.query('COMMIT');return reply.code(409).send({error:'The previous Polar checkout attempt is closed. Submit a new request with a new idempotency key.'});}
    await client.query('COMMIT');
    if(intent.checkout_url)return {id:intent.id,status:intent.status,checkoutUrl:intent.checkout_url,replayed:true};
    return reply.code(202).send({id:intent.id,status:intent.status,checkoutPending:true,reconciliationRequired:true,message:'The previous Polar checkout is still being reconciled. Do not submit another request with a new key.'});
