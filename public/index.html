@@ -442,6 +442,11 @@ html[data-theme="dark"] .portal-login-links{
         <p class="muted small">Signed Lemon Squeezy refund/dispute exceptions pause Buyer wallet spending until an administrator records independent resolution evidence. Releasing a hold does not reverse or alter ledger entries.</p>
         <div id="wallet-hold-review-items" class="stack"><p class="muted small">No active holds loaded.</p></div>
       </section>
+      <section class="card hidden" id="settlement-account-review-card">
+        <div class="row"><strong>Owner settlement account review</strong><button id="settlement-account-refresh" class="secondary" type="button">Refresh</button></div>
+        <p class="muted small">Admin-only. Verify provider account ownership and merchant eligibility independently. Payoneer accounts can only be enabled when the Payoneer receiving-account gate is active.</p>
+        <div id="settlement-account-review-items" class="stack"><p class="muted small">Settlement account queue not loaded.</p></div>
+      </section>
       <section class="card hidden" id="payout-destination-review-card">
         <div class="row"><strong>Owner PayPal & crypto destination verification</strong><button id="payout-destination-refresh" class="secondary" type="button">Refresh</button></div>
         <p class="muted small">PayPal email ownership is manually checked by an independent admin using external provider evidence. Crypto destinations require a valid wallet signature before admin approval.</p>
