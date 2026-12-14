@@ -362,7 +362,7 @@ app.get('/api/v1/customers/wallet',async(req,reply)=>{
 app.get('/api/v1/customers/wallet/payment-methods',async(req,reply)=>{
  const customer=await getMarketplaceCustomer(req);if(!customer)return reply.code(401).send({error:'Customer authentication required'});
  return {items:[
-  {id:'polar',label:'Polar.sh',currency:'USD',enabled:Boolean(process.env.POLAR_ACCESS_TOKEN&&process.env.POLAR_PRODUCT_ID&&/^(whsec_|polar_whs_)/.test(String(process.env.POLAR_WEBHOOK_SECRET||''))&&/^https:\/\//i.test(publicUrl)),settlement:'webhook_verified'},
+  {id:'polar',label:'Polar.sh',currency:'USD',enabled:Boolean(process.env.POLAR_ACCESS_TOKEN&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(process.env.POLAR_PRODUCT_ID||'')&&/^(whsec_|polar_whs_)/.test(String(process.env.POLAR_WEBHOOK_SECRET||''))&&/^https:\/\//i.test(publicUrl)),settlement:'webhook_verified'},
   {id:'paypal',label:'PayPal',currency:'USD',enabled:Boolean(process.env.PAYPAL_CLIENT_ID&&process.env.PAYPAL_CLIENT_SECRET&&/^https:\/\//i.test(publicUrl)),settlement:'automatic'},
   ...(process.env.LEMON_SQUEEZY_ENABLED==='true'&&process.env.LEMON_SQUEEZY_API_KEY&&process.env.LEMON_SQUEEZY_STORE_ID&&process.env.LEMON_SQUEEZY_VARIANT_ID&&String(process.env.LEMON_SQUEEZY_WEBHOOK_SECRET||'').length>=16&&/^https:\/\//i.test(process.env.LEMON_SQUEEZY_CHECKOUT_REDIRECT_URL||publicUrl)?[{id:'lemon_squeezy',label:'Lemon Squeezy',currency:'USD',enabled:true,settlement:'webhook_verified'}]:[]),
   {id:'usdt_trc20',label:'USDT (TRC-20)',currency:'USD',network:'TRON',enabled:Boolean(tronAddressHex(process.env.USDT_TRC20_DEPOSIT_ADDRESS)&&/^https:\/\//i.test(process.env.TRON_SOLIDITY_API_URL||'')),settlement:'on_chain'},
@@ -378,7 +378,7 @@ app.post('/api/v1/customers/wallet/alternative-topups',{schema:{body:{type:'obje
  const isPolar=method==='polar',isPayoneer=method==='payoneer_transfer',payoneerCurrency=process.env.PAYONEER_RECEIVING_CURRENCY||'USD',walletCurrency=isPayoneer?payoneerCurrency:'USD',assetCode=(method==='usdt_trc20'||method==='usdt_bep20')?'USDT':method==='usdc_solana'?'USDC':walletCurrency;
  if(isPayoneer&&!['USD','IDR'].includes(payoneerCurrency))return reply.code(503).send({error:'Payoneer receiving-account currency must be explicitly configured as USD or IDR'});
  if(isPayoneer&&amount<(walletCurrency==='IDR'?10000:1000))return reply.code(400).send({error:walletCurrency==='IDR'?'Payoneer transfer minimum is IDR 10,000':'Payoneer transfer minimum is USD 10.00'});
- if(!isPayoneer&&amount<1000)return reply.code(400).send({error:'Minimum PayPal or stablecoin top-up is USD 10.00'});
+ if(!isPayoneer&&amount<1000)return reply.code(400).send({error:'Minimum Polar, PayPal or stablecoin top-up is USD 10.00'});
  const now=new Date(),expires=new Date(now.getTime()+(isPayoneer?24*60*60*1000:30*60*1000)),reference='alt-'+randomUUID();
  let config={};
  if(isPolar&&(!process.env.POLAR_ACCESS_TOKEN||!process.env.POLAR_PRODUCT_ID||!/^(whsec_|polar_whs_)/.test(String(process.env.POLAR_WEBHOOK_SECRET||''))||!/^https:\/\//i.test(publicUrl)))return reply.code(503).send({error:'Polar access token, product, webhook secret and HTTPS app URL must be configured'});
