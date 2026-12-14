@@ -37,7 +37,7 @@ The owner-level PayPal, USDT TRC-20, USDT BEP-20, USDC Solana, and eligible Payo
 3. Create a local payment intent in a pending state with an immutable snapshot: buyer, seller allocation inputs, internal product, Polar product/price reference, currency, amount, billing mode, and expiry.
 4. Create a Polar hosted checkout using server-side credentials and a stable internal correlation ID in checkout metadata / external customer identity where supported.
 5. Persist the Polar checkout ID and return only a validated HTTPS Polar checkout URL.
-6. Grant entitlements, credit wallets, and post seller payable ledger entries only after an authenticated Polar webhook and authoritative order verification confirm the correct paid order, amount, currency, product, customer correlation, and live/sandbox mode.
+6. For `order.paid`, retrieve the order through Polar's authenticated `GET /v1/orders/{id}` API and compare its paid status, base subtotal, currency, product, checkout, customer external ID, and internal intent metadata against the locked local intent. The current implementation persists the verified order ID and timestamp but leaves the intent in `manual_review`; it does not yet credit wallets or allocate Seller payable entries.
 7. Treat browser success / cancel redirects as UX only. They are never proof of payment.
 8. Reconcile late, duplicate, missing, refunded, disputed, and out-of-order events without double-credit or double-reversal.
 
@@ -57,7 +57,8 @@ The receiver must:
 - detect a reused delivery identity with a different payload as a security conflict;
 - acknowledge only after durable event persistence;
 - process events asynchronously / transactionally with row locks;
-- fetch the authoritative Polar resource when event payload completeness or ordering is uncertain;
+- for `order.paid`, fetch the authoritative order through `GET /v1/orders/{id}` and compare exact intent, Buyer external ID, product, checkout, USD currency and base subtotal before linking the order to the intent; this is implemented, but remains `manual_review` and performs no ledger credit;
+- keep retryable API/network failures in the durable inbox and return a retryable response; duplicate delivery IDs may safely re-run the authoritative check without duplicating any financial posting;
 - never trust a client redirect, email, or unverified event body to settle money;
 - keep unknown outcomes in a reconciliation hold instead of releasing reserved funds.
 
@@ -114,7 +115,7 @@ The Owner finance screen can register a separate `polar` / `polar_connect` settl
 
 1. Confirm Polar account eligibility, business onboarding, and merchant-of-record approval for IO API Market's exact product category and legal entity.
 2. Confirm supported payout destination / country / currency for the actual Polar account. Do not infer Indonesia eligibility from Polar's general global-market claims.
-3. Confirm the current webhook signature implementation and exact event names using Polar's official documentation / SDK.
+3. Confirm the current webhook signature implementation and subscribe to the documented `order.paid`, `order.updated`, `order.refunded`, and relevant `refund.*` / dispute events using Polar's official documentation / SDK. `order.paid` is now used for authoritative order lookup, but refunds/disputes are not yet auto-reconciled.
 4. Confirm the exact product and price catalog for one-time API purchases, Basic / Plus / Pro plans, monthly / annual subscriptions, usage overages, and prepaid credits. The Buyer wallet top-up product must be configured as a Polar custom-price product; Polar ignores the checkout amount override for fixed/free prices and caps custom checkout amount at 99,999,999 cents. The integration enforces this API ceiling and validates the returned checkout amount, currency and product before returning a checkout URL.
 5. Confirm how marketplace seller allocation and refunds / chargebacks are handled contractually and operationally under the single Polar supplier account.
 6. Confirm whether any Polar native payout can be directed to a destination other than the supported connected payout account. Until proven, keep Polar settlement separate from platform alternative payout rails.
