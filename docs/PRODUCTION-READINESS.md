@@ -42,7 +42,7 @@ Keep `MCP_ALLOWED_HOSTS` empty until a controlled egress proxy/firewall blocks l
 ## Provider and money movement gates
 
 - Xendit hosted wallet top-ups use the native callback-token validation path. Test payment creation, callback authentication, amount/currency/reference binding, duplicate callbacks, expired sessions and ledger balancing in Xendit test mode.
-- Lemon Squeezy and Wise Business settlement webhooks currently verify signatures and persist events as `manual_review`. They do not automatically initiate payouts or reconcile bank receipt.
+- Lemon Squeezy webhooks verify signatures and persist events as `manual_review`. Payoneer Buyer receiving-account transfers and Owner payouts are manual-review flows; a Payoneer webhook/API integration is not enabled until the PT has approved partner access and provider-specific signature/status documentation.
 - Owner payout requests are requests, not provider transfers. Keep payouts manual until provider sandbox onboarding, destination verification, independent reviewer controls, failure/return handling and statement reconciliation have been tested end-to-end.
 - Do not use production funds for tests. Do not mark settlement accounts eligible/verified based only on user-entered details.
 - The separate timestamped payment HMAC adapter in PR #26 remains unmerged and is not active in this branch. Do not configure it as an active callback until its code and migration are reviewed, integrated and tested.
@@ -58,7 +58,7 @@ Keep `MCP_ALLOWED_HOSTS` empty until a controlled egress proxy/firewall blocks l
 - ASVS 5.0.0 L1/L2 register: every applicable requirement needs evidence and independent review. No compliance claim is made by this project.
 - Branch protection on `main`, required successful CI, signed release policy and provenance verification.
 - Full authenticated E2E tests with buyer/seller/owner/admin identities, including cross-tenant IDOR and negative authorization tests.
-- Xendit, Wise Business and Lemon Squeezy sandbox credentials, verified webhook fixtures, payout/settlement test cases and bank reconciliation evidence.
+- Payoneer receiving-account approval and exact IDR bank details, Payoneer partner/API access (if automated payouts are enabled later), Lemon Squeezy sandbox credentials, verified webhook fixtures, payout/settlement test cases and bank reconciliation evidence.
 
 ## Release decision checklist
 
