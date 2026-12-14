@@ -158,3 +158,23 @@ export async function ensurePolarCustomer({accessToken,externalId,email,name=nul
  }
  const error=new Error('Polar customer creation failed with HTTP '+created.status);error.providerStatus=created.status;throw error;
 }
+
+
+export async function createPolarCustomerPortalSession({accessToken,customerId,returnUrl,apiBaseUrl='https://api.polar.sh',fetchImpl=fetch}) {
+ if(typeof accessToken!=='string'||accessToken.length<20)throw new Error('Polar access token is not configured');
+ if(typeof customerId!=='string'||!UUID_ANY.test(customerId))throw new Error('A valid Polar customer UUID is required');
+ let base;try{base=new URL(apiBaseUrl);}catch{throw new Error('Polar API base URL is invalid');}
+ if(base.protocol!=='https:'||base.hostname!=='api.polar.sh'||base.pathname!=='/'||base.search||base.hash)throw new Error('Polar API base URL must be the official production API origin');
+ let back;try{back=new URL(returnUrl);}catch{throw new Error('Polar portal return URL is invalid');}
+ if(back.protocol!=='https:'||back.username||back.password||back.hash)throw new Error('Polar portal return URL must be credential-free HTTPS');
+ const response=await fetchImpl('https://api.polar.sh/v1/customer-sessions/',{
+  method:'POST',headers:{authorization:'Bearer '+accessToken,'content-type':'application/json',accept:'application/json'},
+  body:JSON.stringify({customer_id:customerId,return_url:back.toString()}),redirect:'error',signal:AbortSignal.timeout(12000)
+ });
+ if(!response.ok){const error=new Error('Polar customer portal session creation failed with HTTP '+response.status);error.providerStatus=response.status;throw error;}
+ const body=await response.json();
+ let portalUrl;try{portalUrl=new URL(body?.customer_portal_url||'');}catch{throw new Error('Polar returned an invalid customer portal URL');}
+ if(portalUrl.protocol!=='https:'||!/(^|\\.)polar\\.sh$/i.test(portalUrl.hostname)||portalUrl.username||portalUrl.password)throw new Error('Polar returned an untrusted customer portal URL');
+ if(body.customer_id!==customerId||typeof body.token!=='string'||!body.token||!Number.isFinite(Date.parse(body.expires_at)))throw new Error('Polar customer portal session does not match the requested customer');
+ return {portalUrl:portalUrl.toString(),expiresAt:body.expires_at};
+}
