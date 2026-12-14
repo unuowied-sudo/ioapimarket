@@ -254,6 +254,61 @@ app.get('/api/v1/customers/entitlements',async(req,reply)=>{
  const {rows}=await pool.query("SELECT e.id,e.status,e.call_limit,e.calls_used,e.included_calls,e.max_calls,e.overage_enabled,e.overage_price_minor,e.per_call_price_minor,e.plan_id,e.plan_tier,e.charge_model,e.subscription_renews_at,e.granted_at,e.expires_at,l.id AS listing_id,l.slug,l.name,l.category,o.currency,oi.pricing_model,oi.billing_interval FROM api_purchase_entitlements e JOIN marketplace_order_items oi ON oi.id=e.order_item_id JOIN marketplace_orders o ON o.id=oi.order_id JOIN api_listings l ON l.id=e.listing_id WHERE e.customer_id=$1 AND o.status='paid' ORDER BY e.granted_at DESC",[customer.id]);
  return {items:rows};
 });
+app.post('/api/v1/customers/orders/polar-checkout',{schema:{body:{type:'object',additionalProperties:false,required:['listingId','planId','idempotencyKey'],properties:{listingId:{type:'string',format:'uuid'},planId:{type:'string',format:'uuid'},idempotencyKey:{type:'string',minLength:8,maxLength:160}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const customer=await getMarketplaceCustomer(req);if(!customer)return reply.code(401).send({error:'Customer authentication required'});
+ if(!process.env.POLAR_ACCESS_TOKEN||!/^(whsec_|polar_whs_)/.test(String(process.env.POLAR_WEBHOOK_SECRET||''))||!/^https:\/\//i.test(process.env.APP_PUBLIC_URL||''))return reply.code(503).send({error:'Polar checkout and signed webhook configuration are required'});
+ let publicUrl;try{publicUrl=new URL(process.env.APP_PUBLIC_URL);}catch{return reply.code(503).send({error:'APP_PUBLIC_URL is invalid'});}
+ if(publicUrl.protocol!=='https:'||publicUrl.username||publicUrl.password)return reply.code(503).send({error:'APP_PUBLIC_URL must be a credential-free HTTPS origin'});
+ const client=await pool.connect();let intent;
+ try{
+  await client.query('BEGIN');
+  await client.query("SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))",[customer.id,req.body.listingId]);
+  const listing=(await client.query("SELECT l.id,l.slug,l.name,l.developer_id FROM api_listings l JOIN developer_profiles d ON d.id=l.developer_id WHERE l.id=$1 AND l.status='approved' AND d.verification_status='verified' FOR SHARE OF l,d",[req.body.listingId])).rows[0];
+  if(!listing){await client.query('ROLLBACK');return reply.code(404).send({error:'Approved API listing not found'});}
+  const plan=(await client.query("SELECT id AS plan_id,tier AS plan_tier,charge_model,currency,price_minor,included_calls,max_calls,overage_enabled,overage_price_minor,per_call_price_minor,billing_interval FROM api_listing_plans WHERE id=$1 AND listing_id=$2 AND is_active=true FOR SHARE",[req.body.planId,listing.id])).rows[0];
+  if(!plan){await client.query('ROLLBACK');return reply.code(404).send({error:'Active API listing plan not found'});}
+  if(plan.charge_model!=='per_skill'||plan.currency!=='USD'||!['month','year'].includes(plan.billing_interval)||BigInt(plan.price_minor||0)<1000n||BigInt(plan.price_minor||0)>99999999n){await client.query('ROLLBACK');return reply.code(409).send({error:'Polar fixed-price checkout supports USD Basic, Plus or Pro per-skill subscriptions from 10.00 to 999,999.99 only. Per-call usage remains on its separate billing path.'});}
+  if(!Number.isSafeInteger(Number(plan.included_calls))||Number(plan.included_calls)<=0){await client.query('ROLLBACK');return reply.code(409).send({error:'Subscription must include a positive call quota.'});}
+  const catalog=(await client.query("SELECT c.id AS catalog_version_id,c.catalog_key,c.version,c.polar_product_id,c.polar_price_id,c.price_amount_minor::text AS price_amount_minor,c.currency,c.recurring_interval,c.recurring_interval_count FROM marketplace_polar_catalog_versions c JOIN api_listing_plans p ON p.id=c.plan_id AND p.listing_id=c.listing_id WHERE c.listing_id=$1 AND c.plan_id=$2 AND c.status='active' AND c.visibility='public' AND c.tier=p.tier AND c.charge_model='subscription' AND c.recurring_interval=p.billing_interval AND c.recurring_interval_count=1 AND c.currency=p.currency AND c.price_amount_minor=p.price_minor AND p.is_active=true AND p.charge_model='per_skill' AND p.currency='USD' FOR SHARE OF c,p",[listing.id,plan.plan_id])).rows[0];
+  if(!catalog){await client.query('ROLLBACK');return reply.code(409).send({error:'No published Polar catalog version matches this exact plan price. Seller changes require a newly reviewed catalog version.'});}
+  const active=(await client.query("SELECT e.id,e.expires_at FROM api_purchase_entitlements e JOIN marketplace_order_items oi ON oi.id=e.order_item_id JOIN marketplace_orders o ON o.id=oi.order_id WHERE e.customer_id=$1 AND e.listing_id=$2 AND e.status='active' AND o.status='paid' AND (e.expires_at IS NULL OR e.expires_at>now()) ORDER BY e.granted_at DESC LIMIT 1 FOR UPDATE OF e",[customer.id,listing.id])).rows[0];
+  if(active){await client.query('ROLLBACK');return reply.code(409).send({error:'An active package already exists for this API. Do not purchase a second subscription before the current term expires.',entitlementId:active.id,expiresAt:active.expires_at});}
+  const pending=(await client.query("SELECT id,status FROM marketplace_polar_purchase_intents WHERE customer_id=$1 AND listing_id=$2 AND idempotency_key<>$3 AND status IN ('pending','manual_review','manual_review_verified') AND (status IN ('manual_review','manual_review_verified') OR provider_checkout_id IS NOT NULL OR expires_at>now()) ORDER BY created_at DESC LIMIT 1 FOR UPDATE",[customer.id,listing.id,req.body.idempotencyKey])).rows[0];
+  if(pending){await client.query('ROLLBACK');return reply.code(409).send({error:'A Polar subscription checkout for this API is already open or awaiting reconciliation. Resolve it before creating another purchase.',intentId:pending.id,status:pending.status});}
+  const amount=Number(catalog.price_amount_minor);
+  if(!Number.isSafeInteger(amount)||amount<1000||amount>99999999){await client.query('ROLLBACK');return reply.code(409).send({error:'Published Polar catalog price is outside the supported checkout range.'});}
+  const snapshot={listingId:listing.id,listingSlug:listing.slug,listingName:listing.name,developerId:listing.developer_id,planId:plan.plan_id,planTier:plan.plan_tier,chargeModel:plan.charge_model,billingInterval:plan.billing_interval,includedCalls:Number(plan.included_calls),maxCalls:plan.max_calls===null?null:Number(plan.max_calls),overageEnabled:Boolean(plan.overage_enabled),overagePriceMinor:String(plan.overage_price_minor||0),perCallPriceMinor:String(plan.per_call_price_minor||0),currency:'USD',amountMinor:String(amount),polarProductId:catalog.polar_product_id,polarPriceId:catalog.polar_price_id,catalogVersionId:catalog.catalog_version_id,catalogKey:catalog.catalog_key,catalogVersion:catalog.version};
+  const requestHash=createHash('sha256').update(JSON.stringify({customerId:customer.id,...snapshot})).digest('hex');
+  const inserted=await client.query("INSERT INTO marketplace_polar_purchase_intents(customer_id,listing_id,plan_id,catalog_version_id,idempotency_key,request_hash,pricing_snapshot,amount_minor,currency,billing_interval,status) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,'USD',$9,'pending') ON CONFLICT(customer_id,idempotency_key) DO NOTHING RETURNING *",[customer.id,listing.id,plan.plan_id,catalog.catalog_version_id,req.body.idempotencyKey,requestHash,JSON.stringify(snapshot),amount,plan.billing_interval]);
+  if(!inserted.rowCount){
+   intent=(await client.query("SELECT * FROM marketplace_polar_purchase_intents WHERE customer_id=$1 AND idempotency_key=$2 FOR UPDATE",[customer.id,req.body.idempotencyKey])).rows[0];
+   if(!intent||intent.request_hash!==requestHash){await client.query('ROLLBACK');return reply.code(409).send({error:'Idempotency key was already used for a different marketplace purchase'});}
+   if(['failed','expired'].includes(intent.status)){await client.query('COMMIT');return reply.code(409).send({error:'The previous Polar checkout attempt is closed. Submit a new request with a new idempotency key.'});}
+   await client.query('COMMIT');
+   if(intent.checkout_url)return {id:intent.id,status:intent.status,checkoutUrl:intent.checkout_url,replayed:true};
+   return reply.code(202).send({id:intent.id,status:intent.status,checkoutPending:true,reconciliationRequired:true,message:'The previous Polar checkout is still being reconciled. Do not submit another request with a new key.'});
+  }
+  intent=inserted.rows[0];await client.query('COMMIT');
+ }catch(error){try{await client.query('ROLLBACK');}catch{}req.log.error({err:error},'Polar marketplace purchase intent creation failed');return reply.code(500).send({error:'Could not prepare Polar marketplace checkout'});}finally{client.release();}
+ try{
+  await ensurePolarCustomer({accessToken:process.env.POLAR_ACCESS_TOKEN,externalId:String(customer.id),email:customer.email});
+  const checkout=await createPolarCheckout({accessToken:process.env.POLAR_ACCESS_TOKEN,productId:intent.pricing_snapshot.polarProductId,priceId:intent.pricing_snapshot.polarPriceId,amountMinor:Number(intent.amount_minor),intentId:intent.id,customerId:customer.id,email:customer.email,successUrl:new URL('/marketplace?polar_purchase=complete',publicUrl).toString(),returnUrl:new URL('/marketplace',publicUrl).toString()});
+  const saved=await pool.query("UPDATE marketplace_polar_purchase_intents SET provider_checkout_id=$1,checkout_url=$2,updated_at=now() WHERE id=$3 AND status='pending' AND provider_checkout_id IS NULL RETURNING id,status,checkout_url",[checkout.checkoutId,checkout.checkoutUrl,intent.id]);
+  if(saved.rowCount)return reply.code(201).send({id:intent.id,status:saved.rows[0].status,checkoutUrl:saved.rows[0].checkout_url});
+  const recovered=(await pool.query("SELECT id,status,checkout_url FROM marketplace_polar_purchase_intents WHERE id=$1",[intent.id])).rows[0];
+  if(recovered?.checkout_url)return {id:recovered.id,status:recovered.status,checkoutUrl:recovered.checkout_url,recovered:true};
+  return reply.code(202).send({id:intent.id,status:recovered?.status||'manual_review',checkoutPending:true,reconciliationRequired:true,message:'Polar checkout outcome is being reconciled. Do not create another checkout.'});
+ }catch(error){
+  const status=Number.isInteger(error.providerStatus)?error.providerStatus:null;
+  const definiteRejection=error.code==='POLAR_PRODUCT_CONFIGURATION'||(status!==null&&status>=400&&status<500&&![408,409,425,429].includes(status));
+  const nextStatus=definiteRejection?'failed':'manual_review';
+  await pool.query("UPDATE marketplace_polar_purchase_intents SET status=$1,metadata=COALESCE(metadata,'{}'::jsonb)||$2::jsonb,updated_at=now() WHERE id=$3 AND status='pending'",[nextStatus,JSON.stringify({checkout_creation_uncertain:!definiteRejection,checkout_error_code:status}),intent.id]);
+  req.log.warn({err:error,intentId:intent.id},'Polar marketplace checkout creation failed or requires reconciliation');
+  if(definiteRejection)return reply.code(502).send({id:intent.id,status:'failed',error:'Polar rejected checkout creation. Retry with a new idempotency key.'});
+  return reply.code(202).send({id:intent.id,status:'manual_review',checkoutPending:true,reconciliationRequired:true,message:'Polar checkout outcome is uncertain. Do not submit another purchase until reconciliation completes.'});
+ }
+});
 app.post('/api/v1/customers/orders',{schema:{body:{type:'object',additionalProperties:false,required:['listingId','idempotencyKey'],properties:{listingId:{type:'string',format:'uuid'},planId:{type:'string',format:'uuid'},idempotencyKey:{type:'string',minLength:8,maxLength:160}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  const customer=await getMarketplaceCustomer(req);if(!customer)return reply.code(401).send({error:'Customer authentication required'});
