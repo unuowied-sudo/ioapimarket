@@ -11,7 +11,8 @@ test('payout execution must be claimed by a different admin from the reviewer',(
  const end=server.indexOf("app.post('/api/v1/admin/payouts/:id/release-claim'",start);
  const route=server.slice(start,end);
  assert.match(route,/payout\.status!=='approved'/);
- assert.match(route,/payout\.reviewed_by===req\.user\.id/);
+ assert.match(route,/payout\.reviewed_by,payout\.settled_by,payout\.reconciliation_hold_created_by,payout\.reconciliation_hold_previous_executor,payout\.reconciliation_resolved_by/);
+ assert.match(route,/includes\(req\.user\.id\)/);
  assert.match(route,/payout_provider==='wise_business'/);
  assert.match(route,/status='processing'/);
  assert.match(route,/execution_claimed_by=\$1/);
