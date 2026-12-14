@@ -27,7 +27,7 @@ ALTER TABLE marketplace_payout_destinations
   CHECK(provider IN ('bank_transfer','payoneer_business','wise_business','paypal_business','usdt_trc20','usdt_bep20','usdc_solana')),
   ADD CONSTRAINT marketplace_payout_destination_rail_integrity_check CHECK (
     (
-      provider IN ('bank_transfer','payoneer_business','wise_business')
+      provider IN ('bank_transfer','wise_business')
       AND destination_kind='bank'
       AND payout_currency='IDR'
       AND payout_asset IS NULL
@@ -38,6 +38,18 @@ ALTER TABLE marketplace_payout_destinations
       AND account_name IS NOT NULL
       AND account_last4 IS NOT NULL
       AND account_number_ciphertext IS NOT NULL
+      AND account_fingerprint IS NOT NULL
+    )
+    OR
+    (
+      provider='payoneer_business'
+      AND destination_kind='payoneer'
+      AND payout_currency='USD'
+      AND payout_asset IS NULL
+      AND payout_network IS NULL
+      AND payout_identifier_ciphertext IS NOT NULL
+      AND payout_identifier_fingerprint IS NOT NULL
+      AND payout_identifier_masked IS NOT NULL
       AND account_fingerprint IS NOT NULL
     )
     OR
@@ -86,6 +98,27 @@ ALTER TABLE marketplace_owner_settlement_records
 ALTER TABLE marketplace_owner_settlement_records
   ADD CONSTRAINT marketplace_owner_settlement_records_provider_check
   CHECK(provider IN ('lemon_squeezy','payoneer_business','wise_business'));
+
+ALTER TABLE marketplace_payout_destinations
+  DROP CONSTRAINT IF EXISTS marketplace_payout_destination_ownership_proof_check;
+ALTER TABLE marketplace_payout_destinations
+  ADD CONSTRAINT marketplace_payout_destination_ownership_proof_check CHECK (
+    destination_kind='bank'
+    OR status<>'verified'
+    OR (
+      ownership_proof_verified_at IS NOT NULL
+      AND ownership_proof_method IS NOT NULL
+      AND (
+        (destination_kind='paypal' AND ownership_proof_method='manual_paypal_review' AND ownership_proof_reference IS NOT NULL)
+        OR (destination_kind='crypto' AND ownership_proof_method='wallet_signature')
+        OR (destination_kind='payoneer' AND ownership_proof_method='manual_payoneer_payee_review' AND ownership_proof_reference IS NOT NULL)
+      )
+    )
+  );
+DROP INDEX IF EXISTS marketplace_payout_destination_ownership_review_idx;
+CREATE INDEX marketplace_payout_destination_ownership_review_idx
+  ON marketplace_payout_destinations(status,destination_kind,created_at)
+  WHERE beneficiary_type='owner' AND destination_kind IN ('paypal','crypto','payoneer');
 
 ALTER TABLE marketplace_provider_webhook_events
   DROP CONSTRAINT IF EXISTS marketplace_provider_webhook_events_provider_check;
