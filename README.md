@@ -26,7 +26,7 @@ Sellers can register a remote Streamable HTTP MCP endpoint from the Seller works
 
 Owner payouts are separate from Seller payouts and use the Owner payable ledger only.
 
-- Bank / Wise owner payouts remain IDR.
+- Bank / Payoneer Business owner payouts remain IDR and require manual evidence review.
 - PayPal Business destinations use a USD owner-payable balance. PayPal email ownership is independently reviewed by an admin using an external evidence reference. The actual PayPal transfer is manual in the PayPal Business portal; the payout is recorded only after a separate admin enters the PayPal transfer reference and evidence. The PayPal Payouts API is not currently integrated.
 - USDT TRC-20, Binance-Peg USDT on BEP-20 (BSC-USD), and native USDC Solana destinations require a short-lived signed-message ownership challenge. EVM and TRON signatures are recovered against the exact destination address; Solana uses Ed25519 verification.
 - Crypto requests use USD minor units and exact token base units: USDT TRC-20 (6 decimals), USDT BEP-20 (18 decimals), USDC Solana (6 decimals). No FX conversion or randomized dust is applied.
