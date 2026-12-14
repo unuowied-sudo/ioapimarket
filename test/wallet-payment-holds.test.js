@@ -29,7 +29,7 @@ test('signed Lemon Squeezy refund/dispute events are store and mode scoped and c
  assert.match(route,/storeMatches=Boolean\(process\.env\.LEMON_SQUEEZY_STORE_ID\)/);
  assert.match(route,/modeMatches=typeof eventAttributes\.test_mode==='boolean'/);
  assert.match(route,/BEGIN/);
- assert.match(route,/pg_advisory_xact_lock\(hashtext\(\$1\),hashtext\(\$2\)\)/);
+ assert.match(route,/lockBuyerWalletForException\\(client,linkedIntent\\.customer_id/);
  assert.match(route,/INSERT INTO marketplace_wallet_payment_holds/);
  assert.match(route,/ON CONFLICT\(provider,external_event_id\) DO NOTHING/);
  assert.match(route,/timingSafeEqual/);
