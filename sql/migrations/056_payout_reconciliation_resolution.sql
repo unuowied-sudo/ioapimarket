@@ -3,6 +3,7 @@
 ALTER TABLE marketplace_payout_requests
   ADD COLUMN IF NOT EXISTS reconciliation_hold_created_by uuid REFERENCES admin_users(id) ON DELETE SET NULL,
   ADD COLUMN IF NOT EXISTS reconciliation_hold_created_at timestamptz,
+  ADD COLUMN IF NOT EXISTS reconciliation_hold_previous_executor uuid REFERENCES admin_users(id) ON DELETE SET NULL,
   ADD COLUMN IF NOT EXISTS reconciliation_hold_evidence_reference text,
   ADD COLUMN IF NOT EXISTS reconciliation_hold_note text,
   ADD COLUMN IF NOT EXISTS reconciliation_resolved_by uuid REFERENCES admin_users(id) ON DELETE SET NULL,
