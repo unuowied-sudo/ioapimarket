@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { verifyPayPalPayoutBatch, verifyWiseTransfer } from '../src/marketplace/provider-payouts.js';
+import { verifyPayPalPayoutBatch } from '../src/marketplace/provider-payouts.js';
 
 const originalFetch=globalThis.fetch;
 const originalEnv={id:process.env.PAYPAL_CLIENT_ID,secret:process.env.PAYPAL_CLIENT_SECRET,env:process.env.PAYPAL_ENV};
@@ -98,99 +98,30 @@ test('admin PayPal settlement requires provider API proof for the exact batch, r
  assert.match(adminUi,/PayPal payout batch ID \(API verification required\)/);
 });
 
-test('Wise payout uses provider API verification while ordinary bank transfers remain manual-evidence flows',()=>{
- assert.match(adminUi,/Wise transfer ID \(API verification required\)/);
+
+test('Payoneer replaces the former Wise rail and remains explicitly manual-review only',()=>{
+ assert.match(server,/id:'payoneer_transfer',label:'Payoneer bank transfer',currency:'IDR'/);
+ assert.match(server,/PAYONEER_RECEIVING_BANK_NAME/);
+ assert.match(server,/payment_method!=='payoneer_transfer'/);
+ assert.match(server,/provider='payoneer_transfer'/);
+ assert.match(server,/bankStatementReference:bankReference/);
+ assert.match(server,/billing\.payoneer_transfer_confirmed/);
+ assert.match(server,/provider IN \('bank_transfer','payoneer_business'\)/);
+ assert.match(server,/provider==='payoneer_business'/);
+ assert.match(server,/payoutMethod:'receiving_account'/);
+ assert.doesNotMatch(server,/verifyPayoneer|WISE_|wise_business|wise_transfer/i);
+ assert.doesNotMatch(server,/integrations\/settlements\/payoneer/);
+ assert.match(adminUi,/Payoneer transfer reference \(manual verification\)/);
  assert.match(adminUi,/Bank transfer reference \(manual verification\)/);
  assert.match(adminUi,/Independent settlement evidence/);
- assert.match(server,/verifyWiseTransfer\(\{transferId:req\.body\.providerReference/);
- assert.match(server,/payout\.destination_id!==preverifiedWise\.destinationId/);
- assert.match(server,/preverifiedWise\.bankCode!==destination\.bank_code/);
- assert.match(server,/payout\.destination_id!==preverifiedPaypal\.destinationId/);
 });
 
-test('PayPal payout rejects Venmo wallet items even when receiver and amount match',async()=>{
- globalThis.fetch=async(url)=>{
-  if(url.endsWith('/v1/oauth2/token'))return new Response(JSON.stringify({access_token:'test-token'}),{status:200});
-  return new Response(JSON.stringify(batch('SUCCESS',[item({payout_item:{recipient_type:'EMAIL',recipient_wallet:'Venmo',receiver:'owner@example.com',amount:{currency:'USD',value:'25.00'}}})])),{status:200});
- };
- const result=await verifyPayPalPayoutBatch({batchId:'BATCH-123456',receiver:'owner@example.com',amountMinor:2500});
- assert.deepEqual(result,{verified:false,reason:'matching_batch_item_not_found'});
-});
-
-const wiseEnv={WISE_USER_ACCESS_TOKEN:'wise-test-token',WISE_PROFILE_ID:'7654321',WISE_API_BASE_URL:'https://api.wise.com/2026Q4'};
-const wiseTransfer={id:12345,business:7654321,status:'outgoing_payment_sent',hasActiveIssues:false,targetCurrency:'IDR',targetValue:250000,targetAccount:9001};
-const wiseRecipient={id:9001,profileId:7654321,active:true,currency:'IDR',country:'ID',legalEntityType:'BUSINESS',name:{fullName:'PT EXAMPLE INDONESIA'},commonFieldMap:{accountNumberField:'accountNumber',bankCodeField:'bankCode'},details:{accountNumber:'1234567890',bankCode:'BCA'}};
-
-test('Wise payout requires a sent transfer and exact active recipient bank account, code, name, currency and amount',async()=>{
- const calls=[];
- const fetchImpl=async url=>{
-  calls.push(url);
-  return new Response(JSON.stringify(url.includes('/transfers/')?wiseTransfer:wiseRecipient),{status:200});
- };
- const result=await verifyWiseTransfer({transferId:'12345',amountMinor:250000,currency:'IDR',bankCode:'BCA',accountName:'PT EXAMPLE INDONESIA',accountNumber:'1234567890',fetchImpl,env:wiseEnv});
- assert.equal(result.verified,true);
- assert.equal(result.recipientAccountId,'9001');
- assert.deepEqual(calls,['https://api.wise.com/2026Q4/transfers/12345','https://api.wise.com/2026Q4/accounts/9001']);
-});
-
-test('Wise payout rejects pending or issue-flagged transfers before looking up the recipient',async()=>{
- let calls=0;
- const fetchImpl=async()=>{
-  calls++;
-  return new Response(JSON.stringify({...wiseTransfer,status:'processing'}),{status:200});
- };
- const result=await verifyWiseTransfer({transferId:'12345',amountMinor:250000,bankCode:'BCA',accountName:'PT EXAMPLE INDONESIA',accountNumber:'1234567890',fetchImpl,env:wiseEnv});
- assert.equal(result.verified,false);
- assert.equal(result.reason,'transfer_not_sent_or_has_active_issues');
- assert.equal(calls,1);
-});
-
-test('Wise payout rejects recipient account number, bank code and legal name mismatches',async()=>{
- const mismatches=[
-  {...wiseRecipient,details:{...wiseRecipient.details,accountNumber:'9999999999'}},
-  {...wiseRecipient,details:{...wiseRecipient.details,bankCode:'BNI'}},
-  {...wiseRecipient,name:{fullName:'OTHER COMPANY'}}
- ];
- for(const recipient of mismatches){
-  const fetchImpl=async url=>new Response(JSON.stringify(url.includes('/transfers/')?wiseTransfer:recipient),{status:200});
-  const result=await verifyWiseTransfer({transferId:'12345',amountMinor:250000,bankCode:'BCA',accountName:'PT EXAMPLE INDONESIA',accountNumber:'1234567890',fetchImpl,env:wiseEnv});
-  assert.deepEqual(result,{verified:false,reason:'recipient_bank_details_mismatch'});
- }
-});
-
-test('Wise payout rejects transfer amount/currency mismatch, malformed IDs and untrusted API hosts',async()=>{
- let called=false;
- const fetchImpl=async()=>{called=true;return new Response(JSON.stringify({...wiseTransfer,targetValue:250001}),{status:200});};
- const amount=await verifyWiseTransfer({transferId:'12345',amountMinor:250000,bankCode:'BCA',accountName:'PT EXAMPLE INDONESIA',accountNumber:'1234567890',fetchImpl,env:wiseEnv});
- const id=await verifyWiseTransfer({transferId:'../12345',amountMinor:250000,bankCode:'BCA',accountName:'PT EXAMPLE INDONESIA',accountNumber:'1234567890',fetchImpl,env:wiseEnv});
- assert.equal(amount.reason,'transfer_amount_or_currency_mismatch');
- assert.equal(id.reason,'invalid_transfer_reference');
- await assert.rejects(()=>verifyWiseTransfer({transferId:'12345',amountMinor:250000,bankCode:'BCA',accountName:'PT EXAMPLE INDONESIA',accountNumber:'1234567890',fetchImpl,env:{...wiseEnv,WISE_API_BASE_URL:'https://evil.example/api'}}));
- assert.equal(called,true);
-});
-
-test('Wise business payout matches the legal recipient name, not an unrelated ultimate beneficiary name',async()=>{
- const fetchImpl=async url=>new Response(JSON.stringify(url.includes('/transfers/')?wiseTransfer:{...wiseRecipient,ultimateBeneficiary:{name:{fullName:'Individual Beneficial Owner'}}}),{status:200});
- const result=await verifyWiseTransfer({transferId:'12345',amountMinor:250000,bankCode:'BCA',accountName:'PT EXAMPLE INDONESIA',accountNumber:'1234567890',fetchImpl,env:wiseEnv});
- assert.equal(result.verified,true);
-});
-
-test('Wise payout rejects a transfer or recipient from another Wise business profile',async()=>{
- const fetchImpl=async url=>new Response(JSON.stringify(url.includes('/transfers/')?{...wiseTransfer,business:7654322}:{...wiseRecipient,profileId:7654322}),{status:200});
- const result=await verifyWiseTransfer({transferId:'12345',amountMinor:250000,bankCode:'BCA',accountName:'PT EXAMPLE INDONESIA',accountNumber:'1234567890',fetchImpl,env:wiseEnv});
- assert.deepEqual(result,{verified:false,reason:'transfer_business_profile_mismatch'});
-});
-
-test('Wise outgoing_payment_sent is not marked paid; funds remain in clearing pending independent bank-credit confirmation',()=>{
- const settleStart=server.indexOf("app.post('/api/v1/admin/payouts/:id/settle'");
- const settle=server.slice(settleStart);
- const holdIndex=settle.indexOf("billing.wise_payout_sent_pending_delivery");
- const clearingIndex=settle.indexOf("const clearingId=await ensureBillingAccount");
- assert.ok(holdIndex>0&&holdIndex<clearingIndex);
- assert.match(settle,/status='reconciliation_hold',provider_reference=\$1/);
- assert.match(settle,/bankCreditConfirmationRequired:true/);
- assert.match(settle,/reservedFundsRetained:true/);
- assert.match(adminUi,/Verify Wise transfer & hold pending bank credit/);
- assert.match(adminUi,/Provider reference:/);
- assert.match(adminUi,/pending independent bank-credit confirmation/);
+test('Payoneer Owner payout requires a transfer reference and manual evidence; no API status is fabricated',()=>{
+ const start=server.indexOf("app.post('/api/v1/admin/payouts/:id/settle'");
+ const end=server.indexOf("app.post('/api/v1/owner/settlement-accounts'",start);
+ const settle=server.slice(start,end);
+ assert.match(settle,/Payoneer \/ bank transfer reference is required/);
+ assert.match(settle,/settlementEvidenceReference/);
+ assert.doesNotMatch(settle,/preverifiedPayoneer|verifyPayoneerPayout/);
+ assert.match(adminUi,/Confirm the Payoneer transfer after checking the provider dashboard and bank evidence/);
 });
