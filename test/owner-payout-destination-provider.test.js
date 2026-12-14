@@ -181,12 +181,14 @@ test('crypto settlement verifies exact outgoing recipient, treasury source and c
  assert.ok(route.includes('payout.payout_amount_units'));
 });
 
-test('PayPal manual payout requires independently reviewed destination and external payout reference',()=>{
+test('PayPal payout requires independently reviewed destination and exact Payouts API confirmation',()=>{
  const start=server.indexOf("app.post('/api/v1/admin/payouts/:id/settle'");
  const end=server.indexOf("app.post('/api/v1/owner/settlement-accounts'",start);
  const route=server.slice(start,end);
  assert.match(route,/manual_paypal_review/);
- assert.match(route,/PayPal transfer reference is required/);
+ assert.match(route,/verifyPayPalPayoutBatch/);
+ assert.match(route,/PayPal Payouts API did not verify this exact destination and amount/);
+ assert.match(route,/settlementReference=preverifiedPaypal\.transactionId/);
 });
 
 
