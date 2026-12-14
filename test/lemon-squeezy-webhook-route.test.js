@@ -37,7 +37,7 @@ test('Lemon Squeezy Buyer webhook locks the intent and checks intent/store/varia
 
 test('signed non-order events are retained for manual review and never credited automatically',()=>{
  const other=route.slice(route.indexOf("if(eventName!=='order_created')"),route.indexOf("const orderId="));
- assert.match(other,/processing_status,related_order_id\\) VALUES\\('lemon_squeezy'/);
+ assert.match(other,/processing_status,related_order_id\) VALUES\('lemon_squeezy'/);
  assert.match(other,/manual_review/);
  assert.doesNotMatch(other,/postBalancedTransaction/);
 });
