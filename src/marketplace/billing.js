@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 
 export const PROVIDER_CLEARING_OWNER_REFS = Object.freeze({
+ polar:'00000000-0000-4000-8000-000000000009',
  paypal:'00000000-0000-4000-8000-000000000001',
  lemon_squeezy:'00000000-0000-4000-8000-000000000002',
  usdt_trc20:'00000000-0000-4000-8000-000000000003',
