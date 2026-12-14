@@ -60,7 +60,9 @@ test('Owner UI exposes Payoneer Mass Payout payee destinations and separate sett
 });
 
 test('Admin review identifies the payout rail and Payoneer Business is an allowed stored destination provider', () => {
-  assert.match(adminJs, /esc\(item\.payout_provider\|\|'bank_transfer'\)/);\n assert.match(adminJs,/data-payoneer-payee-reveal/);\n assert.match(adminJs,/Payoneer Mass Payout payee ID/);
+  assert.match(adminJs, /esc\(item\.payout_provider\|\|'bank_transfer'\)/);
+ assert.match(adminJs,/data-payoneer-payee-reveal/);
+ assert.match(adminJs,/Payoneer Mass Payout payee ID/);
   assert.match(payoneerMigration, /provider='payoneer_business'/);
   assert.match(payoneerMigration, /destination_kind='payoneer'/);
 });
@@ -84,7 +86,8 @@ test('Admin destination reveal decrypts the correct owner rail only after indepe
  const revealEnd=server.indexOf("app.get('/api/v1/admin/payout-destinations'",revealStart);
  const reveal=server.slice(revealStart,revealEnd);
  assert.match(reveal,/payout\.reviewed_by===req\.user\.id/);
- assert.match(reveal,/destination\.destination_kind==='bank'/);\n assert.match(reveal,/\['payoneer','paypal','crypto'\]/);
+ assert.match(reveal,/destination\.destination_kind==='bank'/);
+ assert.match(reveal,/\['payoneer','paypal','crypto'\]/);
  assert.match(reveal,/decryptPayoutIdentifier\(destination\.payout_identifier_ciphertext\)/);
  assert.match(reveal,/Cache-Control','no-store, private/);
  assert.match(reveal,/destinationKind:destination\.destination_kind/);
@@ -155,7 +158,8 @@ test('alternative USD payout requests reserve only verified Payoneer, PayPal or 
  assert.match(route,/owner_payable/);
  assert.match(route,/status='requested'/);
  assert.match(route,/ownership_proof_verified_at/);
- assert.match(route,/destination_kind==='payoneer'/);\n assert.match(route,/manual_payoneer_payee_review/);
+ assert.match(route,/destination_kind==='payoneer'/);
+ assert.match(route,/manual_payoneer_payee_review/);
  assert.match(route,/manual_paypal_review/);
  assert.match(route,/wallet_signature/);
  assert.match(route,/amountMinorToTokenUnits/);
