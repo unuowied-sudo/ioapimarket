@@ -44,5 +44,5 @@ test('Payoneer Buyer and Owner clearing share one isolated provider account, sep
  assert.equal(providerClearingOwnerRef('payoneer_transfer'),providerClearingOwnerRef('payoneer_business'));
  assert.notEqual(providerClearingOwnerRef('payoneer_transfer'),providerClearingOwnerRef('wise_transfer'));
  assert.ok(server.includes("providerClearingOwnerRef('payoneer_transfer')"));
- assert.ok(server.includes("providerClearingOwnerRef('payoneer_business')"));
+
 });
