@@ -236,11 +236,11 @@ export async function listPolarProducts({accessToken,organizationId=null,page=1,
  return {items:body.items,pagination:{totalCount:body.pagination.total_count,maxPage:body.pagination.max_page,page,limit}};
 }
 
-export async function createPolarProduct({accessToken,catalog,withCatalogLock,apiBaseUrl='https://api.polar.sh',fetchImpl=fetch}) {
+export async function createPolarProduct({accessToken,catalog,dbPool,apiBaseUrl='https://api.polar.sh',fetchImpl=fetch}) {
  if(typeof accessToken!=='string'||accessToken.length<20)throw new Error('Polar access token is not configured');
- if(typeof withCatalogLock!=='function')throw new Error('A database-backed catalog lock is required to prevent concurrent duplicate Polar products');
+ if(!dbPool||typeof dbPool.connect!=='function')throw new Error('A PostgreSQL pool is required to prevent concurrent duplicate Polar products');
  const origin=polarApiOrigin(apiBaseUrl),payload=buildPolarProductPayload(catalog);
- return withCatalogLock(catalog.catalogKey,async()=>{
+ return withPolarCatalogAdvisoryLock(dbPool,catalog.catalogKey,async()=>{
   const existing=await listPolarProducts({accessToken,organizationId:catalog.organizationId||null,page:1,limit:100,apiBaseUrl,fetchImpl});
   const duplicate=existing.items.find(product=>product.metadata?.iom_catalog_key===catalog.catalogKey);
   if(duplicate)throw new Error('Polar catalog key already exists; refusing to create a duplicate product');
@@ -251,4 +251,21 @@ export async function createPolarProduct({accessToken,catalog,withCatalogLock,ap
   if(!product||!UUID_ANY.test(String(product.id||''))||product.metadata?.iom_catalog_key!==catalog.catalogKey||product.visibility!=='draft'||!Array.isArray(product.prices)||product.prices.length!==1||product.prices[0].price_amount!==payload.prices[0].price_amount||String(product.prices[0].price_currency).toLowerCase()!=='usd'||product.recurring_interval!==(catalog.recurringInterval||null))throw new Error('Polar product response does not match the requested immutable catalog version');
   return {productId:product.id,catalogKey:catalog.catalogKey,name:product.name,visibility:product.visibility,recurringInterval:product.recurring_interval,prices:product.prices};
  });
+}
+
+
+export async function withPolarCatalogAdvisoryLock(pool,catalogKey,work) {
+ if(!pool||typeof pool.connect!=='function')throw new Error('A PostgreSQL pool is required for Polar catalog locking');
+ if(typeof catalogKey!=='string'||!/^[a-z0-9][a-z0-9._-]{2,79}$/.test(catalogKey)||typeof work!=='function')throw new Error('Invalid Polar catalog lock request');
+ const client=await pool.connect();
+ const lockKey='ioapimarket:polar-catalog:'+catalogKey;
+ let acquired=false;
+ try {
+  await client.query('SELECT pg_advisory_lock(hashtext($1))',[lockKey]);
+  acquired=true;
+  return await work();
+ } finally {
+  if(acquired){try{await client.query('SELECT pg_advisory_unlock(hashtext($1))',[lockKey]);}finally{client.release();}}
+  else client.release();
+ }
 }
