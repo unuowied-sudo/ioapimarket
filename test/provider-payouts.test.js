@@ -99,28 +99,35 @@ test('admin PayPal settlement requires provider API proof for the exact batch, r
 });
 
 
-test('Payoneer replaces the former Wise rail and remains explicitly manual-review only',()=>{
+test('Payoneer replaces the former Wise rail and Buyer top-ups require approved payer manual review',()=>{
  assert.match(server,/id:'payoneer_transfer',label:'Payoneer bank transfer',currency:'IDR'/);
  assert.match(server,/PAYONEER_RECEIVING_BANK_NAME/);
+ assert.match(server,/PAYONEER_RECEIVING_BANK_CODE/);
  assert.match(server,/payment_method!=='payoneer_transfer'/);
  assert.match(server,/provider='payoneer_transfer'/);
- assert.match(server,/bankStatementReference:bankReference/);
+ assert.match(server,/payerApprovalReference/);
  assert.match(server,/billing\.payoneer_transfer_confirmed/);
- assert.match(server,/provider IN \('bank_transfer','payoneer_business'\)/);
- assert.match(server,/destination_kind==='payoneer'/);\n assert.match(server,/manual_payoneer_payee_review/);
- assert.match(server,/payoutMethod:\{type:'string',enum:\['bank_transfer','paypal','receiving_account'\]\}/);
+ assert.match(server,/PAYONEER_RECEIVING_ACCOUNT_ENABLED==='true'/);
+ assert.match(marketplaceUi,/method\.id==='payoneer_transfer'/);
+ assert.match(marketplaceUi,/Only send if Payoneer has approved your payer account/);
+ assert.match(adminUi,/Payoneer Mass Payout reference \(manual verification\)/);
+ assert.match(adminUi,/Bank transfer reference \(manual verification\)/);
  assert.doesNotMatch(server,/verifyPayoneer|WISE_|wise_business|wise_transfer/i);
  assert.doesNotMatch(server,/integrations\/settlements\/payoneer/);
- assert.match(adminUi,/Payoneer transfer reference \(manual verification\)/);
- assert.match(adminUi,/Bank transfer reference \(manual verification\)/);
- assert.match(adminUi,/Independent settlement evidence/);
 });
 
-test('Payoneer Owner payout requires a transfer reference and manual evidence; no API status is fabricated',()=>{
+test('Payoneer Owner payouts use a registered USD Mass Payout payee and manual completion evidence',()=>{
+ const destinationStart=server.indexOf("app.post('/api/v1/owner/payout-destinations'");
+ const destinationEnd=server.indexOf("app.post('/api/v1/owner/payout-destinations/:id/ownership-challenge'",destinationStart);
+ const destination=server.slice(destinationStart,destinationEnd);
+ assert.match(destination,/destinationKind=provider==='paypal_business'\?'paypal':provider==='payoneer_business'\?'payoneer':'crypto'/);
+ assert.match(destination,/registered Mass Payout payee ID/);
+ assert.match(destination,/PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true'/);
  const start=server.indexOf("app.post('/api/v1/admin/payouts/:id/settle'");
  const end=server.indexOf("app.post('/api/v1/owner/settlement-accounts'",start);
  const settle=server.slice(start,end);
- assert.match(settle,/Payoneer \/ bank transfer reference is required/);
+ assert.match(settle,/Completed Payoneer Mass Payout reference is required/);
+ assert.match(settle,/manual_payoneer_payee_review/);
  assert.match(settle,/settlement_evidence_reference/);
  assert.doesNotMatch(settle,/preverifiedPayoneer|verifyPayoneerPayout/);
  assert.match(adminUi,/Confirm the Payoneer Mass Payout is completed in the Payoneer Console/);
