@@ -65,7 +65,7 @@ export function buildPayoneerMassPayoutRequest(payments) {
       throw new Error('Payoneer payout amount must be a positive decimal string with up to 2 decimal places');
     }
     if (typeof currency !== 'string' || !CURRENCY_PATTERN.test(currency)) throw new Error('Payoneer currency must be a three-letter uppercase code');
-    if (typeof description !== 'string' || !description.trim() || description.trim().length > 100 || /[\\r\\n]/.test(description)) {
+    if (typeof description !== 'string' || !description.trim() || description.trim().length > 100 || /[\r\n]/.test(description)) {
       throw new Error('Payoneer payout description must be 1–100 single-line characters');
     }
     return Object.freeze({
