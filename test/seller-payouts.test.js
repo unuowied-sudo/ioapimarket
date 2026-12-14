@@ -249,7 +249,7 @@ test('seller USD payout requests are idempotent and reserve only USD seller paya
  assert.match(routes,/app\.post\('\/api\/v1\/publisher\/payouts\/alternative'/);
  assert.match(routes,/req\.headers\['idempotency-key'\]/);
  assert.match(routes,/prior\.beneficiary_type!=='developer'/);
- assert.match(routes,/payout\.currency!=='USD'/);
+ assert.match(routes,/prior\.currency!=='USD'/);
  assert.match(routes,/getBillingBalance\(client,\{type:'seller_payable',ownerRef:profile\.id,currency:'USD'\}\)/);
  assert.match(routes,/currency='USD' AND status='requested'/);
  assert.match(routes,/amountMinorToTokenUnits\(req\.body\.amountMinor,rail\.decimals\)/);
