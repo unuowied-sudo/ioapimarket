@@ -151,8 +151,8 @@ test('Polar product payload creates a versioned draft monthly/yearly or one-time
  assert.equal(payload.metadata.iom_catalog_key,catalogInput.catalogKey);
  assert.equal(buildPolarProductPayload({...catalogInput,catalogKey:'skill-pro-yearly-v1',recurringInterval:'year'}).recurring_interval,'year');
  const once=buildPolarProductPayload({...catalogInput,catalogKey:'skill-once-v1',recurringInterval:null});
- assert.equal(once.recurring_interval,null);
- assert.equal(once.recurring_interval_count,null);
+ assert.equal(Object.hasOwn(once,'recurring_interval'),false);
+ assert.equal(Object.hasOwn(once,'recurring_interval_count'),false);
 });
 
 test('Polar catalog rejects unsafe or ambiguous pricing and public auto-publishing',()=>{
@@ -185,10 +185,11 @@ test('Polar product creation is draft-only, binds catalog key, and refuses dupli
   const payload=JSON.parse(options.body);
   assert.equal(payload.visibility,'draft');
   assert.equal(payload.metadata.iom_catalog_key,catalogInput.catalogKey);
-  return {ok:true,json:async()=>({id:'123e4567-e89b-42d3-a456-426614174099',name:payload.name,visibility:'draft',recurring_interval:'month',prices:[{price_amount:1900,price_currency:'usd'}],metadata:payload.metadata})};
+  return {ok:true,json:async()=>({id:'123e4567-e89b-42d3-a456-426614174099',name:payload.name,visibility:'draft',recurring_interval:'month',prices:[{id:'123e4567-e89b-42d3-a456-426614174098',amount_type:'fixed',price_amount:1900,price_currency:'usd'}],metadata:payload.metadata})};
  };
  const result=await createPolarProduct({accessToken:'p'.repeat(32),catalog:catalogInput,dbPool:{connect:async()=>({query:async()=>({}),release:()=>{}})},fetchImpl});
  assert.equal(result.productId,'123e4567-e89b-42d3-a456-426614174099');
+ assert.equal(result.priceId,'123e4567-e89b-42d3-a456-426614174098');
  assert.equal(calls,2);
  await assert.rejects(()=>createPolarProduct({accessToken:'p'.repeat(32),catalog:catalogInput,dbPool:{connect:async()=>({query:async()=>({}),release:()=>{}})},fetchImpl:async(url,options)=>({ok:true,json:async()=>({items:[{id:'123e4567-e89b-42d3-a456-426614174099',prices:[],metadata:{iom_catalog_key:catalogInput.catalogKey}}],pagination:{total_count:1,max_page:1}})})}),/already exists/);
  await assert.rejects(()=>createPolarProduct({accessToken:'p'.repeat(32),catalog:catalogInput,dbPool:{connect:async()=>({query:async()=>({}),release:()=>{}})},fetchImpl:async(url,options)=>({ok:true,json:async()=>({items:[],pagination:{total_count:101,max_page:2}})})}),/exceeds one page/);
