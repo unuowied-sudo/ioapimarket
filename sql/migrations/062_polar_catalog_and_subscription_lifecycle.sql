@@ -6,7 +6,7 @@ CREATE TABLE marketplace_polar_catalog_versions (
   catalog_key text NOT NULL CHECK (catalog_key ~ '^[a-z0-9][a-z0-9._-]{2,79}$'),
   version integer NOT NULL CHECK (version > 0),
   tier text NOT NULL CHECK (tier IN ('basic','plus','pro','custom')),
-  charge_model text NOT NULL CHECK (charge_model IN ('one_time','subscription')),
+  charge_model text NOT NULL DEFAULT 'subscription' CHECK (charge_model='subscription'),
   recurring_interval text CHECK (recurring_interval IN ('month','year')),
   recurring_interval_count integer CHECK (recurring_interval_count BETWEEN 1 AND 999),
   currency char(3) NOT NULL DEFAULT 'USD' CHECK (currency='USD'),
@@ -24,6 +24,7 @@ CREATE TABLE marketplace_polar_catalog_versions (
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (catalog_key,version),
+  UNIQUE (catalog_key,version,charge_model,polar_product_id,polar_price_id,currency,price_amount_minor,recurring_interval,recurring_interval_count),
   CHECK (
     (charge_model='subscription' AND recurring_interval IS NOT NULL AND recurring_interval_count IS NOT NULL)
     OR
@@ -32,7 +33,8 @@ CREATE TABLE marketplace_polar_catalog_versions (
   CHECK (
     (status='active' AND visibility IN ('private','public') AND activated_at IS NOT NULL AND activated_by IS NOT NULL)
     OR status<>'active'
-  )
+  ),
+  CHECK (status<>'retired' OR retired_at IS NOT NULL)
 );
 
 CREATE UNIQUE INDEX marketplace_polar_catalog_one_active_version_idx
@@ -97,11 +99,11 @@ CREATE TABLE marketplace_polar_subscriptions (
   provider_created_at timestamptz,
   provider_modified_at timestamptz,
   last_event_created_at timestamptz NOT NULL,
-  last_event_id text NOT NULL,
+  last_event_id text NOT NULL CHECK (length(last_event_id) BETWEEN 1 AND 200),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
-  FOREIGN KEY (catalog_key,catalog_version)
-    REFERENCES marketplace_polar_catalog_versions(catalog_key,version),
+  FOREIGN KEY (catalog_key,catalog_version,charge_model,polar_product_id,polar_price_id,currency,price_amount_minor,recurring_interval,recurring_interval_count)
+    REFERENCES marketplace_polar_catalog_versions(catalog_key,version,charge_model,polar_product_id,polar_price_id,currency,price_amount_minor,recurring_interval,recurring_interval_count),
   CHECK (current_period_end IS NULL OR current_period_start IS NULL OR current_period_end>current_period_start)
 );
 
