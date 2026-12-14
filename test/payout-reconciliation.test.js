@@ -63,7 +63,7 @@ test('paid resolution verifies exact PayPal item or on-chain transfer and posts 
  assert.match(reconcile,/verifyOwnerCryptoPayoutOnChain\(snapshot\.id,req\.body\.transactionHash,req\.user\.id,true\)/);
  assert.match(reconcile,/postBalancedTransaction\(client,\{idempotencyKey:'payout-paid:'/);
  assert.match(reconcile,/reconciliation_outcome='paid'/);
- assert.match(reconcile,/payout_provider or transaction hash has already been used/);
+ assert.match(reconcile,/Payout provider reference or transaction hash has already been used/);
 });
 
 test('reconciliation execution remains separated from reviewer, previous executor and resolver',()=>{
