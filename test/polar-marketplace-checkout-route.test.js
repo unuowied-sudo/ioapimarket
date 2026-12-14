@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 
 const server=await readFile(new URL('../src/server.js',import.meta.url),'utf8');
-const polar=await readFile(new URL('../src/integrations/polar.js',import.meta.url),'utf8');
+const polar=await readFile(new URL('../src/integrations/polar.js',import.meta.url),'utf8');\nconst marketplace=await readFile(new URL('../public/marketplace.js',import.meta.url),'utf8');\nconst marketplaceHtml=await readFile(new URL('../public/marketplace.html',import.meta.url),'utf8');
 const start=server.indexOf("app.post('/api/v1/customers/orders/polar-checkout'");
 const end=server.indexOf("app.post('/api/v1/customers/orders'",start);
 const route=server.slice(start,end);
@@ -41,4 +41,17 @@ test('Polar checkout and paid-order webhooks verify exact product-price identity
  assert.match(polar,/priceId!==null&&body\.product_price_id!==priceId/);
  assert.match(polar,/priceId===null\|\|order\.product_price_id===priceId/);
  assert.doesNotMatch(webhook,/postBalancedTransaction|grant.*entitlement/i);
+});
+
+test('Buyer UI offers direct Polar only for eligible USD per-skill plans and persists idempotency across retries',()=>{
+ assert.match(marketplace,/function polarPurchaseIdempotency\(listingId,planId\)/);
+ assert.match(marketplace,/iom-polar-purchase:/);
+ assert.match(marketplace,/directPolar=Boolean\(plan&&plan\.charge_model==='per_skill'&&plan\.currency==='USD'\)/);
+ assert.match(marketplace,/purchase-method-wrap/);
+ assert.match(marketplace,/polar-checkout/);
+ assert.match(marketplace,/previous Polar checkout attempt is closed/);
+ assert.match(marketplace,/url\.protocol!=='https:'/);
+ assert.match(marketplace,/Polar checkout returned\. Payment must still pass server-side order verification/);
+ assert.match(marketplaceHtml,/id="purchase-method-wrap"/);
+ assert.match(marketplaceHtml,/value="polar">Polar\.sh direct checkout/);
 });
