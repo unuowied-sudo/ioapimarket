@@ -1445,8 +1445,9 @@ app.put('/api/v1/owner/profile',{schema:{body:{type:'object',additionalPropertie
  const {rows}=await pool.query("INSERT INTO marketplace_owner_profiles(owner_user_id,legal_name,email,entity_type,company_name,nib,npwp_company,ahu_registration_number,registered_address) VALUES($1,$2,lower($3),'perseroan_perorangan',$4,$5,$6,$7,$8) ON CONFLICT(owner_user_id) DO UPDATE SET legal_name=EXCLUDED.legal_name,email=EXCLUDED.email,entity_type='perseroan_perorangan',company_name=EXCLUDED.company_name,nib=EXCLUDED.nib,npwp_company=EXCLUDED.npwp_company,ahu_registration_number=EXCLUDED.ahu_registration_number,registered_address=EXCLUDED.registered_address,merchant_verification_status='pending',payout_kyc_status='pending',updated_at=now() RETURNING owner_user_id,legal_name,email,entity_type,company_name,nib,npwp_company,ahu_registration_number,registered_address,payout_kyc_status,merchant_verification_status,created_at,updated_at",[req.user.id,req.body.legalName.trim(),req.body.email,req.body.companyName.trim(),req.body.nib.trim(),req.body.npwpCompany.trim(),req.body.ahuRegistrationNumber.trim(),req.body.registeredAddress.trim()]);
  return rows[0];
 });
-app.post('/api/v1/owner/payout-destinations',{schema:{body:{type:'object',additionalProperties:false,required:['provider'],properties:{provider:{type:'string',enum:['bank_transfer','paypal_business','usdt_trc20','usdt_bep20','usdc_solana']},bankCode:{type:'string',pattern:'^[A-Z0-9_-]{2,32}$'},accountName:{type:'string',minLength:2,maxLength:160},accountNumber:{type:'string',pattern:'^[0-9]{6,30}$'},payoutIdentifier:{type:'string',minLength:3,maxLength:254}}}}},async(req,reply)=>{
+app.post('/api/v1/owner/payout-destinations',{schema:{body:{type:'object',additionalProperties:false,required:['provider'],properties:{provider:{type:'string',enum:['bank_transfer','payoneer_business','paypal_business','usdt_trc20','usdt_bep20','usdc_solana']},bankCode:{type:'string',pattern:'^[A-Z0-9_-]{2,32}$'},accountName:{type:'string',minLength:2,maxLength:160},accountNumber:{type:'string',pattern:'^[0-9]{6,30}$'},payoutIdentifier:{type:'string',minLength:3,maxLength:254}}}}},async(req,reply)=>{
  if(req.user.role!=='owner')return reply.code(403).send({error:'Owner role required'});
+ if(req.body.provider==='payoneer_business'&&process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true')return reply.code(503).send({error:'Payoneer payout destination is disabled until Mass Payout program access is confirmed'});
  const profile=(await pool.query("SELECT legal_name,company_name,payout_kyc_status,merchant_verification_status FROM marketplace_owner_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
  if(!profile)return reply.code(409).send({error:'Complete owner payout profile first'});
  if(profile.payout_kyc_status!=='verified'||profile.merchant_verification_status!=='verified')return reply.code(409).send({error:'PT Perorangan merchant identity must be verified before adding a payout destination'});
@@ -1461,11 +1462,14 @@ app.post('/api/v1/owner/payout-destinations',{schema:{body:{type:'object',additi
  }else{
   const value=req.body.payoutIdentifier;
   if(typeof value!=='string'||value.trim()!==value)return reply.code(400).send({error:'A valid payout identifier is required'});
-  destinationKind=provider==='paypal_business'?'paypal':'crypto';
+  destinationKind=provider==='paypal_business'?'paypal':provider==='payoneer_business'?'payoneer':'crypto';
   currency='USD';
   if(provider==='paypal_business'){
    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value))return reply.code(400).send({error:'PayPal Business payout identifier must be a valid email address'});
    identifierMasked=value.replace(/^([^@]{1,2})[^@]*(@.*)$/,'$1***$2');
+  }else if(provider==='payoneer_business'){
+   if(!/^[A-Za-z0-9_-]{3,80}$/.test(value))return reply.code(400).send({error:'Payoneer requires a registered Mass Payout payee ID'});
+   identifierMasked=value.slice(0,3)+'…'+value.slice(-3);
   }else if(provider==='usdt_trc20'){
    if(!/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(value))return reply.code(400).send({error:'USDT TRC-20 requires a valid TRON mainnet address'});
    asset='USDT';network='TRC20';identifierMasked=value.slice(0,6)+'…'+value.slice(-4);
@@ -1476,7 +1480,7 @@ app.post('/api/v1/owner/payout-destinations',{schema:{body:{type:'object',additi
    if(!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(value))return reply.code(400).send({error:'USDC Solana requires a valid Solana address'});
    asset='USDC';network='SOLANA';identifierMasked=value.slice(0,6)+'…'+value.slice(-4);
   }
-  try{encryptedIdentifier=encryptPayoutIdentifier(value);identifierFingerprint=payoutIdentifierFingerprint(value,{caseSensitive:provider==='usdt_trc20'||provider==='usdc_solana'});}catch(error){return reply.code(400).send({error:'Invalid payout identifier'});}
+  try{encryptedIdentifier=encryptPayoutIdentifier(value);identifierFingerprint=payoutIdentifierFingerprint(value,{caseSensitive:provider==='usdt_trc20'||provider==='usdc_solana'||provider==='payoneer_business'});}catch(error){return reply.code(400).send({error:'Invalid payout identifier'});}
   accountFingerprint=identifierFingerprint;
  }
  const {rows}=await pool.query("INSERT INTO marketplace_payout_destinations(beneficiary_type,beneficiary_id,provider,bank_code,account_name,account_last4,account_number_ciphertext,account_fingerprint,destination_kind,payout_currency,payout_asset,payout_network,payout_identifier_ciphertext,payout_identifier_fingerprint,payout_identifier_masked,status) VALUES('owner',$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'pending') ON CONFLICT DO NOTHING RETURNING id,provider,destination_kind,payout_currency,payout_asset,payout_network,payout_identifier_masked,bank_code,account_name,account_last4,status,created_at",[req.user.id,provider,bankCode,accountName,last4,encryptedBank,accountFingerprint,destinationKind,currency,asset,network,encryptedIdentifier,identifierFingerprint,identifierMasked]);
