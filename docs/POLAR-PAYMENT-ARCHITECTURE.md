@@ -97,7 +97,7 @@ Never expose access tokens or webhook secrets to browser code, logs, API respons
 
 ### Owner supplier settlement
 
-The Owner finance screen can register a separate `polar` / `polar_connect` settlement account only when `POLAR_OWNER_SETTLEMENT_ENABLED=true` and `POLAR_PAYOUT_ACCOUNT_ID` is configured. The submitted external account reference must exactly match that server-side payout account ID; settlement currency is USD. An independent admin must verify the Polar dashboard account before any settlement record is accepted. Record gross, fee and net amounts from Polar's actual payout/ledger evidence, then reconcile against the bank statement using the existing provider-clearing ledger. This is not an automatic Polar payout API and does not create an Owner withdrawal destination. Keep it disabled until Polar confirms the actual account's payout eligibility and the configured payout account ID.
+The Owner finance screen can register a separate `polar` / `polar_connect` settlement account only when `POLAR_OWNER_SETTLEMENT_ENABLED=true` and `POLAR_PAYOUT_ACCOUNT_ID` is configured. The server injects that payout account UUID into the settlement record; the browser cannot choose or override the payout destination. Settlement currency is fixed to USD. An independent admin must verify the Polar dashboard account before any settlement record is accepted. Record gross, fee and net amounts from Polar's actual payout/ledger evidence, then reconcile against the bank statement using the existing provider-clearing ledger. This is not an automatic Polar payout API and does not create an Owner withdrawal destination. Keep it disabled until Polar confirms the actual account's payout eligibility and the configured payout account ID.
 
 ## 8. Rollout and release gates
 
