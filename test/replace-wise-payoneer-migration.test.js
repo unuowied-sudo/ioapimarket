@@ -26,7 +26,7 @@ test('historical Wise provider identities remain allowed only in database constr
  assert.match(migration,/provider IN \('bank_transfer','wise_business'\)/);
  assert.match(migration,/provider='payoneer_business'/);
  assert.match(migration,/destination_kind='payoneer'/);
- assert.match(migration,/destination_kind IN \\('bank','paypal','crypto','payoneer'\\)/);
+ assert.match(migration,/destination_kind IN \('bank','paypal','crypto','payoneer'\)/);
  assert.match(migration,/manual_payoneer_payee_review/);
  assert.match(migration,/provider IN \('lemon_squeezy','payoneer_business','wise_business'\)/);
  assert.match(server,/provider:\{type:'string',enum:\['bank_transfer','payoneer_business','paypal_business'/);
