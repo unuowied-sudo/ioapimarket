@@ -69,6 +69,9 @@ test('Admin review identifies the payout rail and Payoneer Business is an allowe
 
 test('Owner payout rail schema prevents cross-network asset mismatches and plaintext destination exposure', () => {
   assert.ok(railIntegrityMigration.includes("provider='paypal_business'"));
+  assert.ok(payoneerMigration.includes("provider='payoneer_business'"));
+  assert.ok(payoneerMigration.includes("destination_kind='payoneer'"));
+  assert.ok(payoneerMigration.includes("manual_payoneer_payee_review"));
   assert.ok(railIntegrityMigration.includes("destination_kind='paypal'"));
   assert.ok(railIntegrityMigration.includes("payout_currency='USD'"));
   assert.ok(railIntegrityMigration.includes("provider IN ('usdt_trc20','usdt_bep20','usdc_solana')"));
