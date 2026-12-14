@@ -187,7 +187,7 @@ test('Wise outgoing_payment_sent is not marked paid; funds remain in clearing pe
  const holdIndex=settle.indexOf("billing.wise_payout_sent_pending_delivery");
  const clearingIndex=settle.indexOf("const clearingId=await ensureBillingAccount");
  assert.ok(holdIndex>0&&holdIndex<clearingIndex);
- assert.match(settle,/status='reconciliation_hold',provider_reference=\\$1/);
+ assert.match(settle,/status='reconciliation_hold',provider_reference=\$1/);
  assert.match(settle,/bankCreditConfirmationRequired:true/);
  assert.match(settle,/reservedFundsRetained:true/);
  assert.match(adminUi,/Verify Wise transfer & hold pending bank credit/);
