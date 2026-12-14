@@ -121,7 +121,7 @@ test('admin destination queue exposes pending seller bank destinations for verif
  assert.ok(queue.includes("beneficiaryType"));
  assert.match(queue,/LEFT JOIN developer_profiles dp ON d\.beneficiary_type='developer'/);
  assert.match(adminUi,/api\('\/api\/v1\/admin\/payout-destinations\?status=pending'\)/);
- assert.match(adminUi,/x\.beneficiary_type==='developer'&&x\.destination_kind==='bank'/);
+ assert.match(adminUi,/x\.beneficiary_type==='developer'&&\['bank','paypal','crypto'\]\.includes\(x\.destination_kind\)/);
  assert.match(adminUi,/x\.beneficiary_type==='developer'&&\['bank','paypal','crypto'\]\.includes\(x\.destination_kind\)/);
  assert.match(adminUi,/isSellerBank/);
 });
