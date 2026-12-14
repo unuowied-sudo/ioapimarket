@@ -50,6 +50,8 @@ test('Owner UI exposes Payoneer Business as a manual payout rail and submits the
   assert.match(ownerHtml, /Payoneer Business uses a manual transfer to your registered Payoneer receiving account/);
   assert.match(ownerJs, /provider:\$\('payout-provider'\)\.value/);
   assert.match(ownerJs, /x\.provider\.replaceAll\('_',' '\)/);
+  assert.match(ownerJs,/syncSettlementPayoutMethod/);
+  assert.match(ownerJs,/isPayoneer\?'receiving_account':'bank_transfer'/);
 });
 
 test('Admin review identifies the payout rail and Payoneer Business is an allowed stored destination provider', () => {
