@@ -93,7 +93,7 @@ const adminUi=await readFile(new URL('../public/app.js',import.meta.url),'utf8')
 test('admin PayPal settlement requires provider API proof for the exact batch, receiver, amount and destination',()=>{
  assert.match(server,/verifyPayPalPayoutBatch\(\{batchId:req\.body\.providerReference,receiver,amountMinor:Number\(snapshot\.amount_minor\),currency:snapshot\.currency\}\)/);
  assert.match(server,/preverifiedPaypal\.destinationFingerprint!==destination\.payout_identifier_fingerprint/);
- assert.match(server,/settlementReference=preverifiedPaypal\.transactionId/);
+ assert.match(server,/settlementReference=preverifiedPaypal\.payoutItemId/);
  assert.match(server,/providerBatchReference:preverifiedPaypal\?\.batchId/);
  assert.match(adminUi,/PayPal payout batch ID \(API verification required\)/);
 });
