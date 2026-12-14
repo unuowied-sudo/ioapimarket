@@ -1,0 +1,83 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+const server=await readFile(new URL('../src/server.js',import.meta.url),'utf8');
+const adminUi=await readFile(new URL('../public/app.js',import.meta.url),'utf8');
+const migration=await readFile(new URL('../sql/migrations/056_payout_reconciliation_resolution.sql',import.meta.url),'utf8');
+
+const releaseStart=server.indexOf("app.post('/api/v1/admin/payouts/:id/release-claim'");
+const releaseEnd=server.indexOf("app.post('/api/v1/admin/payouts/:id/reveal-destination'",releaseStart);
+const release=server.slice(releaseStart,releaseEnd);
+const reconcileStart=server.indexOf("app.post('/api/v1/admin/payouts/:id/reconcile'");
+const reconcileEnd=server.indexOf("app.post('/api/v1/owner/settlement-accounts'",reconcileStart);
+const reconcile=server.slice(reconcileStart,reconcileEnd);
+const claimStart=server.indexOf("app.post('/api/v1/admin/payouts/:id/claim'");
+const claimEnd=server.indexOf("app.post('/api/v1/admin/payouts/:id/release-claim'",claimStart);
+const claim=server.slice(claimStart,claimEnd);
+
+test('reconciliation migration records hold provenance and two-person resolution',()=>{
+ assert.match(migration,/reconciliation_hold_created_by uuid REFERENCES admin_users/);
+ assert.match(migration,/reconciliation_hold_previous_executor uuid REFERENCES admin_users/);
+ assert.match(migration,/reconciliation_resolved_by uuid REFERENCES admin_users/);
+ assert.match(migration,/reconciliation_outcome IN \('not_sent','paid'\)/);
+ assert.match(migration,/WHERE status='reconciliation_hold'/);
+});
+
+test('uncertain execution claim release records hold creator, previous executor and evidence',()=>{
+ assert.match(release,/status='reconciliation_hold'/);
+ assert.match(release,/reconciliation_hold_created_by=\$2/);
+ assert.match(release,/reconciliation_hold_previous_executor=\$5/);
+ assert.match(release,/reconciliation_hold_evidence_reference=\$3/);
+ assert.match(release,/billing\.payout_execution_claim_released/);
+});
+
+test('failed settlement records the executor as hold creator and prior executor',()=>{
+ const settleStart=server.indexOf("app.post('/api/v1/admin/payouts/:id/settle'");
+ const settleEnd=server.indexOf("app.post('/api/v1/admin/payouts/:id/reconcile'",settleStart);
+ const settle=server.slice(settleStart,settleEnd);
+ assert.match(settle,/reconciliation_hold_created_by=\$3/);
+ assert.match(settle,/reconciliation_hold_previous_executor=\$3/);
+ assert.match(settle,/reconciliation_hold_evidence_reference=\$2/);
+});
+
+test('only a new administrator can resolve a hold, distinct from reviewer, prior executor and hold creator',()=>{
+ assert.match(reconcile,/snapshot\.reconciliation_hold_created_by/);
+ assert.match(reconcile,/snapshot\.reconciliation_hold_previous_executor/);
+ assert.match(reconcile,/snapshot\.reviewed_by/);
+ assert.match(reconcile,/includes\(req\.user\.id\)/);
+ assert.match(reconcile,/legacy hold lacks complete reviewer\/executor provenance/);
+});
+
+test('not-sent resolution returns to approved without releasing reserved funds',()=>{
+ assert.match(reconcile,/decision==='not_sent'/);
+ assert.match(reconcile,/status='approved',reconciliation_resolved_by=\$1/);
+ assert.match(reconcile,/reconciliation_outcome='not_sent'/);
+ assert.match(reconcile,/reservedFundsRetained:true/);
+ assert.match(reconcile,/returnedToApprovedQueue:true/);
+ assert.match(reconcile,/payout with an external transfer reference cannot be declared not sent/);
+});
+
+test('paid resolution verifies exact PayPal item or on-chain transfer and posts balanced ledger settlement',()=>{
+ assert.match(reconcile,/verifyPayPalPayoutBatch\(\{batchId:req\.body\.providerReference,senderItemId:snapshot\.id/);
+ assert.match(reconcile,/verifyOwnerCryptoPayoutOnChain\(snapshot\.id,req\.body\.transactionHash,req\.user\.id,true\)/);
+ assert.match(reconcile,/postBalancedTransaction\(client,\{idempotencyKey:'payout-paid:'/);
+ assert.match(reconcile,/reconciliation_outcome='paid'/);
+ assert.match(reconcile,/payout_provider or transaction hash has already been used/);
+});
+
+test('reconciliation execution remains separated from reviewer, previous executor and resolver',()=>{
+ assert.match(claim,/payout\.reviewed_by===req\.user\.id/);
+ assert.match(claim,/payout\.reconciliation_hold_created_by===req\.user\.id/);
+ assert.match(claim,/payout\.reconciliation_hold_previous_executor===req\.user\.id/);
+ assert.match(claim,/payout\.reconciliation_resolved_by===req\.user\.id/);
+ assert.match(server,/payout\.reconciliation_hold_previous_executor===req\.user\.id/);
+});
+
+test('admin UI exposes evidence-backed not-sent and paid reconciliation decisions',()=>{
+ assert.match(adminUi,/data-payout-reconcile="not_sent"/);
+ assert.match(adminUi,/data-payout-reconcile="paid"/);
+ assert.match(adminUi,/data-payout-reconcile-evidence/);
+ assert.match(adminUi,/data-payout-reconcile-note/);
+ assert.match(adminUi,/\/api\/v1\/admin\/payouts\/\x27\+encodeURIComponent\(id\)\+\x27\/reconcile/);
+});
