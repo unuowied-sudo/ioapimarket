@@ -23,15 +23,20 @@ Use the matching Polar capability for each commercial model:
 
 Catalog changes must be reviewed and versioned before publishing. Existing subscribers must retain their agreed catalog version unless a deliberate migration is approved.
 
+## Required Polar access-token scopes
+
+Grant only the scopes required by enabled features. The current customer synchronization and portal work requires `customers:read`, `customers:write`, and `customer_sessions:write`; checkout requires `checkouts:write`; authoritative order verification requires `orders:read`. Do not request unrelated administrative scopes. Keep production credentials separate from sandbox credentials and never expose the access token to browser code.
+
 ## Event and entitlement flow
 
-1. Create or resolve the Polar customer using the stable internal Buyer UUID as external customer ID. Do not use email as the external ID.
-2. Create checkout against the intended Polar product/price; store the local intent before calling Polar.
-3. Require a Buyer-scoped idempotency key. A retry must reuse the same local intent and must never create a second checkout while the first outcome is uncertain.
-4. Verify webhook signatures against the exact raw request body, enforce timestamp tolerance, and persist delivery IDs with payload-hash conflict detection.
-5. Treat webhooks as notifications, not sufficient financial proof. Retrieve the authoritative Polar resource when required and match Buyer, product, price, currency, checkout/order, amount, and local intent.
-6. Apply subscription/entitlement changes idempotently from verified lifecycle events. Handle active, past_due, uncanceled, canceled, revoked, refunded, and disputed states explicitly.
-7. Keep unknown or conflicting outcomes in manual review. Never credit a Buyer wallet, Seller payable, or Owner payable merely because a browser returned to a success URL.
+1. Create or resolve the Polar customer using the stable internal Buyer UUID as external customer ID. Do not use email as the external ID. Existing customer email mismatches and deleted Polar customers stop checkout for manual reconciliation; a concurrent create conflict is resolved by re-fetching the same external ID.
+2. Customer billing self-service uses a short-lived Polar customer session created server-side for the matched Polar customer. The browser receives only the trusted Polar portal URL; it never receives the organization access token or raw session token.
+3. Create checkout against the intended Polar product/price; store the local intent before calling Polar.
+4. Require a Buyer-scoped idempotency key. A retry must reuse the same local intent and must never create a second checkout while the first outcome is uncertain.
+5. Verify webhook signatures against the exact raw request body, enforce timestamp tolerance, and persist delivery IDs with payload-hash conflict detection.
+6. Treat webhooks as notifications, not sufficient financial proof. Retrieve the authoritative Polar resource when required and match Buyer, product, price, currency, checkout/order, amount, and local intent.
+7. Apply subscription/entitlement changes idempotently from verified lifecycle events. Handle active, past_due, uncanceled, canceled, revoked, refunded, and disputed states explicitly.
+8. Keep unknown or conflicting outcomes in manual review. Never credit a Buyer wallet, Seller payable, or Owner payable merely because a browser returned to a success URL.
 
 ## Financial accounting
 
