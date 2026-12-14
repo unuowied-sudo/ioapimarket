@@ -69,7 +69,7 @@ CREATE TABLE IF NOT EXISTS marketplace_polar_subscriptions (
  price_amount_minor bigint NOT NULL CHECK(price_amount_minor BETWEEN 1 AND 999999999),
  recurring_interval text NOT NULL CHECK(recurring_interval IN ('month','year')),
  recurring_interval_count integer NOT NULL CHECK(recurring_interval_count BETWEEN 1 AND 999),
- status text NOT NULL CHECK(status IN ('incomplete','incomplete_expired','trialing','active','past_due','canceled','uncanceled','revoked','paused','ended')),
+ status text NOT NULL CHECK(status IN ('incomplete','incomplete_expired','trialing','active','past_due','canceled','unpaid','paused','trial_ended','revoked')),
  current_period_start timestamptz NOT NULL,
  current_period_end timestamptz NOT NULL,
  cancel_at_period_end boolean NOT NULL DEFAULT false,
