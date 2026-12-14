@@ -300,8 +300,12 @@ app.post('/api/v1/customers/orders/polar-checkout',{schema:{body:{type:'object',
   if(recovered?.checkout_url)return {id:recovered.id,status:recovered.status,checkoutUrl:recovered.checkout_url,recovered:true};
   return reply.code(202).send({id:intent.id,status:recovered?.status||'manual_review',checkoutPending:true,reconciliationRequired:true,message:'Polar checkout outcome is being reconciled. Do not create another checkout.'});
  }catch(error){
-  await pool.query("UPDATE marketplace_polar_purchase_intents SET status='manual_review',metadata=COALESCE(metadata,'{}'::jsonb)||$1::jsonb,updated_at=now() WHERE id=$2 AND status='pending'",[JSON.stringify({checkout_creation_uncertain:true,checkout_error_code:Number.isInteger(error.providerStatus)?error.providerStatus:null}),intent.id]);
-  req.log.warn({err:error,intentId:intent.id},'Polar marketplace checkout outcome requires reconciliation');
+  const status=Number.isInteger(error.providerStatus)?error.providerStatus:null;
+  const definiteRejection=status!==null&&status>=400&&status<500&&![408,409,425,429].includes(status);
+  const nextStatus=definiteRejection?'failed':'manual_review';
+  await pool.query("UPDATE marketplace_polar_purchase_intents SET status=$1,metadata=COALESCE(metadata,'{}'::jsonb)||$2::jsonb,updated_at=now() WHERE id=$3 AND status='pending'",[nextStatus,JSON.stringify({checkout_creation_uncertain:!definiteRejection,checkout_error_code:status}),intent.id]);
+  req.log.warn({err:error,intentId:intent.id},'Polar marketplace checkout creation failed or requires reconciliation');
+  if(definiteRejection)return reply.code(502).send({id:intent.id,status:'failed',error:'Polar rejected checkout creation. Retry with a new idempotency key.'});
   return reply.code(202).send({id:intent.id,status:'manual_review',checkoutPending:true,reconciliationRequired:true,message:'Polar checkout outcome is uncertain. Do not submit another purchase until reconciliation completes.'});
  }
 });
