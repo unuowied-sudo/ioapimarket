@@ -20,6 +20,7 @@ test('Buyer UI loads enabled payment rails dynamically and submits amount-minor 
  assert.match(ui,/paymentMethod:method\.id,amountMinor/);
  assert.match(ui,/method\.id==='payoneer_transfer'/);
  assert.match(ui,/Only send if Payoneer has approved your payer account/);
+ assert.doesNotMatch(ui,/wise_transfer|Wise bank transfer/);
  assert.match(server,/PAYONEER_RECEIVING_ACCOUNT_ENABLED==='true'/);
  for(const method of ['paypal','lemon_squeezy','usdt_trc20','usdt_bep20','usdc_solana','payoneer_transfer'])assert.ok(server.includes("id:'"+method+"'"));
 });
