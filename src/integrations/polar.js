@@ -109,7 +109,7 @@ export async function fetchPolarOrder({accessToken,orderId,apiBaseUrl='https://a
  return order;
 }
 
-export function verifyPolarPaidOrder(order,{orderId,intentId,customerId,productId,checkoutId,amountMinor}) {
+export function verifyPolarPaidOrder(order,{orderId,intentId,customerId,productId,checkoutId,amountMinor,expectedRecurringInterval=null}) {
  if(!order||typeof order!=='object'||Array.isArray(order))return false;
  if(!UUID_ANY.test(String(orderId||''))||!UUID.test(String(intentId||''))||!UUID_ANY.test(String(customerId||''))||!UUID_ANY.test(String(productId||''))||!UUID_ANY.test(String(checkoutId||'')))return false;
  if(!Number.isSafeInteger(amountMinor)||amountMinor<1000||amountMinor>99999999)return false;
@@ -122,5 +122,6 @@ export function verifyPolarPaidOrder(order,{orderId,intentId,customerId,productI
   &&order.checkout_id===checkoutId
   &&order.metadata?.iom_payment_provider==='polar'
   &&order.metadata?.iom_payment_intent_id===intentId
-  &&order.customer?.external_id===customerId;
+  &&order.customer?.external_id===customerId
+  &&(!expectedRecurringInterval||(order.subscription?.recurring_interval===expectedRecurringInterval&&Number(order.subscription?.recurring_interval_count||1)===1));
 }
