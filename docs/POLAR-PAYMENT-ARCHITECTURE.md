@@ -85,7 +85,7 @@ The platform's existing Basic / Plus / Pro packages, per-call or per-skill billi
 
 Required configuration should be separated for sandbox and production. Current implementation configuration:
 
-- `POLAR_ACCESS_TOKEN`
+- `POLAR_ACCESS_TOKEN` (must include the `checkouts:write` and `products:read` scopes for direct marketplace subscription checkout)
 - `POLAR_WEBHOOK_SECRET`
 - `POLAR_ENV` (sandbox / production)
 - `POLAR_PRODUCT_ID` (the custom-price product UUID for Buyer wallet funding)
