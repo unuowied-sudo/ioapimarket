@@ -41,11 +41,12 @@ test('expired Payoneer transfer evidence is recorded as pending and never auto-c
 });
 
 test('Payoneer Owner payouts require the outgoing gate and independently verified Payee ID',()=>{
- assert.match(server,/provider==='payoneer_business'&&process\.env\.PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true'/);
+ assert.match(server,/provider==='payoneer_business'[\s\S]*PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true'[\s\S]*getPayoneerMassPayoutConfig\(\)\.enabled/);
  assert.match(server,/destinationKind=provider==='paypal_business'\?'paypal':provider==='payoneer_business'\?'payoneer':'crypto'/);
  assert.match(server,/caseSensitive:provider==='usdt_trc20'\|\|provider==='usdc_solana'\|\|provider==='payoneer_business'/);
  assert.match(server,/ownership_proof_method==='manual_payoneer_payee_review'/);
  assert.match(server,/Payoneer Mass Payout payee or program eligibility is no longer valid/);
+ assert.match(server,/getPayoneerMassPayoutConfig\(\)\.enabled/);
  assert.match(env,/PAYONEER_OUTGOING_PAYOUT_ENABLED=false/);
 });
 
@@ -54,4 +55,7 @@ test('retired Wise destinations and settlement accounts cannot be reactivated th
  assert.match(server,/existingAccount\.provider==='wise_business'[\s\S]*cannot be reactivated/);
  assert.match(server,/payout\.payout_provider==='wise_business'[\s\S]*cannot be claimed/);
  assert.match(server,/payout\.payout_provider==='wise_business'[\s\S]*cannot be newly settled/);
+ assert.match(server,/app\.post\('\/api\/v1\/admin\/payout-destinations\/:id\/reveal'/);
+ assert.match(server,/billing\.payout_destination_identifier_revealed/);
+ assert.match(app,/data-destination-reveal/);
 });
