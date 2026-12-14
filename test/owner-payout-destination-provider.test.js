@@ -54,8 +54,8 @@ test('Owner UI exposes only approved bank payout rail and submits the selected p
 test('Admin review identifies the stored payout rail without re-enabling retired providers', () => {
   assert.match(adminJs, /esc\(item\.payout_provider\|\|'bank_transfer'\)/);
   assert.match(migration, /provider text NOT NULL CHECK\(provider IN \('bank_transfer','wise_business'\)\)/); // immutable historical migration
-  assert.match(server,/Wise payout requests are retired and cannot be claimed/);
-  assert.match(server,/Wise payout requests are retired and cannot be newly settled/);
+  assert.match(server,/Wise payout requests are retired and cannot be claimed for execution/);
+  assert.match(server,/Wise payouts are retired and cannot be newly settled/);
 });
 
 test('Owner payout rail schema prevents cross-network asset mismatches and plaintext destination exposure', () => {
