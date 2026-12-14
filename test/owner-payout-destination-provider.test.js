@@ -54,7 +54,7 @@ test('Owner UI exposes Payoneer Business as a manual payout rail and submits the
 
 test('Admin review identifies the payout rail and Payoneer Business is an allowed stored destination provider', () => {
   assert.match(adminJs, /esc\(item\.payout_provider\|\|'bank_transfer'\)/);
-  assert.match(migration, /provider text NOT NULL CHECK\(provider IN \('bank_transfer','payoneer_business'\)\)/);
+  assert.match(payoneerMigration, /provider IN \('bank_transfer','payoneer_business','wise_business'/);
 });
 
 test('Owner payout rail schema prevents cross-network asset mismatches and plaintext destination exposure', () => {
