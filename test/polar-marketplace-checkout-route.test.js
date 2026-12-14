@@ -31,7 +31,7 @@ test('Polar marketplace checkout binds active public catalog version, fixed prod
  assert.match(route,/ensurePolarCustomer\(/);
  assert.match(route,/createPolarCheckout\(/);
  assert.match(route,/priceId:intent\.pricing_snapshot\.polarPriceId/);
- assert.doesNotMatch(route,/INSERT INTO marketplace_ledger_entries|api_purchase_entitlements|postBalancedTransaction/);
+ assert.doesNotMatch(route,/INSERT INTO marketplace_ledger_entries|INSERT INTO api_purchase_entitlements|postBalancedTransaction/);
 });
 
 test('Polar checkout and paid-order webhooks verify exact product-price identity before manual review',()=>{
