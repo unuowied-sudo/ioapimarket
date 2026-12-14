@@ -2542,16 +2542,17 @@ app.post('/api/v1/admin/wallet-payment-holds/:id/release',{schema:{params:{type:
   await client.query('COMMIT');return {id:hold.id,status:'released'};
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
-app.post('/api/v1/admin/polar/catalog/:catalogKey/:version/publish',{schema:{params:{type:'object',additionalProperties:false,required:['catalogKey','version'],properties:{catalogKey:{type:'string',pattern:'^[a-z0-9][a-z0-9._-]{2,79}$'},version:{type:'integer',minimum:1}}},body:{type:'object',additionalProperties:false,required:['confirm'],properties:{confirm:{type:'boolean',const:true}}}}},async(req,reply)=>{
+app.post('/api/v1/admin/polar/catalog/:catalogKey/:version/publish',async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin approval required'});
+ if(!/^[a-z0-9][a-z0-9._-]{2,79}$/.test(String(req.params.catalogKey||''))||!Number.isSafeInteger(Number(req.params.version))||Number(req.params.version)<1||req.body?.confirm!==true)return reply.code(400).send({error:'A valid catalog key, version and explicit confirmation are required'});
  if(!process.env.POLAR_ACCESS_TOKEN)return reply.code(503).send({error:'Polar product management is not configured'});
  const client=await pool.connect();
  let providerPublished=false,providerOutcomeUncertain=false;
  try{
   await client.query('BEGIN');
   await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',['ioapimarket:polar-catalog:'+req.params.catalogKey]);
-  const catalog=(await client.query("SELECT id,catalog_key,version,charge_model,recurring_interval,recurring_interval_count,currency,price_amount_minor::text AS price_amount_minor,polar_product_id,polar_price_id,status,visibility FROM marketplace_polar_catalog_versions WHERE catalog_key=$1 AND version=$2 FOR UPDATE",[req.params.catalogKey,req.params.version])).rows[0];
+  const catalog=(await client.query("SELECT id,catalog_key,version,charge_model,recurring_interval,recurring_interval_count,currency,price_amount_minor::text AS price_amount_minor,polar_product_id,polar_price_id,status,visibility FROM marketplace_polar_catalog_versions WHERE catalog_key=$1 AND version=$2 FOR UPDATE",[req.params.catalogKey,Number(req.params.version)])).rows[0];
   if(!catalog){await client.query('ROLLBACK');return reply.code(404).send({error:'Polar catalog version not found'});}
   if(catalog.status==='active'&&catalog.visibility==='public'){
    const activeArgs={accessToken:process.env.POLAR_ACCESS_TOKEN,productId:catalog.polar_product_id,catalogKey:catalog.catalog_key,priceId:catalog.polar_price_id,priceAmountMinor:Number(catalog.price_amount_minor),recurringInterval:catalog.recurring_interval,recurringIntervalCount:catalog.recurring_interval_count};
