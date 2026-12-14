@@ -108,7 +108,7 @@ test('Payoneer replaces the former Wise rail and remains explicitly manual-revie
  assert.match(server,/billing\.payoneer_transfer_confirmed/);
  assert.match(server,/provider IN \('bank_transfer','payoneer_business'\)/);
  assert.match(server,/provider==='payoneer_business'/);
- assert.match(server,/payoutMethod:'receiving_account'/);
+ assert.match(server,/payoutMethod:\{type:'string',enum:\['bank_transfer','paypal','receiving_account'\]\}/);
  assert.doesNotMatch(server,/verifyPayoneer|WISE_|wise_business|wise_transfer/i);
  assert.doesNotMatch(server,/integrations\/settlements\/payoneer/);
  assert.match(adminUi,/Payoneer transfer reference \(manual verification\)/);
