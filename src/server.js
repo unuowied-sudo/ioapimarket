@@ -397,8 +397,21 @@ app.post('/api/v1/customers/wallet/alternative-topups',{schema:{body:{type:'obje
   config={address:process.env.USDC_SOLANA_DEPOSIT_ADDRESS,mint:OFFICIAL_USDC_SOLANA_MINT,network:'Solana'};
  }
  if(isPayoneer&&(process.env.PAYONEER_RECEIVING_ACCOUNT_ENABLED!=='true'||!['USD','IDR'].includes(payoneerCurrency)||!process.env.PAYONEER_RECEIVING_BANK_NAME||!process.env.PAYONEER_RECEIVING_BANK_CODE||!process.env.PAYONEER_RECEIVING_ACCOUNT_NAME||!process.env.PAYONEER_RECEIVING_ACCOUNT_NUMBER))return reply.code(503).send({error:'Payoneer IDR receiving account is not approved and configured for this payer flow'});
- const {rows}=await pool.query("INSERT INTO marketplace_alt_payment_intents(customer_id,payment_method,wallet_currency,amount_minor,asset_code,asset_amount,provider_reference,status,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,payment_method,wallet_currency,amount_minor,asset_code,asset_amount,status,expires_at",
- [customer.id,method,walletCurrency,amount,assetCode,isPayoneer&&walletCurrency==='IDR'?String(amount):(amount/100).toFixed(2),reference,['paypal','polar'].includes(method)?'pending':'awaiting_payment',expires]);
+ let polarIdempotencyKey=null;
+ if(isPolar){
+  polarIdempotencyKey=String(req.headers['idempotency-key']||'').toLowerCase();
+  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(polarIdempotencyKey))return reply.code(400).send({error:'A valid UUID Idempotency-Key header is required for Polar checkout'});
+ }
+ const {rows}=await pool.query("INSERT INTO marketplace_alt_payment_intents(customer_id,payment_method,wallet_currency,amount_minor,asset_code,asset_amount,provider_reference,status,expires_at,polar_idempotency_key) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(customer_id,polar_idempotency_key) WHERE payment_method='polar' AND polar_idempotency_key IS NOT NULL DO NOTHING RETURNING id,payment_method,wallet_currency,amount_minor,asset_code,asset_amount,status,expires_at,provider_reference,checkout_url",
+ [customer.id,method,walletCurrency,amount,assetCode,isPayoneer&&walletCurrency==='IDR'?String(amount):(amount/100).toFixed(2),reference,['paypal','polar'].includes(method)?'pending':'awaiting_payment',expires,polarIdempotencyKey]);
+ if(!rows[0]&&isPolar){
+  const prior=(await pool.query("SELECT id,amount_minor,status,provider_reference,checkout_url FROM marketplace_alt_payment_intents WHERE customer_id=$1 AND payment_method='polar' AND polar_idempotency_key=$2",[customer.id,polarIdempotencyKey])).rows[0];
+  if(!prior)return reply.code(409).send({error:'Polar checkout idempotency conflict; refresh and retry with a new key'});
+  if(BigInt(prior.amount_minor)!==BigInt(amount))return reply.code(409).send({error:'Idempotency-Key was reused with a different Polar checkout amount'});
+  if(prior.status==='failed'||prior.status==='expired'||prior.status==='paid')return reply.code(409).send({error:'Previous Polar checkout attempt is closed; submit again with a new Idempotency-Key'});
+  if(prior.checkout_url)return reply.code(200).send({id:prior.id,paymentMethod:'polar',status:prior.status,providerReference:prior.provider_reference,checkoutUrl:prior.checkout_url,replayed:true});
+  return reply.code(202).send({id:prior.id,paymentMethod:'polar',status:prior.status,checkoutPending:true,reconciliationRequired:true,message:'Polar checkout outcome is still being reconciled. Do not submit another top-up.'});
+ }
  const intent=rows[0];
  if(method==='lemon_squeezy'){
   try{
@@ -416,7 +429,13 @@ app.post('/api/v1/customers/wallet/alternative-topups',{schema:{body:{type:'obje
    const checkout=await createPolarCheckout({accessToken:process.env.POLAR_ACCESS_TOKEN,productId:process.env.POLAR_PRODUCT_ID,amountMinor:amount,intentId:intent.id,customerId:customer.id,email:customer.email,successUrl,returnUrl});
    await pool.query("UPDATE marketplace_alt_payment_intents SET provider_reference=$1,checkout_url=$2,updated_at=now() WHERE id=$3",[checkout.checkoutId,checkout.checkoutUrl,intent.id]);
    return reply.code(201).send({...intent,providerReference:checkout.checkoutId,checkoutUrl:checkout.checkoutUrl});
-  }catch(error){await pool.query("UPDATE marketplace_alt_payment_intents SET status='failed',updated_at=now() WHERE id=$1",[intent.id]);req.log.warn({err:error},'Polar checkout creation failed');return reply.code(502).send({error:'Could not create Polar checkout'});}
+  }catch(error){
+   const definiteRejection=Number.isInteger(error.providerStatus)&&error.providerStatus>=400&&error.providerStatus<500&&![408,409,425,429].includes(error.providerStatus);
+   await pool.query("UPDATE marketplace_alt_payment_intents SET status=$2,metadata=COALESCE(metadata,'{}'::jsonb)||$3::jsonb,updated_at=now() WHERE id=$1",[intent.id,definiteRejection?'failed':'manual_review',JSON.stringify({polar_checkout_creation_uncertain:!definiteRejection,polar_provider_http_status:error.providerStatus||null})]);
+   req.log.warn({err:error},'Polar checkout creation failed or has an uncertain outcome');
+   if(definiteRejection)return reply.code(502).send({error:'Polar rejected checkout creation. Submit again with a new Idempotency-Key.'});
+   return reply.code(202).send({id:intent.id,paymentMethod:'polar',status:'manual_review',checkoutPending:true,reconciliationRequired:true,message:'Polar checkout outcome is uncertain. Do not submit another top-up; the same request is locked for reconciliation.'});
+  }
  }
  if(method==='paypal'){
   try{
