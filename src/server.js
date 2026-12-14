@@ -1921,6 +1921,10 @@ app.post('/api/v1/admin/payout-destinations/:id/review',{schema:{body:{type:'obj
   await client.query('BEGIN');
   const destination=(await client.query("SELECT id,beneficiary_type,beneficiary_id,provider,destination_kind,status,ownership_proof_method,ownership_proof_verified_at FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type IN ('owner','developer') FOR UPDATE",[req.params.id])).rows[0];
   if(!destination){await client.query('ROLLBACK');return reply.code(404).send({error:'Payout destination not found'});}
+  if(destination.beneficiary_type==='developer'){
+   const seller=(await client.query("SELECT verification_status FROM developer_profiles WHERE id=$1 FOR UPDATE",[destination.beneficiary_id])).rows[0];
+   if(!seller||seller.verification_status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Seller identity must remain verified during payout destination review'});}
+  }
   if(destination.provider==='wise_business'&&req.body.decision==='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Wise is retired and historical destinations cannot be reactivated'});}
   if(req.body.decision==='verified'&&destination.status!=='pending'){await client.query('ROLLBACK');return reply.code(409).send({error:'Only pending payout destinations can be verified'});}
   if(req.body.decision==='disabled'){
