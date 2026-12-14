@@ -174,7 +174,7 @@ export async function createPolarCustomerPortalSession({accessToken,customerId,r
  if(!response.ok){const error=new Error('Polar customer portal session creation failed with HTTP '+response.status);error.providerStatus=response.status;throw error;}
  const body=await response.json();
  let portalUrl;try{portalUrl=new URL(body?.customer_portal_url||'');}catch{throw new Error('Polar returned an invalid customer portal URL');}
- if(portalUrl.protocol!=='https:'||!/(^|\\.)polar\\.sh$/i.test(portalUrl.hostname)||portalUrl.username||portalUrl.password)throw new Error('Polar returned an untrusted customer portal URL');
+ if(portalUrl.protocol!=='https:'||!(portalUrl.hostname.toLowerCase()==='polar.sh'||portalUrl.hostname.toLowerCase().endsWith('.polar.sh'))||portalUrl.username||portalUrl.password)throw new Error('Polar returned an untrusted customer portal URL');
  if(body.customer_id!==customerId||typeof body.token!=='string'||!body.token||!Number.isFinite(Date.parse(body.expires_at)))throw new Error('Polar customer portal session does not match the requested customer');
  return {portalUrl:portalUrl.toString(),expiresAt:body.expires_at};
 }
