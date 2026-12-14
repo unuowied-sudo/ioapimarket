@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
-import {buildPolarCheckoutPayload,createPolarCheckout,ensurePolarCustomer,createPolarCustomerPortalSession,buildPolarProductPayload,listPolarProducts,createPolarProduct,publishPolarCatalogProduct,withPolarCatalogAdvisoryLock,fetchPolarSubscription,verifyPolarSubscriptionSnapshot,persistPolarCatalogDraft,persistPolarSubscriptionSnapshot,verifyPolarWebhook,polarWebhookEventIdentity,polarWebhookPayloadHash} from '../src/integrations/polar.js';
+import {buildPolarCheckoutPayload,createPolarCheckout,ensurePolarCustomer,createPolarCustomerPortalSession,buildPolarProductPayload,listPolarProducts,createPolarProduct,publishPolarCatalogProduct,withPolarCatalogAdvisoryLock,fetchPolarSubscription,verifyPolarSubscriptionSnapshot,persistPolarCatalogDraft,persistPolarSubscriptionSnapshot,verifyPolarWebhook,polarWebhookEventIdentity,polarWebhookPayloadHash,verifyPolarPaidOrder} from '../src/integrations/polar.js';
 
 const intentId='123e4567-e89b-42d3-a456-426614174000';
 const customerId='123e4567-e89b-42d3-a456-426614174001';
@@ -36,6 +36,29 @@ test('Polar checkout API accepts only verified official Polar checkout URLs and 
  assert.equal(result.checkoutId,'123e4567-e89b-42d3-a456-426614174003');
  await assert.rejects(()=>createPolarCheckout({...input,accessToken:'p'.repeat(32),fetchImpl:async()=>({ok:true,json:async()=>({id:'123e4567-e89b-42d3-a456-426614174003',url:'https://evil.example/checkout',status:'open',currency:'usd',amount:2500,product_id:productId})})}));
  await assert.rejects(()=>createPolarCheckout({...input,accessToken:'p'.repeat(32),fetchImpl:async()=>({ok:true,json:async()=>({id:'123e4567-e89b-42d3-a456-426614174003',url:'https://buy.polar.sh/checkout/abc',status:'open',currency:'usd',amount:1,product_id:productId})})}));
+});
+
+
+test('Polar fixed-price checkout uses the catalog price and never sends a custom amount override',async()=>{
+ const priceId='123e4567-e89b-42d3-a456-426614174004';
+ const payload=buildPolarCheckoutPayload({...input,priceId});
+ assert.deepEqual(payload.products,[productId]);
+ assert.equal(Object.hasOwn(payload,'amount'),false);
+ const result=await createPolarCheckout({...input,priceId,accessToken:'p'.repeat(32),fetchImpl:async(url,options)=>{
+  const sent=JSON.parse(options.body);
+  assert.equal(Object.hasOwn(sent,'amount'),false);
+  return {ok:true,json:async()=>({id:'123e4567-e89b-42d3-a456-426614174005',url:'https://buy.polar.sh/checkout/fixed',status:'open',currency:'usd',amount:2500,product_id:productId,product_price_id:priceId})};
+ }});
+ assert.equal(result.checkoutId,'123e4567-e89b-42d3-a456-426614174005');
+ await assert.rejects(()=>createPolarCheckout({...input,priceId,accessToken:'p'.repeat(32),fetchImpl:async()=>({ok:true,json:async()=>({id:'123e4567-e89b-42d3-a456-426614174005',url:'https://buy.polar.sh/checkout/fixed',status:'open',currency:'usd',amount:2500,product_id:productId,product_price_id:'123e4567-e89b-42d3-a456-426614174006'})})}),/fixed price/);
+});
+
+test('Polar paid-order verification binds the exact fixed catalog price when supplied',()=>{
+ const priceId='123e4567-e89b-42d3-a456-426614174004';
+ const order={id:'123e4567-e89b-42d3-a456-426614174007',status:'paid',paid:true,currency:'usd',subtotal_amount:2500,product_id:productId,product_price_id:priceId,checkout_id:'123e4567-e89b-42d3-a456-426614174008',metadata:{iom_payment_provider:'polar',iom_payment_intent_id:intentId},customer:{external_id:customerId}};
+ const args={orderId:order.id,intentId,customerId,productId,priceId,checkoutId:order.checkout_id,amountMinor:2500};
+ assert.equal(verifyPolarPaidOrder(order,args),true);
+ assert.equal(verifyPolarPaidOrder({...order,product_price_id:'123e4567-e89b-42d3-a456-426614174006'},args),false);
 });
 
 function headersFor(rawBody,secret,id='msg_123',timestamp=String(1790035200),standard=false){
