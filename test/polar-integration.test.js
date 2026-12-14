@@ -316,3 +316,25 @@ test('Polar subscription lifecycle rejects event ID payload conflicts and leaves
  assert.equal(result.processing,'manual_review');
  assert.equal(result.reason,'catalog_mapping_not_found');
 });
+
+
+test('Polar subscription lifecycle cannot overwrite a newer authoritative snapshot with an older delivery',async()=>{
+ const subscription=polarSubscriptionFixture();
+ const catalogRow={catalog_key:polarSubscriptionCatalog.catalogKey,version:1,charge_model:'subscription',recurring_interval:'month',recurring_interval_count:1,currency:'USD',price_amount_minor:'1900',polar_product_id:polarSubscriptionCatalog.productId,polar_price_id:polarSubscriptionCatalog.priceId,status:'retired'};
+ const existing={customer_id:'123e4567-e89b-42d3-a456-426614174095',catalog_key:polarSubscriptionCatalog.catalogKey,catalog_version:1,polar_customer_id:'123e4567-e89b-42d3-a456-426614174096',polar_product_id:polarSubscriptionCatalog.productId,polar_price_id:polarSubscriptionCatalog.priceId,last_event_created_at:'2026-12-10T00:00:00.000Z'};
+ const calls=[];
+ const dbPool={connect:async()=>({query:async(sql,args=[])=>{
+  calls.push(sql);
+  if(['BEGIN','COMMIT','ROLLBACK'].includes(sql)||sql.includes('pg_advisory_xact_lock'))return {rows:[]};
+  if(sql.startsWith('INSERT INTO marketplace_polar_subscription_events'))return {rowCount:1,rows:[{id:'event'}]};
+  if(sql.startsWith('SELECT catalog_key'))return {rows:[catalogRow]};
+  if(sql.startsWith('SELECT id FROM marketplace_customers'))return {rows:[{id:args[0]}]};
+  if(sql.startsWith('SELECT * FROM marketplace_polar_subscriptions'))return {rows:[existing]};
+  if(sql.startsWith('UPDATE marketplace_polar_subscription_events'))return {rowCount:1,rows:[]};
+  throw new Error('Unexpected SQL: '+sql);
+ },release:()=>{}})};
+ const result=await persistPolarSubscriptionSnapshot({dbPool,providerEventId:'polar-stale-001',eventType:'subscription.updated',payloadSha256:'d'.repeat(64),subscription});
+ assert.equal(result.processing,'processed');
+ assert.equal(result.stale,true);
+ assert.equal(calls.some(sql=>sql.startsWith('UPDATE marketplace_polar_subscriptions')||sql.startsWith('INSERT INTO marketplace_polar_subscriptions')),false);
+});
