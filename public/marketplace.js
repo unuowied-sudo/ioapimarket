@@ -248,7 +248,7 @@ $('wallet-tx-form').addEventListener('submit',async e=>{
   const result=await api('/api/v1/customers/wallet/alternative-topups/tx',{method:'POST',body:JSON.stringify({intentId:activeTopupIntent,transactionReference:$('wallet-tx-reference').value.trim()})});
   if(result.status==='paid'){showTopupInstructions('<strong>Payment verified.</strong><p>Your USD wallet has been credited.</p>');$('wallet-tx-form').classList.add('hidden');$('wallet-tx-reference').value='';activeTopupIntent=null;await loadBuyer();notice('On-chain payment verified and wallet credited.');}
   else notice('Transaction submitted. '+(result.status||'Waiting for finality')+'. Refresh or submit again after network confirmation.');
- }catch(error){notice(error.message);}finally{button.disabled=false;}
+ }catch(error){if(polarRequest&&/previous Polar checkout attempt is closed|used for a different marketplace purchase/i.test(error.message)){try{localStorage.removeItem(polarRequest.storageKey)}catch{}}notice(error.message);}finally{button.disabled=false;}
 });
 
 $('mcp-key-form').addEventListener('submit',async e=>{
@@ -278,12 +278,12 @@ $('mcp-key-list').addEventListener('click',async e=>{
 $('buy-api').addEventListener('click',async()=>{
  if(!customerToken){$('auth-panel').scrollIntoView({behavior:'smooth'});notice('Sign in first to purchase or activate an API.');return;}
  if(!currentListing)return;
- const button=$('buy-api');button.disabled=true;
+ const button=$('buy-api');button.disabled=true;let polarRequest=null;
  try{
   const selectedPlan=currentListing.plans?.find(p=>p.id===$('plan-select').value);
   if(selectedPlan&&selectedPlan.charge_model==='per_skill'&&selectedPlan.currency==='USD'&&$('purchase-method').value==='polar'){
-   const request=polarPurchaseIdempotency(currentListing.id,selectedPlan.id);
-   const result=await api('/api/v1/customers/orders/polar-checkout',{method:'POST',body:JSON.stringify({listingId:currentListing.id,planId:selectedPlan.id,idempotencyKey:request.key})});
+   polarRequest=polarPurchaseIdempotency(currentListing.id,selectedPlan.id);
+   const result=await api('/api/v1/customers/orders/polar-checkout',{method:'POST',body:JSON.stringify({listingId:currentListing.id,planId:selectedPlan.id,idempotencyKey:polarRequest.key})});
    if(result.reconciliationRequired){notice(result.message||'Polar checkout is awaiting reconciliation. Retry only with this saved checkout request.');return;}
    if(!result.checkoutUrl)throw new Error('Polar did not return a checkout URL.');
    const url=new URL(result.checkoutUrl);
