@@ -101,7 +101,7 @@ test('admin PayPal settlement requires provider API proof for the exact batch, r
 test('Wise payout uses provider API verification while ordinary bank transfers remain manual-evidence flows',()=>{
  assert.match(adminUi,/Wise transfer ID \(API verification required\)/);
  assert.match(adminUi,/Bank transfer reference \(manual verification\)/);
- assert.match(server,/Independent settlement evidence/);
+ assert.match(adminUi,/Independent settlement evidence/);
  assert.match(server,/verifyWiseTransfer\(\{transferId:req\.body\.providerReference/);
 });
 
