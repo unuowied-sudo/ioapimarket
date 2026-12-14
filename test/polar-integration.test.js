@@ -263,7 +263,7 @@ test('Polar catalog draft persistence is versioned, immutable, and idempotent un
   if(sql.startsWith('SELECT id,tier'))return {rows:state.row&&state.version===args[1]?[state.row]:[]};
   if(sql.startsWith('SELECT COALESCE(MAX(version)'))return {rows:[{version:state.version}]};
   if(sql.startsWith('INSERT INTO marketplace_polar_catalog_versions')){
-   state.row={id:'123e4567-e89b-42d3-a456-426614174090',tier:args[2],charge_model:args[3],recurring_interval:args[4],recurring_interval_count:args[5],currency:'USD',price_amount_minor:args[6],polar_product_id:args[7],polar_price_id:args[8],entitlement_config:JSON.parse(args[9]),metadata:JSON.parse(args[10]),status:'draft'};
+   state.row={id:'123e4567-e89b-42d3-a456-426614174090',tier:args[2],charge_model:args[3],recurring_interval:args[4],recurring_interval_count:args[5],currency:'USD',price_amount_minor:args[6],polar_product_id:args[7],polar_price_id:args[8],listing_id:args[9],plan_id:args[10],entitlement_config:JSON.parse(args[11]),metadata:JSON.parse(args[12]),status:'draft'};
    state.version=args[1];return {rows:[{id:state.row.id}]};
   }
   throw new Error('Unexpected SQL: '+sql);
@@ -278,6 +278,15 @@ test('Polar catalog draft persistence is versioned, immutable, and idempotent un
  await assert.rejects(()=>persistPolarCatalogDraft({dbPool:pool,catalog:{...catalog,priceAmountMinor:2000}}),/different terms/);
 });
 
+
+test('Polar marketplace catalog mapping requires a complete listing and plan identity',async()=>{
+ let connected=false;const dbPool={connect:async()=>{connected=true;throw new Error('must not connect')}};
+ const base={catalogKey:'skill-basic-monthly-v1',version:1,tier:'basic',chargeModel:'subscription',recurringInterval:'month',recurringIntervalCount:1,priceAmountMinor:1900,productId:'123e4567-e89b-42d3-a456-426614174099',priceId:'123e4567-e89b-42d3-a456-426614174098'};
+ await assert.rejects(()=>persistPolarCatalogDraft({dbPool,catalog:{...base,listingId:'123e4567-e89b-42d3-a456-426614174097'}}),/both listingId and planId/);
+ await assert.rejects(()=>persistPolarCatalogDraft({dbPool,catalog:{...base,listingId:'not-a-uuid',planId:'123e4567-e89b-42d3-a456-426614174096'}}),/valid USD per-skill/);
+ await assert.rejects(()=>persistPolarCatalogDraft({dbPool,catalog:{...base,listingId:'123e4567-e89b-42d3-a456-426614174097',planId:'123e4567-e89b-42d3-a456-426614174096',priceAmountMinor:999999999}}),/valid USD per-skill/);
+ assert.equal(connected,false);
+});
 test('Polar catalog draft persistence rejects unsafe recurrence and non-USD assumptions before DB access',async()=>{
  let connected=false;const dbPool={connect:async()=>{connected=true;throw new Error('must not connect')}};
  const base={catalogKey:'skill-basic-monthly-v1',version:1,tier:'basic',chargeModel:'subscription',recurringInterval:'week',recurringIntervalCount:1,priceAmountMinor:1900,productId:'123e4567-e89b-42d3-a456-426614174099',priceId:'123e4567-e89b-42d3-a456-426614174098'};
