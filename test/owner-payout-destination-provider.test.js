@@ -109,6 +109,17 @@ test('Crypto payouts can be marked paid only after exact outgoing on-chain verif
  assert.match(settle,/payout_transaction_verified_at/);
 });
 
+test('Payoneer pending payee reveal is admin-only, audited, rate-limited and no-store',()=>{
+ const start=server.indexOf("app.post('/api/v1/admin/payout-destinations/:id/reveal-payee'");
+ const end=server.indexOf("app.post('/api/v1/admin/payout-destinations/:id/review'",start);
+ const route=server.slice(start,end);
+ assert.match(route,/req\.user\.role!=='admin'/);
+ assert.match(route,/rateLimit/);
+ assert.match(route,/destination_kind!=='payoneer'/);
+ assert.match(route,/decryptPayoutIdentifier/);
+ assert.match(route,/billing\.payoneer_payee_id_revealed/);
+ assert.match(route,/Cache-Control','no-store, private/);
+});
 test('Admin cannot verify PayPal or crypto destinations without ownership proof',()=>{
  const reviewStart=server.indexOf("app.post('/api/v1/admin/payout-destinations/:id/review'");
  const reviewEnd=server.indexOf("app.post('/api/v1/admin/payouts/:id/review'",reviewStart);
