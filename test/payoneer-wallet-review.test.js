@@ -1,0 +1,40 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+const server=await readFile(new URL('../src/server.js',import.meta.url),'utf8');
+const adminHtml=await readFile(new URL('../public/index.html',import.meta.url),'utf8');
+const adminUi=await readFile(new URL('../public/app.js',import.meta.url),'utf8');
+
+test('Payoneer top-up review queue is admin-only, expires stale intents and returns no bank credentials',()=>{
+ const start=server.indexOf("app.get('/api/v1/admin/wallet-payments'");
+ const end=server.indexOf("app.post('/api/v1/admin/wallet-payments/:id/confirm'",start);
+ const route=server.slice(start,end);
+ assert.match(route,/req\.user\.role!=='admin'/);
+ assert.match(route,/status='expired'.*expires_at<=now\(\)/);
+ assert.match(route,/payment_method='payoneer_transfer' AND status='awaiting_payment'/);
+ assert.match(route,/provider_reference/);
+ assert.doesNotMatch(route,/PAYONEER_RECEIVING_ACCOUNT_NUMBER|PAYONEER_RECEIVING_BANK_NAME/);
+});
+
+test('Payoneer wallet credit requires payer approval evidence, statement reference, and an unexpired intent',()=>{
+ const start=server.indexOf("app.post('/api/v1/admin/wallet-payments/:id/confirm'");
+ const end=server.indexOf("app.post('/api/v1/",start+20);
+ const route=server.slice(start,end);
+ assert.match(route,/required:\['bankStatementReference','payerApprovalReference'\]/);
+ assert.match(route,/payerApprovalReference/);
+ assert.match(route,/intent\.expires_at/);
+ assert.match(route,/late transfers require separate reconciliation/);
+ assert.match(route,/PAYONEER_RECEIVING_ACCOUNT_ENABLED==='true'/);
+ assert.match(route,/billing\.payoneer_transfer_confirmed/);
+});
+
+test('Admin portal renders Payoneer manual review controls and only credits after explicit confirmation',()=>{
+ assert.match(adminHtml,/id="payoneer-wallet-review-card"/);
+ assert.match(adminHtml,/Only Payoneer-approved payers may send/);
+ assert.match(adminUi,/loadPayoneerWalletPaymentQueue/);
+ assert.match(adminUi,/data-payoneer-bank-reference/);
+ assert.match(adminUi,/data-payoneer-payer-proof/);
+ assert.match(adminUi,/Confirm the exact IDR amount, bank reference and Payoneer-approved payer/);
+ assert.match(adminUi,/payerApprovalReference/);
+});
