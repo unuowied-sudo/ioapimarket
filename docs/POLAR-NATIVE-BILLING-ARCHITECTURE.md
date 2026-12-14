@@ -21,7 +21,7 @@ Use the matching Polar capability for each commercial model:
 - Overage: only charge over-limit usage where the Buyer explicitly accepted the applicable pricing and the Polar meter/price configuration supports it. Never silently turn a hard quota into a paid overage.
 - Customer self-service: prefer Polar customer state / customer portal capabilities for Polar subscriptions, invoices, and cancellation where available. Mirror verified state locally for API authorization.
 
-Catalog changes must be reviewed and versioned before publishing. Existing subscribers must retain their agreed catalog version unless a deliberate migration is approved.
+Catalog changes must be reviewed and versioned before publishing. Existing subscribers must retain their agreed catalog version unless a deliberate migration is approved. Use Polar's Products API (`GET /v1/products/`, `POST /v1/products/`) as the provider catalog source of truth. New products are created as `draft`; never auto-publish. Pin each local immutable catalog version to the Polar product UUID and exact price UUID/amount/currency/recurrence. Do not mutate an existing price used by active subscribers; create a new version instead. Product creation requires a database-backed per-catalog-key lock and a complete duplicate scan before the provider POST. If the provider response is uncertain, stop and reconcile by `iom_catalog_key` before retrying; do not blindly POST again.
 
 ## Required Polar access-token scopes
 
@@ -62,4 +62,4 @@ Do not enable live billing or production settlement until all are true:
 
 The existing Polar foundation covers a custom-price Buyer wallet checkout, signed webhook inbox, authoritative paid-order lookup, Buyer-scoped idempotency, and a gated Owner Polar settlement-account record. Verified orders intentionally remain in manual review. This is a safe foundation, not completion of Polar-native subscriptions, meters, usage ingestion, credits, customer portal, refunds/disputes, or automated ledger allocation.
 
-The next implementation stage must build those native Polar capabilities as separate, testable workstreams. It must not replace or merge the parallel payment rails.
+The next implementation stage must build those native Polar capabilities as separate, testable workstreams. Catalog helper primitives now validate USD fixed-price products, monthly/yearly recurrence, immutable catalog keys, and draft-only visibility. The create primitive refuses to run without a database-backed catalog lock and stops if the provider catalog requires additional pages to reconcile. A persistent catalog mapping table and admin-controlled approval/publish workflow remain release gates. It must not replace or merge the parallel payment rails.
