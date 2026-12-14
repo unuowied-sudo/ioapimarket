@@ -1742,7 +1742,8 @@ app.post('/api/v1/admin/payouts/:id/claim',async(req,reply)=>{
  const client=await pool.connect();
  try{
   await client.query('BEGIN');
-  const payout=(await client.query("SELECT id,status,reviewed_by,execution_claimed_by FROM marketplace_payout_requests WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  const payout=(await client.query("SELECT id,status,payout_provider,reviewed_by,execution_claimed_by FROM marketplace_payout_requests WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  if(payout?.payout_provider==='wise_business'){await client.query('ROLLBACK');return reply.code(409).send({error:'Wise payout requests are retired and cannot be claimed for execution'});}
   if(!payout||payout.status!=='approved'||payout.execution_claimed_by){await client.query('ROLLBACK');return reply.code(409).send({error:'Only approved, unclaimed payouts can be claimed'});}
   if(payout.reviewed_by===req.user.id){await client.query('ROLLBACK');return reply.code(403).send({error:'The payout reviewer cannot execute the same payout'});}
   const result=await client.query("UPDATE marketplace_payout_requests SET status='processing',execution_claimed_by=$1,execution_claimed_at=now() WHERE id=$2 AND status='approved' RETURNING id,status,execution_claimed_by,execution_claimed_at",[req.user.id,payout.id]);
@@ -1816,6 +1817,7 @@ app.post('/api/v1/admin/payout-destinations/:id/review',{schema:{body:{type:'obj
   await client.query('BEGIN');
   const destination=(await client.query("SELECT id,beneficiary_type,beneficiary_id,provider,destination_kind,status,ownership_proof_method,ownership_proof_verified_at FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type IN ('owner','developer') FOR UPDATE",[req.params.id])).rows[0];
   if(!destination){await client.query('ROLLBACK');return reply.code(404).send({error:'Payout destination not found'});}
+  if(destination.provider==='wise_business'&&req.body.decision==='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Wise is retired and historical destinations cannot be reactivated'});}
   if(req.body.decision==='verified'&&destination.status!=='pending'){await client.query('ROLLBACK');return reply.code(409).send({error:'Only pending payout destinations can be verified'});}
   if(req.body.decision==='disabled'){
    const activePayout=(await client.query("SELECT id,status FROM marketplace_payout_requests WHERE destination_id=$1 AND status IN ('requested','approved','processing') ORDER BY requested_at LIMIT 1",[destination.id])).rows[0];
@@ -1843,6 +1845,7 @@ app.post('/api/v1/admin/payouts/:id/review',{schema:{body:{type:'object',additio
  try{
   await client.query('BEGIN');
   const payout=(await client.query("SELECT * FROM marketplace_payout_requests WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  if(payout?.payout_provider==='wise_business'&&req.body.decision==='approve'){await client.query('ROLLBACK');return reply.code(409).send({error:'Wise payout requests are retired and cannot be approved'});}
   if(!payout||payout.status!=='requested'){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout request is unavailable'});}
   if(req.body.decision==='cancel'){
    await client.query("UPDATE marketplace_payout_requests SET status='cancelled',reviewed_by=$1,review_note=$2,processed_at=now() WHERE id=$3",[req.user.id,req.body.note||null,payout.id]);
@@ -2017,6 +2020,9 @@ app.get('/api/v1/owner/settlement-accounts',async(req,reply)=>{
 app.post('/api/v1/admin/settlement-accounts/:id/review',{schema:{body:{type:'object',additionalProperties:false,required:['eligibilityStatus','verificationStatus'],properties:{eligibilityStatus:{type:'string',enum:['eligible','ineligible','disabled']},verificationStatus:{type:'string',enum:['verified','rejected']},note:{type:'string',maxLength:500}}}}},async(req,reply)=>{
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
  if(req.body.eligibilityStatus==='eligible'&&req.body.verificationStatus!=='verified')return reply.code(400).send({error:'Eligible accounts must be independently verified'});
+ const existingAccount=(await pool.query("SELECT provider FROM marketplace_owner_settlement_accounts WHERE id=$1",[req.params.id])).rows[0];
+ if(!existingAccount)return reply.code(404).send({error:'Settlement account not found'});
+ if(existingAccount.provider==='wise_business'&&(req.body.eligibilityStatus==='eligible'||req.body.verificationStatus==='verified'))return reply.code(409).send({error:'Wise settlement accounts are retired and cannot be reactivated'});
  const result=await pool.query("UPDATE marketplace_owner_settlement_accounts SET eligibility_status=$1,verification_status=$2,verified_at=CASE WHEN $2='verified' THEN now() ELSE NULL END,review_note=$3,updated_at=now() WHERE id=$4 RETURNING id,provider,eligibility_status,verification_status,verified_at",[req.body.eligibilityStatus,req.body.verificationStatus,req.body.note||null,req.params.id]);
  if(!result.rowCount)return reply.code(404).send({error:'Settlement account not found'});
  await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.settlement_account_reviewed','owner_settlement_account',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({eligibilityStatus:req.body.eligibilityStatus,verificationStatus:req.body.verificationStatus,note:req.body.note||null})]);
@@ -2030,6 +2036,7 @@ app.post('/api/v1/admin/settlement-records',{schema:{body:{type:'object',additio
   await client.query('BEGIN');
   const account=(await client.query("SELECT id,owner_user_id,provider,settlement_currency,eligibility_status,verification_status FROM marketplace_owner_settlement_accounts WHERE id=$1 FOR UPDATE",[req.body.settlementAccountId])).rows[0];
   if(!account){await client.query('ROLLBACK');return reply.code(404).send({error:'Settlement account not found'});}
+  if(account.provider==='wise_business'){await client.query('ROLLBACK');return reply.code(409).send({error:'Wise is retired; no new settlement records can be created for historical Wise accounts'});}
   if(account.eligibility_status!=='eligible'||account.verification_status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Settlement account is not eligible and verified'});}
   if(account.settlement_currency!==req.body.currency){await client.query('ROLLBACK');return reply.code(400).send({error:'Settlement currency mismatch'});}
   const {rows}=await client.query("INSERT INTO marketplace_owner_settlement_records(owner_user_id,settlement_account_id,provider,external_payout_reference,gross_amount_minor,fee_amount_minor,net_amount_minor,currency,status,expected_arrival_at,evidence_reference,idempotency_key,recorded_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'reported',$9,$10,$11,$12) ON CONFLICT(idempotency_key) DO NOTHING RETURNING id,provider,external_payout_reference,gross_amount_minor,fee_amount_minor,net_amount_minor,currency,status,created_at",[account.owner_user_id,account.id,account.provider,req.body.externalPayoutReference,req.body.grossAmountMinor,req.body.feeAmountMinor,req.body.netAmountMinor,req.body.currency,req.body.expectedArrivalAt||null,req.body.evidenceReference||null,req.body.idempotencyKey,req.user.id]);
