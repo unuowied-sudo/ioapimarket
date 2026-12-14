@@ -51,6 +51,12 @@ test('verifies Polar legacy raw-body HMAC with the full whsec secret',()=>{
  assert.equal(verifyPolarWebhook(raw,headers,'whsec_wrongPolarToken',{now:1790035200}),false);
 });
 
+test('verifies legacy Polar endpoint secrets using the polar_whs_ prefix',()=>{
+ const raw='{"legacy":true}',secret='polar_whs_legacySigningSecretValue';
+ const headers=headersFor(raw,secret,'msg_legacy','1790035200');
+ assert.equal(verifyPolarWebhook(raw,headers,secret,{now:1790035200}),true);
+});
+
 test('verifies Polar Standard Webhooks key format and supports multiple v1 signatures',()=>{
  const key=Buffer.from('0123456789abcdef0123456789abcdef');
  const secret='whsec_'+key.toString('base64');
