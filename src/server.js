@@ -1791,7 +1791,7 @@ app.post('/api/v1/admin/payouts/:id/reveal-destination',{config:{rateLimit:{max:
   let accountNumber=null,payoutIdentifier=null;
   try{
    if(destination.destination_kind==='bank')accountNumber=decryptBankAccount(destination.account_number_ciphertext);
-   else if(payout.beneficiary_type==='owner'&&['paypal','crypto'].includes(destination.destination_kind))payoutIdentifier=decryptPayoutIdentifier(destination.payout_identifier_ciphertext);
+   else if(payout.beneficiary_type==='owner'&&['paypal','crypto','payoneer'].includes(destination.destination_kind))payoutIdentifier=decryptPayoutIdentifier(destination.payout_identifier_ciphertext);
    else throw new Error('Unsupported payout destination kind');
   }catch{await client.query('ROLLBACK');return reply.code(503).send({error:'Payout destination cannot be decrypted; verify encryption key configuration'});}
   await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_destination_revealed','payout_request',$2,$3::jsonb)",[req.user.id,payout.id,JSON.stringify({beneficiaryType:payout.beneficiary_type,provider:destination.provider,destinationKind:destination.destination_kind,accountLast4:destination.account_last4,reviewedBy:payout.reviewed_by})]);
@@ -1831,10 +1831,14 @@ app.post('/api/v1/admin/payout-destinations/:id/review',{schema:{body:{type:'obj
    const note=String(req.body.note||'').trim(),evidence=String(req.body.proofReference||'').trim();
    if(note.length<8||evidence.length<8){await client.query('ROLLBACK');return reply.code(400).send({error:'Seller bank verification requires an independent review note and bank/provider evidence reference (minimum 8 characters each)'});}
    proofMethod='manual_bank_review';proofVerifiedAt=new Date().toISOString();proofReference=evidence;
+  }else if(req.body.decision==='verified'&&destination.destination_kind==='payoneer'){
+   const note=String(req.body.note||'').trim(),evidence=String(req.body.proofReference||'').trim();
+   if(destination.beneficiary_type!=='owner'||destination.provider!=='payoneer_business'||process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true'||note.length<8||evidence.length<8){await client.query('ROLLBACK');return reply.code(400).send({error:'Payoneer payee verification requires active Mass Payout eligibility, independent evidence reference, and review note (8+ characters each)'});}
+   proofMethod='manual_payoneer_payee_review';proofVerifiedAt=new Date().toISOString();proofReference=evidence;
   }else if(req.body.decision==='verified'&&destination.destination_kind==='crypto'){
    if(destination.beneficiary_type!=='owner'||destination.ownership_proof_method!=='wallet_signature'||!destination.ownership_proof_verified_at){await client.query('ROLLBACK');return reply.code(409).send({error:'A valid signed wallet ownership challenge is required before admin review'});}
   }
-  const result=await client.query("UPDATE marketplace_payout_destinations SET status=$1,ownership_proof_method=COALESCE($2,ownership_proof_method),ownership_proof_reference=COALESCE($3,ownership_proof_reference),ownership_proof_verified_at=COALESCE($4,ownership_proof_verified_at),ownership_verified_by=CASE WHEN $2 IS NOT NULL THEN $5 ELSE ownership_verified_by END,updated_at=now() WHERE id=$6 RETURNING id,beneficiary_type,status,destination_kind,ownership_proof_method,ownership_proof_verified_at",[req.body.decision,['manual_paypal_review','manual_bank_review'].includes(proofMethod)?proofMethod:null,proofReference,['manual_paypal_review','manual_bank_review'].includes(proofMethod)?proofVerifiedAt:null,req.user.id,req.params.id]);
+  const result=await client.query("UPDATE marketplace_payout_destinations SET status=$1,ownership_proof_method=COALESCE($2,ownership_proof_method),ownership_proof_reference=COALESCE($3,ownership_proof_reference),ownership_proof_verified_at=COALESCE($4,ownership_proof_verified_at),ownership_verified_by=CASE WHEN $2 IS NOT NULL THEN $5 ELSE ownership_verified_by END,updated_at=now() WHERE id=$6 RETURNING id,beneficiary_type,status,destination_kind,ownership_proof_method,ownership_proof_verified_at",[req.body.decision,['manual_paypal_review','manual_bank_review','manual_payoneer_payee_review'].includes(proofMethod)?proofMethod:null,proofReference,['manual_paypal_review','manual_bank_review','manual_payoneer_payee_review'].includes(proofMethod)?proofVerifiedAt:null,req.user.id,req.params.id]);
   await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_destination_reviewed','payout_destination',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({decision:req.body.decision,note:req.body.note||null,proofMethod:proofMethod||null,proofReference})]);
   await client.query('COMMIT');return result.rows[0];
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
