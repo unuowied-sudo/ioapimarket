@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
-import {buildPolarCheckoutPayload,createPolarCheckout,ensurePolarCustomer,createPolarCustomerPortalSession,buildPolarProductPayload,listPolarProducts,createPolarProduct,verifyPolarWebhook,polarWebhookEventIdentity,polarWebhookPayloadHash} from '../src/integrations/polar.js';
+import {buildPolarCheckoutPayload,createPolarCheckout,ensurePolarCustomer,createPolarCustomerPortalSession,buildPolarProductPayload,listPolarProducts,createPolarProduct,withPolarCatalogAdvisoryLock,verifyPolarWebhook,polarWebhookEventIdentity,polarWebhookPayloadHash} from '../src/integrations/polar.js';
 
 const intentId='123e4567-e89b-42d3-a456-426614174000';
 const customerId='123e4567-e89b-42d3-a456-426614174001';
@@ -194,6 +194,17 @@ test('Polar product creation is draft-only, binds catalog key, and refuses dupli
  await assert.rejects(()=>createPolarProduct({accessToken:'p'.repeat(32),catalog:catalogInput,fetchImpl:async(url,options)=>({ok:true,json:async()=>({items:[],pagination:{total_count:101,max_page:2}})})}),/exceeds one page/);
 });
 
-test('Polar product creation refuses to run without a database-backed catalog lock',async()=>{
- await assert.rejects(()=>createPolarProduct({accessToken:'p'.repeat(32),catalog:catalogInput,fetchImpl:async()=>{throw new Error('must not call')}}),/database-backed catalog lock/);
+test('Polar product creation refuses to run without a PostgreSQL pool',async()=>{
+ await assert.rejects(()=>createPolarProduct({accessToken:'p'.repeat(32),catalog:catalogInput,fetchImpl:async()=>{throw new Error('must not call')}}),/PostgreSQL pool/);
+});
+
+test('Polar catalog advisory lock releases its PostgreSQL connection',async()=>{
+ const calls=[];
+ const pool={connect:async()=>({query:async(sql,args)=>{calls.push([sql,args]);return {rows:[]};},release:()=>calls.push(['release'])})};
+ const result=await withPolarCatalogAdvisoryLock(pool,catalogInput.catalogKey,async()=>42);
+ assert.equal(result,42);
+ assert.equal(calls.length,3);
+ assert.match(calls[0][0],/pg_advisory_lock/);
+ assert.match(calls[1][0],/pg_advisory_unlock/);
+ assert.deepEqual(calls[2],['release']);
 });
