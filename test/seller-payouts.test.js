@@ -100,7 +100,7 @@ test('paid payout settlement revalidates owner and seller identity plus verified
  assert.match(settle,/SELECT id,provider,destination_kind,payout_currency,payout_asset,payout_network,payout_identifier_ciphertext,payout_identifier_fingerprint,ownership_proof_method,ownership_proof_verified_at,status FROM marketplace_payout_destinations WHERE id=\$1 AND beneficiary_type='owner' AND beneficiary_id=\$2 FOR UPDATE/);
  assert.match(settle,/FROM developer_profiles WHERE id=\$1 FOR UPDATE/);
  assert.match(settle,/profile\.verification_status!=='verified'/);
- assert.match(settle,/beneficiary_type='developer' AND beneficiary_id=\$2 AND status='verified' FOR UPDATE/);
+ assert.match(settle,/beneficiary_type='developer' AND beneficiary_id=\$2 FOR UPDATE/);\n assert.match(settle,/destination\.status!=='verified'/);
  assert.match(settle,/destination\.provider!==payout\.payout_provider/);
  assert.match(settle,/Unsupported payout beneficiary type/);
 });
@@ -120,7 +120,7 @@ test('admin destination queue exposes pending seller bank destinations for verif
  assert.ok(queue.includes("beneficiaryType"));
  assert.match(queue,/LEFT JOIN developer_profiles dp ON d\.beneficiary_type='developer'/);
  assert.match(adminUi,/api\('\/api\/v1\/admin\/payout-destinations\?status=pending'\)/);
- assert.match(adminUi,/x\.beneficiary_type==='developer'&&x\.destination_kind==='bank'/);
+ assert.match(adminUi,/x\.beneficiary_type==='developer'&&x\.destination_kind==='bank'/);\n assert.match(adminUi,/x\.beneficiary_type==='developer'&&\['bank','paypal','crypto'\]\.includes\(x\.destination_kind\)/);
  assert.match(adminUi,/isSellerBank/);
 });
 
@@ -183,7 +183,7 @@ test('seller USD payout requests reserve only the seller USD payable balance wit
 test('independent admin review accepts seller PayPal evidence and seller signed crypto proof',()=>{
  assert.match(destinationReview,/destination\.beneficiary_type\)/);
  assert.match(destinationReview,/destination\.provider!=='paypal_business'/);
- assert.match(destinationReview,/manual_paypal_review/);
+ assert.match(destinationReview,/manual_paypal_review/);\n assert.match(destinationReview,/note\.length<8\|\|evidence\.length<8/);
  assert.match(destinationReview,/destination\.beneficiary_type\)\|\|destination\.ownership_proof_method!=='wallet_signature'/);
  assert.match(destinationReview,/manual_bank_review/);
 });
