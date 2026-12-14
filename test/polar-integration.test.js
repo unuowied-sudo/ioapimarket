@@ -358,7 +358,7 @@ test('Polar subscription lifecycle refuses new purchases from blocked or post-re
  const blocked=await run('blocked');
  assert.equal(blocked.processing,'manual_review');
  assert.equal(blocked.reason,'blocked_catalog_new_subscription');
- const retired=await run('retired','2026-12-10T00:00:00.000Z');
+ const retired=await run('retired','2026-11-01T00:00:00.000Z');
  assert.equal(retired.processing,'manual_review');
  assert.equal(retired.reason,'retired_catalog_new_subscription');
 });
