@@ -432,8 +432,8 @@ export async function persistPolarSubscriptionSnapshot({dbPool,providerEventId,e
     return {processing:'processed',duplicate:!eventInsert.rowCount};
    }
   }
-  if(['trialing','active','past_due'].includes(subscription.status)){
-   const conflict=(await client.query("SELECT polar_subscription_id FROM marketplace_polar_subscriptions WHERE customer_id=$1 AND catalog_key=$2 AND polar_subscription_id<>$3 AND status IN ('trialing','active','past_due') FOR UPDATE",[externalBuyerId,catalog.catalog_key,subscription.id])).rows[0];
+  if(['trialing','active','past_due','paused'].includes(subscription.status)){
+   const conflict=(await client.query("SELECT polar_subscription_id FROM marketplace_polar_subscriptions WHERE customer_id=$1 AND catalog_key=$2 AND polar_subscription_id<>$3 AND status IN ('trialing','active','past_due','paused') FOR UPDATE",[externalBuyerId,catalog.catalog_key,subscription.id])).rows[0];
    if(conflict)return await manualReview('duplicate_active_subscription');
   }
   const values=[externalBuyerId,subscription.customer_id,subscription.id,catalog.catalog_key,catalog.version,catalog.polar_product_id,catalog.polar_price_id,'USD',String(subscription.amount),subscription.recurring_interval,subscription.recurring_interval_count,subscription.status,periodStart,periodEnd,subscription.cancel_at_period_end,subscription.canceled_at||null,subscription.ended_at||null,providerCreatedAt,providerModifiedAt,providerModifiedAt,providerEventId];
