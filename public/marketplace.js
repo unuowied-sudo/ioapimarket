@@ -21,6 +21,16 @@ function polarTopupIdempotency(amountMinor){
  }
  return {key,storageKey};
 }
+function polarPurchaseIdempotency(listingId,planId){
+ const storageKey='iom-polar-purchase:'+String(customer?.id||'buyer')+':'+String(listingId)+':'+String(planId);
+ let key='';
+ try{key=localStorage.getItem(storageKey)||'';}catch{}
+ if(!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(key)){
+  key=crypto.randomUUID();
+  try{localStorage.setItem(storageKey,key)}catch{}
+ }
+ return {key,storageKey};
+}
 function money(minor,currency='USD'){
  const value=Number(minor||0)/(currency==='IDR'?1:100);
  return new Intl.NumberFormat('en-US',{style:'currency',currency,maximumFractionDigits:currency==='IDR'?0:2}).format(value);
@@ -272,8 +282,9 @@ $('buy-api').addEventListener('click',async()=>{
  try{
   const selectedPlan=currentListing.plans?.find(p=>p.id===$('plan-select').value);
   if(selectedPlan&&selectedPlan.charge_model==='per_skill'&&selectedPlan.currency==='USD'&&$('purchase-method').value==='polar'){
-   const result=await api('/api/v1/customers/orders/polar-checkout',{method:'POST',body:JSON.stringify({listingId:currentListing.id,planId:selectedPlan.id,idempotencyKey:crypto.randomUUID()})});
-   if(result.reconciliationRequired){notice(result.message||'Polar checkout is awaiting reconciliation. Do not retry with a new key.');return;}
+   const request=polarPurchaseIdempotency(currentListing.id,selectedPlan.id);
+   const result=await api('/api/v1/customers/orders/polar-checkout',{method:'POST',body:JSON.stringify({listingId:currentListing.id,planId:selectedPlan.id,idempotencyKey:request.key})});
+   if(result.reconciliationRequired){notice(result.message||'Polar checkout is awaiting reconciliation. Retry only with this saved checkout request.');return;}
    if(!result.checkoutUrl)throw new Error('Polar did not return a checkout URL.');
    const url=new URL(result.checkoutUrl);
    if(url.protocol!=='https:'||!(url.hostname==='polar.sh'||url.hostname.endsWith('.polar.sh')))throw new Error('Polar returned an untrusted checkout URL.');
