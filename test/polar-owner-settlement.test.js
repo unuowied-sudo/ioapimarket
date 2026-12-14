@@ -23,7 +23,7 @@ test('Owner Polar supplier settlement is a separate, gated provider account, not
  assert.match(ownerRoute,/provider:\{type:'string',enum:\['polar','lemon_squeezy','payoneer_business'\]\}/);
  assert.match(ownerRoute,/payoutMethod:\{type:'string',enum:\['bank_transfer','paypal','receiving_account','polar_connect'\]\}/);
  assert.ok(ownerRoute.includes("POLAR_OWNER_SETTLEMENT_ENABLED!=='true'"));
- assert.ok(ownerRoute.includes("String(req.body.externalAccountReference||'').trim()!==String(process.env.POLAR_PAYOUT_ACCOUNT_ID||'')"));
+ assert.ok(ownerRoute.includes("req.body.provider==='polar'?process.env.POLAR_PAYOUT_ACCOUNT_ID"));
  assert.match(ownerRoute,/payoutMethod!=='polar_connect'/);
  assert.match(ownerRoute,/settlementCurrency!=='USD'/);
  assert.match(financeRoute,/polarOwnerSettlementEnabled:process\.env\.POLAR_OWNER_SETTLEMENT_ENABLED==='true'&&POLAR_UUID_PATTERN\.test\(process\.env\.POLAR_PAYOUT_ACCOUNT_ID\|\|''\)/);
@@ -43,7 +43,7 @@ test('Owner UI exposes Polar only when the server capability is enabled and fixe
  assert.match(ownerJs,/d\.polarOwnerSettlementEnabled/);
  assert.match(ownerJs,/polar\?option\.value!=='polar_connect'/);
  assert.ok(ownerJs.includes("(payoneer||polar)?'USD'"));
- assert.match(ownerJs,/Configured Polar payout account ID/);
+ assert.match(ownerJs,/Managed by server configuration/);
 });
 
 test('Polar is included in Owner settlement accounts, records and webhook provider constraints without retiring Payoneer',()=>{
