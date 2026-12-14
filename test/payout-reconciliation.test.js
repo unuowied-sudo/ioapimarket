@@ -88,3 +88,22 @@ test('admin UI exposes evidence-backed not-sent and paid reconciliation decision
  assert.match(adminUi,/const canResolveHold=/);
  assert.match(adminUi,/\/api\/v1\/admin\/payouts\/\x27\+encodeURIComponent\(id\)\+\x27\/reconcile/);
 });
+
+test('claiming a payout excludes every prior reviewer, settlement actor and reconciliation participant',()=>{
+ assert.match(claim,/settled_by/);
+ assert.match(claim,/payout\.settled_by/);
+ assert.match(claim,/reconciliation_hold_created_by/);
+ assert.match(claim,/reconciliation_hold_previous_executor/);
+ assert.match(claim,/reconciliation_resolved_by/);
+});
+
+test('not-sent reconciliation revalidates destination and beneficiary under row locks before returning to approved',()=>{
+ const notSent=reconcile.slice(reconcile.indexOf("if(req.body.decision==='not_sent'){",reconcile.indexOf("const payout=(await client.query")));
+ assert.match(notSent,/marketplace_payout_destinations[\s\S]*FOR UPDATE/);
+ assert.match(notSent,/destination\.status!=='verified'/);
+ assert.match(notSent,/payout\.payout_provider/);
+ assert.match(notSent,/marketplace_owner_profiles[\s\S]*FOR UPDATE/);
+ assert.match(notSent,/developer_profiles[\s\S]*FOR UPDATE/);
+ assert.match(notSent,/profile\.verification_status!=='verified'/);
+ assert.ok(notSent.indexOf("FOR UPDATE")<notSent.indexOf("SET status='approved'"));
+});
