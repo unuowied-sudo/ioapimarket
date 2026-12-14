@@ -2631,17 +2631,18 @@ app.post('/api/v1/integrations/polar/webhook',{config:{rawBody:true}},async(req,
     await pool.query("UPDATE marketplace_provider_webhook_events SET related_order_id=$1,processing_status='manual_review' WHERE provider='polar' AND external_event_id=$2",[data.id,eventId]);
     processing='manual_review_verified';
    }
-   else if(snapshot&&snapshot.provider_reference&&['pending','manual_review'].includes(snapshot.status)&&!snapshot.polar_order_id){
+   else if(snapshot&&(snapshot.provider_reference||POLAR_UUID_PATTERN.test(String(data.checkout_id||'')))&&['pending','manual_review'].includes(snapshot.status)&&!snapshot.polar_order_id){
     try{
+     const checkoutId=snapshot.provider_reference||String(data.checkout_id);
      const order=await fetchPolarOrder({accessToken:process.env.POLAR_ACCESS_TOKEN,orderId:data.id});
-     const verified=verifyPolarPaidOrder(order,{orderId:data.id,intentId,customerId:String(snapshot.customer_id),productId:process.env.POLAR_PRODUCT_ID,checkoutId:snapshot.provider_reference,amountMinor:Number(snapshot.amount_minor)});
+     const verified=verifyPolarPaidOrder(order,{orderId:data.id,intentId,customerId:String(snapshot.customer_id),productId:process.env.POLAR_PRODUCT_ID,checkoutId,amountMinor:Number(snapshot.amount_minor)});
      if(verified){
       const client=await pool.connect();
       try{
        await client.query('BEGIN');
        const locked=(await client.query("SELECT id,customer_id,amount_minor,provider_reference,status,polar_order_id FROM marketplace_alt_payment_intents WHERE id=$1 AND payment_method='polar' FOR UPDATE",[intentId])).rows[0];
-       if(locked&&String(locked.customer_id)===String(snapshot.customer_id)&&BigInt(locked.amount_minor)===BigInt(snapshot.amount_minor)&&locked.provider_reference===snapshot.provider_reference&&['pending','manual_review'].includes(locked.status)&&(!locked.polar_order_id||locked.polar_order_id===data.id)){
-        await client.query("UPDATE marketplace_alt_payment_intents SET polar_order_id=$1,polar_order_verified_at=COALESCE(polar_order_verified_at,now()),status='manual_review',metadata=COALESCE(metadata,'{}'::jsonb)||$2::jsonb,updated_at=now() WHERE id=$3",[data.id,JSON.stringify({polar_order_verified:true,polar_order_status:'paid'}),intentId]);
+       if(locked&&String(locked.customer_id)===String(snapshot.customer_id)&&BigInt(locked.amount_minor)===BigInt(snapshot.amount_minor)&&(!locked.provider_reference||locked.provider_reference===checkoutId)&&['pending','manual_review'].includes(locked.status)&&(!locked.polar_order_id||locked.polar_order_id===data.id)){
+        await client.query("UPDATE marketplace_alt_payment_intents SET provider_reference=COALESCE(provider_reference,$1),polar_order_id=$2,polar_order_verified_at=COALESCE(polar_order_verified_at,now()),status='manual_review',metadata=COALESCE(metadata,'{}'::jsonb)||$3::jsonb,updated_at=now() WHERE id=$4",[checkoutId,data.id,JSON.stringify({polar_order_verified:true,polar_order_status:'paid',checkout_id_recovered_from_order:true}),intentId]);
         await client.query("UPDATE marketplace_provider_webhook_events SET related_order_id=$1,processing_status='manual_review' WHERE provider='polar' AND external_event_id=$2",[data.id,eventId]);
         processing='manual_review_verified';
        }
@@ -2654,17 +2655,18 @@ app.post('/api/v1/integrations/polar/webhook',{config:{rawBody:true}},async(req,
     if(purchase?.polar_order_id===data.id){
      await pool.query("UPDATE marketplace_provider_webhook_events SET related_order_id=$1,processing_status='manual_review' WHERE provider='polar' AND external_event_id=$2",[data.id,eventId]);
      processing='manual_review_verified';
-    }else if(purchase&&purchase.provider_checkout_id&&['pending','manual_review'].includes(purchase.status)&&!purchase.polar_order_id){
+    }else if(purchase&&(purchase.provider_checkout_id||POLAR_UUID_PATTERN.test(String(data.checkout_id||'')))&&['pending','manual_review'].includes(purchase.status)&&!purchase.polar_order_id){
      try{
+      const checkoutId=purchase.provider_checkout_id||String(data.checkout_id);
       const order=await fetchPolarOrder({accessToken:process.env.POLAR_ACCESS_TOKEN,orderId:data.id});
-      const verified=verifyPolarPaidOrder(order,{orderId:data.id,intentId,customerId:String(purchase.customer_id),productId:process.env.POLAR_PRODUCT_ID,checkoutId:purchase.provider_checkout_id,amountMinor:Number(purchase.amount_minor)});
+      const verified=verifyPolarPaidOrder(order,{orderId:data.id,intentId,customerId:String(purchase.customer_id),productId:process.env.POLAR_PRODUCT_ID,checkoutId,amountMinor:Number(purchase.amount_minor)});
       if(verified){
        const client=await pool.connect();
        try{
         await client.query('BEGIN');
         const locked=(await client.query("SELECT id,customer_id,amount_minor,provider_checkout_id,status,polar_order_id FROM marketplace_polar_purchase_intents WHERE id=$1 FOR UPDATE",[intentId])).rows[0];
-        if(locked&&String(locked.customer_id)===String(purchase.customer_id)&&BigInt(locked.amount_minor)===BigInt(purchase.amount_minor)&&locked.provider_checkout_id===purchase.provider_checkout_id&&['pending','manual_review'].includes(locked.status)&&(!locked.polar_order_id||locked.polar_order_id===data.id)){
-         await client.query("UPDATE marketplace_polar_purchase_intents SET polar_order_id=$1,polar_order_verified_at=COALESCE(polar_order_verified_at,now()),status='manual_review_verified',metadata=COALESCE(metadata,'{}'::jsonb)||$2::jsonb,updated_at=now() WHERE id=$3",[data.id,JSON.stringify({polar_order_verified:true,polar_order_status:'paid'}),intentId]);
+        if(locked&&String(locked.customer_id)===String(purchase.customer_id)&&BigInt(locked.amount_minor)===BigInt(purchase.amount_minor)&&(!locked.provider_checkout_id||locked.provider_checkout_id===checkoutId)&&['pending','manual_review'].includes(locked.status)&&(!locked.polar_order_id||locked.polar_order_id===data.id)){
+         await client.query("UPDATE marketplace_polar_purchase_intents SET provider_checkout_id=COALESCE(provider_checkout_id,$1),polar_order_id=$2,polar_order_verified_at=COALESCE(polar_order_verified_at,now()),status='manual_review_verified',metadata=COALESCE(metadata,'{}'::jsonb)||$3::jsonb,updated_at=now() WHERE id=$4",[checkoutId,data.id,JSON.stringify({polar_order_verified:true,polar_order_status:'paid',checkout_id_recovered_from_order:true}),intentId]);
          await client.query("UPDATE marketplace_provider_webhook_events SET related_order_id=$1,processing_status='manual_review' WHERE provider='polar' AND external_event_id=$2",[data.id,eventId]);
          processing='manual_review_verified';
         }
