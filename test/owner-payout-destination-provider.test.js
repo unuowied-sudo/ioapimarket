@@ -14,17 +14,17 @@ const start = server.indexOf("app.post('/api/v1/owner/payout-destinations'");
 const end = server.indexOf("app.get('/api/v1/owner/finance'", start);
 const route = server.slice(start, end);
 
-test('Owner payout destination API supports bank, PayPal and exact crypto network rails', () => {
+test('Owner payout destination API supports bank, Payoneer Mass Payout payees, PayPal and exact crypto network rails', () => {
   assert.match(route, /'bank_transfer','payoneer_business','paypal_business','usdt_trc20','usdt_bep20','usdc_solana'/);
   assert.match(route, /encryptBankAccount\(req\.body\.accountNumber\)/);
   assert.match(route, /bankAccountFingerprint\(req\.body\.accountNumber\)/);
   assert.match(route, /encryptPayoutIdentifier\(value\)/);
-  assert.match(route, /payoutIdentifierFingerprint\(value,\{caseSensitive:provider==='usdt_trc20'\|\|provider==='usdc_solana'\}\)/);
+  assert.match(route, /payoutIdentifierFingerprint\(value,\{caseSensitive:provider==='usdt_trc20'\|\|provider==='usdc_solana'\|\|provider==='payoneer_business'\}\)/);
   assert.match(route, /USDT TRC-20 requires a valid TRON mainnet address/);
   assert.match(route, /USDT BEP-20 requires a valid EVM address/);
   assert.match(route, /USDC Solana requires a valid Solana address/);
   assert.match(route, /PayPal Business payout identifier must be a valid email address/);
-  assert.match(route, /destinationKind=provider==='paypal_business'\?'paypal':'crypto'/);
+  assert.match(route, /destinationKind=provider==='paypal_business'\?'paypal':provider==='payoneer_business'\?'payoneer':'crypto'/);
   assert.match(route, /payout_currency,payout_asset,payout_network,payout_identifier_ciphertext,payout_identifier_fingerprint,payout_identifier_masked/);
   assert.match(route, /Bank account holder name must match verified owner legal name/);
   assert.match(route, /ON CONFLICT DO NOTHING RETURNING id,provider,destination_kind,payout_currency,payout_asset,payout_network,payout_identifier_masked/);
@@ -46,14 +46,14 @@ test('Owner finance and admin payout queue return the payout rail without exposi
 });
 test('Owner UI exposes Payoneer Business as a manual payout rail and submits the selected provider', () => {
   assert.match(ownerHtml, /id="payout-provider"/);
-  assert.match(ownerHtml, /value="payoneer_business">Payoneer Business/);
-  assert.match(ownerHtml, /Payoneer Business is manual-review only. Use a Payoneer receiving account only after Payoneer confirms the PT is eligible to send to it/);
+  assert.match(ownerHtml, /value="payoneer_business">Payoneer Mass Payout · USD/);
+  assert.match(ownerHtml, /Payoneer payouts use a registered, active Payoneer Mass Payout payee ID and manual Admin Console processing/);
   assert.match(ownerJs, /provider:\$\('payout-provider'\)\.value/);
   assert.match(ownerJs, /x\.provider\.replaceAll\('_',' '\)/);
   assert.match(ownerJs,/syncSettlementPayoutMethod/);
-  assert.match(ownerJs,/d\.payoneerReceivingAccountEnabled/);
- assert.match(ownerJs,/isOwnerPayoutEligible\(x,d\.payoneerOutgoingPayoutEnabled\)/);
-  assert.match(server,/Payoneer payout is disabled until outgoing payer eligibility is confirmed/);
+  assert.match(ownerJs,/d\.payoneerReceivingAccountEnabled/);\n assert.match(ownerJs,/d\.payoneerOutgoingPayoutEnabled/);
+ assert.match(ownerJs,/function isOwnerPayoutEligible\(x\)/);
+  assert.match(server,/Payoneer payout destination is disabled until the PT has approved Payoneer Mass Payout access/);
   assert.match(server,/Payoneer settlement account is disabled until receiving-account eligibility is confirmed/);
   assert.match(ownerJs,/isPayoneer\?'receiving_account':'bank_transfer'/);
 });
@@ -105,7 +105,7 @@ test('Admin cannot verify PayPal or crypto destinations without ownership proof'
  const reviewStart=server.indexOf("app.post('/api/v1/admin/payout-destinations/:id/review'");
  const reviewEnd=server.indexOf("app.post('/api/v1/admin/payouts/:id/review'",reviewStart);
  const review=server.slice(reviewStart,reviewEnd);
- assert.match(review,/destination\.destination_kind==='paypal'/);
+ assert.match(review,/destination\.destination_kind==='paypal'/);\n assert.match(review,/destination\.destination_kind==='payoneer'/);\n assert.match(review,/manual_payoneer_payee_review/);
  assert.match(review,/ownership_proof_method!=='wallet_signature'/);
  const queueStart=server.indexOf("app.get('/api/v1/admin/payout-destinations'");
  const queueEnd=server.indexOf("app.post('/api/v1/admin/payout-destinations/:id/review'",queueStart);
@@ -151,7 +151,7 @@ test('alternative USD payout requests reserve only verified PayPal or signed cry
  assert.match(route,/owner_payable/);
  assert.match(route,/status='requested'/);
  assert.match(route,/ownership_proof_verified_at/);
- assert.match(route,/manual_paypal_review/);
+ assert.match(route,/manual_payoneer_payee_review/);\n assert.match(route,/manual_paypal_review/);
  assert.match(route,/wallet_signature/);
  assert.match(route,/amountMinorToTokenUnits/);
  assert.match(route,/payout_amount_units/);
@@ -166,8 +166,8 @@ test('admin approval validates exact alternative payout provider, asset, network
  const start=server.indexOf("app.post('/api/v1/admin/payouts/:id/review'");
  const end=server.indexOf("app.post('/api/v1/admin/payouts/:id/settle'",start);
  const route=server.slice(start,end);
- assert.match(route,/paypalOk/);
- assert.match(route,/cryptoOk/);
+ assert.match(route,/payoneerOk/);\n assert.match(route,/paypalOk/);
+ assert.match(route,/cryptoOk/);\n assert.match(route,/manual_payoneer_payee_review/);
  assert.match(route,/cryptoPayoutRailConfigReady\(destination\.provider\)/);
  assert.ok(route.includes('payout.payout_asset===cryptoExpected[0]'));
  assert.ok(route.includes("destination.ownership_proof_method==='wallet_signature'"));
