@@ -11,6 +11,16 @@ async function api(path,options={}) {
  if(!response.ok)throw new Error(body.error||'Request failed ('+response.status+')');
  return body;
 }
+function polarTopupIdempotency(amountMinor){
+ const storageKey='iom-polar-topup:'+String(customer?.id||'buyer')+':'+String(amountMinor);
+ let key='';
+ try{key=localStorage.getItem(storageKey)||'';}catch{}
+ if(!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(key)){
+  key=crypto.randomUUID();
+  try{localStorage.setItem(storageKey,key)}catch{}
+ }
+ return {key,storageKey};
+}
 function money(minor,currency='USD'){
  const value=Number(minor||0)/(currency==='IDR'?1:100);
  return new Intl.NumberFormat('en-US',{style:'currency',currency,maximumFractionDigits:currency==='IDR'?0:2}).format(value);
@@ -179,22 +189,27 @@ $('wallet-topup-form').addEventListener('submit',async e=>{
  if(!Number.isFinite(amount)||!Number.isSafeInteger(amountMinor)||amountMinor<minimum||(method.currency==='USD'&&Math.abs(amount*100-amountMinor)>0.000001)){notice('Enter a valid amount. USD accepts two decimals; IDR uses whole rupiah.');return;}
  const button=$('wallet-topup-submit');button.disabled=true;
  try{
-  const result=await api('/api/v1/customers/wallet/alternative-topups',{method:'POST',body:JSON.stringify({paymentMethod:method.id,amountMinor})});
+  const polarRequest=method.id==='polar'?polarTopupIdempotency(amountMinor):null;
+  const result=await api('/api/v1/customers/wallet/alternative-topups',{method:'POST',headers:polarRequest?{'Idempotency-Key':polarRequest.key}:undefined,body:JSON.stringify({paymentMethod:method.id,amountMinor})});
   activeTopupIntent=result.id||null;
   if(method.id==='payoneer_transfer'){
    const bank=result.bankTransfer||{};
    showTopupInstructions('<strong>Payoneer receiving-account transfer</strong><p>Bank: '+escapeHtml(bank.bankName||'—')+'<br>Bank code: '+escapeHtml(bank.bankCode||'—')+'<br>Account name: '+escapeHtml(bank.accountName||'—')+'<br>Account number: '+escapeHtml(bank.accountNumber||'—')+'</p><p>Transfer exactly '+money(amountMinor,method.currency)+' and include this reference: <code>'+escapeHtml(result.reference||'')+'</code>.</p><p class="muted small">Only send if Payoneer has approved your payer account for this receiving account. Wallet credit remains pending until an independent admin confirms payer eligibility and the exact bank-statement amount/reference.</p>');
   }
-  if(method.id==='paypal'||method.id==='lemon_squeezy'){
+  if(method.id==='polar'&&result.reconciliationRequired){
+   showTopupInstructions('<strong>Polar checkout is being reconciled</strong><p>'+escapeHtml(result.message||'Do not submit another top-up while the provider outcome is uncertain.')+'</p>');
+   return;
+  }
+  if(method.id==='polar'||method.id==='paypal'||method.id==='lemon_squeezy'){
    const url=new URL(result.checkoutUrl);
-   const allowed=method.id==='paypal'?(url.hostname==='www.paypal.com'||url.hostname==='www.sandbox.paypal.com'||url.hostname==='paypal.com'||url.hostname.endsWith('.paypal.com')):url.hostname.endsWith('.lemonsqueezy.com');
+   const allowed=method.id==='polar'?(url.hostname==='polar.sh'||url.hostname.endsWith('.polar.sh')):method.id==='paypal'?(url.hostname==='www.paypal.com'||url.hostname==='www.sandbox.paypal.com'||url.hostname==='paypal.com'||url.hostname.endsWith('.paypal.com')):url.hostname.endsWith('.lemonsqueezy.com');
    if(url.protocol!=='https:'||!allowed)throw new Error('Provider returned an untrusted checkout URL.');
    location.assign(url.toString());return;
   }
   showTopupInstructions('<strong>Send exact token amount</strong><p>Network: '+escapeHtml(result.network||'')+'<br>Asset amount: <code>'+escapeHtml(result.assetAmount||'')+' '+escapeHtml(result.assetCode||'')+'</code><br>Deposit address: <code>'+escapeHtml(result.depositAddress||'')+'</code></p><p class="muted small">'+escapeHtml(result.instructions||'')+'</p>',{transactionForm:true});
    $('wallet-tx-reference').placeholder=method.id==='usdc_solana'?'Solana transaction signature':'Blockchain transaction hash';
   await loadBuyer();notice('Payment intent created. Follow the instructions below.');
- }catch(error){notice(error.message);}finally{button.disabled=false;}
+ }catch(error){if(method.id==='polar'&&polarRequest&&/new Idempotency-Key/i.test(error.message)){try{localStorage.removeItem(polarRequest.storageKey)}catch{}}notice(error.message);}finally{button.disabled=false;}
 });
 $('wallet-topups-list').addEventListener('click',async e=>{
  const resume=e.target.closest('[data-resume-topup]'),checkout=e.target.closest('[data-resume-checkout]');
@@ -206,7 +221,7 @@ $('wallet-topups-list').addEventListener('click',async e=>{
  }
  if(checkout){
   const item=walletTopups.find(x=>x.id===checkout.dataset.resumeCheckout);if(!item?.checkout_url)return;
-  try{const url=new URL(item.checkout_url);const allowed=item.payment_method==='paypal'?(url.hostname==='www.paypal.com'||url.hostname==='www.sandbox.paypal.com'||url.hostname==='paypal.com'||url.hostname.endsWith('.paypal.com')):url.hostname.endsWith('.lemonsqueezy.com');if(url.protocol!=='https:'||!allowed)throw new Error('Untrusted checkout URL');location.assign(url.toString());}
+  try{const url=new URL(item.checkout_url);const allowed=item.payment_method==='polar'?(url.hostname==='polar.sh'||url.hostname.endsWith('.polar.sh')):item.payment_method==='paypal'?(url.hostname==='www.paypal.com'||url.hostname==='www.sandbox.paypal.com'||url.hostname==='paypal.com'||url.hostname.endsWith('.paypal.com')):url.hostname.endsWith('.lemonsqueezy.com');if(url.protocol!=='https:'||!allowed)throw new Error('Untrusted checkout URL');location.assign(url.toString());}
   catch(error){notice(error.message);}
  }
 });
