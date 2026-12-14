@@ -116,7 +116,7 @@ test('PayPal payout rejects Venmo wallet items even when receiver and amount mat
 
 const wiseEnv={WISE_API_TOKEN:'wise-test-token',WISE_API_BASE_URL:'https://api.wise.com/2026Q4'};
 const wiseTransfer={id:12345,status:'outgoing_payment_sent',hasActiveIssues:false,targetCurrency:'IDR',targetValue:250000,targetAccount:9001};
-const wiseRecipient={id:9001,active:true,currency:'IDR',name:{fullName:'PT EXAMPLE INDONESIA'},commonFieldMap:{accountNumberField:'accountNumber',bankCodeField:'bankCode'},details:{accountNumber:'1234567890',bankCode:'BCA'}};
+const wiseRecipient={id:9001,active:true,currency:'IDR',country:'ID',name:{fullName:'PT EXAMPLE INDONESIA'},commonFieldMap:{accountNumberField:'accountNumber',bankCodeField:'bankCode'},details:{accountNumber:'1234567890',bankCode:'BCA'}};
 
 test('Wise payout requires a sent transfer and exact active recipient bank account, code, name, currency and amount',async()=>{
  const calls=[];
