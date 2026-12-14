@@ -18,7 +18,7 @@
         api('/api/v1/overview'), api('/api/v1/campaigns'), api('/api/v1/marketing/channels'), api('/api/v1/content/drafts'), api('/api/v1/research/communities'), api('/api/v1/analytics/summary')
       ]);
       if (currentUser.role === 'viewer') $('mcp-skills-card').classList.add('hidden');
-      if (currentUser.role === 'admin') { await Promise.all([loadRefundQueue(),loadPayoutQueue(),loadPayoutDestinationQueue(),loadOwnerCommissionReconciliation()]); }
+      if (currentUser.role === 'admin') { await Promise.all([loadRefundQueue(),loadPayoutQueue(),loadPayoutDestinationQueue(),loadWalletPaymentHolds(),loadOwnerCommissionReconciliation()]); }
       else { const mcpData = await api('/api/v1/mcp/connections'); await loadMcpWorkspace(mcpData.items); }
       $('mcps').textContent = overview.mcpConnections;
       $('drafts').textContent = overview.campaigns.drafts;
@@ -109,7 +109,15 @@
       button.disabled=data.ownerCount!==1||!hasPositive||hasNegative;
       button.dataset.ownerId=data.ownerId||'';
     }
-    async function loadPayoutQueue() {
+async function loadWalletPaymentHolds(){
+      if(currentUser?.role!=='admin')return;
+      const result=await api('/api/v1/admin/wallet-payment-holds');
+      const items=result.items||[],unlinked=result.unlinkedEvents||[];
+      const orphanHtml=unlinked.length?'<article class="item"><strong>Unlinked provider exceptions</strong><p class="muted small">These signed refund/dispute events could not be tied to a wallet intent. Record the provider-side investigation and resolution evidence before dismissing each exception.</p>'+unlinked.map(item=>'<div class="review"><p class="muted small">'+esc(item.event_type)+' · '+esc(item.external_event_id)+' · '+esc(item.processing_status)+'</p><label>Resolution reference</label><input maxlength="500" data-wallet-exception-reference="'+esc(item.external_event_id)+'" placeholder="Provider event / order investigation reference"><label>Resolution note</label><input maxlength="1000" data-wallet-exception-note="'+esc(item.external_event_id)+'" placeholder="Explain why no internal wallet hold was required"><button data-wallet-exception-resolve="'+esc(item.external_event_id)+'">Resolve unlinked exception</button></div>').join('')+'</article>':'';
+      const holdsHtml=items.length?items.map(item=>'<article class="item"><div class="row"><strong>'+esc(formatLedgerBalance(item.amount_minor,item.currency))+'</strong>'+statusPill(item.reason)+'</div><p class="muted small">'+esc(item.email)+' · '+esc(item.provider)+' · '+esc(item.external_event_id)+' · '+esc(item.created_at)+'</p><label>Independent resolution reference</label><input maxlength="500" data-wallet-hold-reference="'+esc(item.id)+'" placeholder="Provider case / refund reconciliation evidence"><label>Resolution note</label><input maxlength="1000" data-wallet-hold-note="'+esc(item.id)+'" placeholder="Explain why spending can safely resume"><div class="actions"><button data-wallet-hold-release="'+esc(item.id)+'">Release wallet hold</button></div></article>').join(''):'<p class="muted small">No active Buyer wallet payment holds.</p>';
+      $('wallet-hold-review-items').innerHTML=orphanHtml+holdsHtml;
+    }
+        async function loadPayoutQueue() {
       if (currentUser?.role !== 'admin') return;
       const params = new URLSearchParams();
       if ($('payout-status').value) params.set('status',$('payout-status').value);
@@ -207,7 +215,7 @@
       if (!['owner','admin'].includes(user.role)) $('mcp-create-card').classList.add('hidden');
       if (!['owner','admin'].includes(user.role)) $('mcp-approvals-card').classList.add('hidden');
       $('refund-review-card').classList.toggle('hidden', user.role !== 'admin');
-      $('payout-review-card').classList.toggle('hidden', user.role !== 'admin');$('payout-destination-review-card').classList.toggle('hidden', user.role !== 'admin');
+      $('payout-review-card').classList.toggle('hidden', user.role !== 'admin');$('payout-destination-review-card').classList.toggle('hidden', user.role !== 'admin');$('wallet-hold-review-card').classList.toggle('hidden', user.role !== 'admin');
       if (user.role === 'viewer') $('campaign-form-card').classList.add('hidden');
     }
     $('login').addEventListener('click', async () => {
@@ -261,7 +269,26 @@
     $('mcp-approval-refresh').addEventListener('click',async()=>{try{await loadMcpApprovals();}catch(error){$('message').textContent=error.message;}});
     $('refund-refresh').addEventListener('click',async()=>{try{await loadRefundQueue();}catch(error){$('message').textContent=error.message;}});
     $('payout-refresh').addEventListener('click',async()=>{try{await loadPayoutQueue();}catch(error){$('message').textContent=error.message;}});
-    $('payout-destination-refresh').addEventListener('click',async()=>{try{await loadPayoutDestinationQueue();}catch(error){$('message').textContent=error.message;}});
+    $('wallet-hold-refresh').addEventListener('click',async()=>{try{await loadWalletPaymentHolds();}catch(error){$('message').textContent=error.message;}});
+     $('wallet-hold-review-items').addEventListener('click',async event=>{
+      const releaseButton=event.target.closest('[data-wallet-hold-release]');
+      const resolveButton=event.target.closest('[data-wallet-exception-resolve]');
+      if(!releaseButton&&!resolveButton)return;
+      const button=releaseButton||resolveButton,isException=Boolean(resolveButton);
+      const id=isException?button.dataset.walletExceptionResolve:button.dataset.walletHoldRelease;
+      const reference=$('wallet-hold-review-items').querySelector('[data-'+(isException?'wallet-exception':'wallet-hold')+'-reference="'+CSS.escape(id)+'"]')?.value.trim()||'';
+      const note=$('wallet-hold-review-items').querySelector('[data-'+(isException?'wallet-exception':'wallet-hold')+'-note="'+CSS.escape(id)+'"]')?.value.trim()||'';
+      if(reference.length<3||note.length<8){$('message').textContent='Independent resolution reference and note (minimum 8 characters) are required.';return;}
+      if(!window.confirm(isException?'Resolve this unlinked provider exception after checking the provider record?':'Release this Buyer wallet spending hold? Confirm the refund/dispute was independently reconciled.'))return;
+      button.disabled=true;
+      try{
+       if(isException)await api('/api/v1/admin/wallet-payment-exceptions/'+encodeURIComponent(id)+'/resolve',{method:'POST',body:JSON.stringify({resolutionReference:reference,resolutionNote:note})});
+       else await api('/api/v1/admin/wallet-payment-holds/'+encodeURIComponent(id)+'/release',{method:'POST',body:JSON.stringify({resolutionReference:reference,resolutionNote:note})});
+       await loadWalletPaymentHolds();$('message').textContent=isException?'Unlinked provider exception resolved and audited.':'Wallet spending hold released and audited.';
+      }catch(error){$('message').textContent=error.message;button.disabled=false;}
+     });
+
+        $('payout-destination-refresh').addEventListener('click',async()=>{try{await loadPayoutDestinationQueue();}catch(error){$('message').textContent=error.message;}});
     $('payout-destination-review-items').addEventListener('click',async event=>{const button=event.target.closest('button[data-destination-review]');if(!button)return;const id=button.dataset.id,decision=button.dataset.destinationReview,proofReference=$('payout-destination-review-items').querySelector('[data-destination-proof="'+CSS.escape(id)+'"]')?.value.trim()||'',note=$('payout-destination-review-items').querySelector('[data-destination-note="'+CSS.escape(id)+'"]')?.value.trim()||'';if(decision==='verified'&&button.closest('.item')?.querySelector('[data-destination-proof]')&&proofReference.length<8){$('message').textContent='Independent ownership evidence reference is required (minimum 8 characters).';return;}if(decision==='verified'&&button.closest('.item')?.querySelector('[data-destination-proof]')&&note.length<8){$('message').textContent='Independent review note is required (minimum 8 characters).';return;}if(!window.confirm(decision==='verified'?'Confirm independent destination ownership verification?':'Disable this payout destination?'))return;button.disabled=true;try{await api('/api/v1/admin/payout-destinations/'+encodeURIComponent(id)+'/review',{method:'POST',body:JSON.stringify({decision,proofReference:proofReference||undefined,note})});await loadPayoutDestinationQueue();$('message').textContent='Payout destination review saved.';}catch(error){$('message').textContent=error.message;button.disabled=false;}});
     $('owner-commission-preview').addEventListener('click',async()=>{try{await loadOwnerCommissionReconciliation();$('message').textContent='Historical commission preview refreshed.';}catch(error){$('message').textContent=error.message;}});
     $('owner-commission-reconcile').addEventListener('click',async event=>{
