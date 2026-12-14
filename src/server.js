@@ -2610,7 +2610,7 @@ app.post('/api/v1/admin/polar/catalog/:catalogKey/:version/publish',async(req,re
   const catalog=(await client.query("SELECT id,catalog_key,version,charge_model,recurring_interval,recurring_interval_count,currency,price_amount_minor::text AS price_amount_minor,polar_product_id,polar_price_id,status,visibility FROM marketplace_polar_catalog_versions WHERE catalog_key=$1 AND version=$2 FOR UPDATE",[req.params.catalogKey,Number(req.params.version)])).rows[0];
   if(!catalog){await client.query('ROLLBACK');return reply.code(404).send({error:'Polar catalog version not found'});}
   if(catalog.status==='active'&&catalog.visibility==='public'){
-   const activeArgs={accessToken:process.env.POLAR_ACCESS_TOKEN,productId:catalog.polar_product_id,catalogKey:catalog.catalog_key,priceId:catalog.polar_price_id,priceAmountMinor:Number(catalog.price_amount_minor),recurringInterval:catalog.recurring_interval,recurringIntervalCount:catalog.recurring_interval_count};
+   const activeArgs={accessToken:process.env.POLAR_ACCESS_TOKEN,productId:catalog.polar_product_id,catalogKey:catalog.catalog_key,catalogVersion:catalog.version,priceId:catalog.polar_price_id,priceAmountMinor:Number(catalog.price_amount_minor),recurringInterval:catalog.recurring_interval,recurringIntervalCount:catalog.recurring_interval_count};
    await publishPolarCatalogProduct(activeArgs);
    await client.query('COMMIT');
    return {item:catalog,provider:'polar',providerPublished:true,alreadyPublished:true};
