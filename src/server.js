@@ -48,7 +48,7 @@ const app = Fastify({
   level: process.env.LOG_LEVEL || 'info',
   redact: {
    paths: ['req.headers.authorization','req.headers.cookie','req.headers.x-callback-token',
-    'req.headers.x-platform-signature','req.body.password','req.body.token','req.body.apiKey',
+    'req.headers.x-platform-signature','req.body.password','req.body.token','req.body.apiKey','req.body.payoutIdentifier','req.body.signature','req.body.message',
     'req.body.secret','req.body.bearerToken','req.body.webhookSecret'],
    censor: '[REDACTED]'
   }
