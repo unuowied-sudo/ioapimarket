@@ -362,7 +362,7 @@ app.get('/api/v1/customers/wallet',async(req,reply)=>{
 app.get('/api/v1/customers/wallet/payment-methods',async(req,reply)=>{
  const customer=await getMarketplaceCustomer(req);if(!customer)return reply.code(401).send({error:'Customer authentication required'});
  return {items:[
-  {id:'polar',label:'Polar.sh',currency:'USD',enabled:Boolean(process.env.POLAR_ACCESS_TOKEN&&process.env.POLAR_PRODUCT_ID&&String(process.env.POLAR_WEBHOOK_SECRET||'').startsWith('whsec_')&&/^https:\/\//i.test(publicUrl)),settlement:'webhook_verified'},
+  {id:'polar',label:'Polar.sh',currency:'USD',enabled:Boolean(process.env.POLAR_ACCESS_TOKEN&&process.env.POLAR_PRODUCT_ID&&/^(whsec_|polar_whs_)/.test(String(process.env.POLAR_WEBHOOK_SECRET||''))&&/^https:\/\//i.test(publicUrl)),settlement:'webhook_verified'},
   {id:'paypal',label:'PayPal',currency:'USD',enabled:Boolean(process.env.PAYPAL_CLIENT_ID&&process.env.PAYPAL_CLIENT_SECRET&&/^https:\/\//i.test(publicUrl)),settlement:'automatic'},
   ...(process.env.LEMON_SQUEEZY_ENABLED==='true'&&process.env.LEMON_SQUEEZY_API_KEY&&process.env.LEMON_SQUEEZY_STORE_ID&&process.env.LEMON_SQUEEZY_VARIANT_ID&&String(process.env.LEMON_SQUEEZY_WEBHOOK_SECRET||'').length>=16&&/^https:\/\//i.test(process.env.LEMON_SQUEEZY_CHECKOUT_REDIRECT_URL||publicUrl)?[{id:'lemon_squeezy',label:'Lemon Squeezy',currency:'USD',enabled:true,settlement:'webhook_verified'}]:[]),
   {id:'usdt_trc20',label:'USDT (TRC-20)',currency:'USD',network:'TRON',enabled:Boolean(tronAddressHex(process.env.USDT_TRC20_DEPOSIT_ADDRESS)&&/^https:\/\//i.test(process.env.TRON_SOLIDITY_API_URL||'')),settlement:'on_chain'},
@@ -381,7 +381,7 @@ app.post('/api/v1/customers/wallet/alternative-topups',{schema:{body:{type:'obje
  if(!isPayoneer&&amount<1000)return reply.code(400).send({error:'Minimum PayPal or stablecoin top-up is USD 10.00'});
  const now=new Date(),expires=new Date(now.getTime()+(isPayoneer?24*60*60*1000:30*60*1000)),reference='alt-'+randomUUID();
  let config={};
- if(isPolar&&(!process.env.POLAR_ACCESS_TOKEN||!process.env.POLAR_PRODUCT_ID||!String(process.env.POLAR_WEBHOOK_SECRET||'').startsWith('whsec_')||!/^https:\/\//i.test(publicUrl)))return reply.code(503).send({error:'Polar access token, product, webhook secret and HTTPS app URL must be configured'});
+ if(isPolar&&(!process.env.POLAR_ACCESS_TOKEN||!process.env.POLAR_PRODUCT_ID||!/^(whsec_|polar_whs_)/.test(String(process.env.POLAR_WEBHOOK_SECRET||''))||!/^https:\/\//i.test(publicUrl)))return reply.code(503).send({error:'Polar access token, product, webhook secret and HTTPS app URL must be configured'});
  if(method==='paypal'&&(!process.env.PAYPAL_CLIENT_ID||!process.env.PAYPAL_CLIENT_SECRET))return reply.code(503).send({error:'PayPal is not configured'});
  if(method==='lemon_squeezy'&&(process.env.LEMON_SQUEEZY_ENABLED!=='true'||!process.env.LEMON_SQUEEZY_API_KEY||!process.env.LEMON_SQUEEZY_STORE_ID||!process.env.LEMON_SQUEEZY_VARIANT_ID||String(process.env.LEMON_SQUEEZY_WEBHOOK_SECRET||'').length<16))return reply.code(503).send({error:'Lemon Squeezy API, store, variant and webhook secrets must be configured'});
  if(method==='usdt_trc20'){
