@@ -24,11 +24,12 @@ test('Polar order lookup calls only the official HTTPS API with a bearer token a
 
 test('Polar paid-order verification binds paid status, exact base amount, product, checkout, Buyer and internal intent',()=>{
  assert.equal(verifyPolarPaidOrder(paidOrder,expected),true);
+ assert.equal(verifyPolarPaidOrder({...paidOrder,total_amount:5000},expected),true); // Polar taxes may change total; wallet credit is the exact base subtotal.
  for(const patch of [
   {status:'pending'},{paid:false},{currency:'eur'},{subtotal_amount:2499},{product_id:'other'},
   {checkout_id:'other'},{metadata:{iom_payment_provider:'paypal',iom_payment_intent_id:intentId}},
   {metadata:{iom_payment_provider:'polar',iom_payment_intent_id:'other'}},
-  {customer:{external_id:'other'}},{total_amount:2500}
+  {customer:{external_id:'other'}}
  ])assert.equal(verifyPolarPaidOrder({...paidOrder,...patch},expected),false);
  assert.equal(verifyPolarPaidOrder(paidOrder,{...expected,amountMinor:0}),false);
 });
