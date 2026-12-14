@@ -33,7 +33,7 @@ test('Owner Polar supplier settlement is a separate, gated provider account, not
 test('Polar owner settlement requires independent admin verification and cannot reactivate when disabled',()=>{
  assert.match(reviewRoute,/existingAccount\.provider==='polar'/);
  assert.match(reviewRoute,/POLAR_OWNER_SETTLEMENT_ENABLED!=='true'/);
- assert.match(reviewRoute,/!POLAR_UUID_PATTERN\\.test\\(process\\.env\\.POLAR_PAYOUT_ACCOUNT_ID\\|\\|''\\)/);
+ assert.match(reviewRoute,/!POLAR_UUID_PATTERN\.test\(process\.env\.POLAR_PAYOUT_ACCOUNT_ID\|\|''\)/);
  assert.match(reviewRoute,/Independent admin review required/);
 });
 
