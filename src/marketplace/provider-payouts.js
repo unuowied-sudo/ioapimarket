@@ -73,7 +73,7 @@ export async function verifyWiseTransfer({transferId,amountMinor,currency='IDR',
  const recipientResponse=await fetchImpl(base+'/accounts/'+encodeURIComponent(String(transfer.targetAccount)),{headers,signal:AbortSignal.timeout(12000)});
  const recipient=await recipientResponse.json().catch(()=>null);
  if(!recipientResponse.ok||!recipient)throw new Error('Wise recipient lookup failed');
- if(String(recipient.id)!==String(transfer.targetAccount)||recipient.active!==true||recipient.currency!==currency||recipient.country!=='ID')return {verified:false,reason:'recipient_account_inactive_or_mismatched'};
+ if(String(recipient.id)!==String(transfer.targetAccount)||recipient.active!==true||recipient.currency!==currency||recipient.country!=='ID'||recipient.legalEntityType!=='BUSINESS')return {verified:false,reason:'recipient_account_inactive_or_mismatched'};
  const wiseAccountNumber=normalizedDigits(recipientField(recipient,'accountNumberField','accountNumber'));
  const wiseBankCode=normalizedName(recipientField(recipient,'bankCodeField','bankCode'));
  const wiseName=normalizedName(recipient.ultimateBeneficiary?.name?.fullName||recipient.name?.fullName||'');
