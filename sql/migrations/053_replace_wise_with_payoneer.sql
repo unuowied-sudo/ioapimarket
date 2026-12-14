@@ -73,7 +73,8 @@ ALTER TABLE marketplace_payout_destinations
 ALTER TABLE marketplace_owner_settlement_accounts
   DROP CONSTRAINT IF EXISTS marketplace_owner_settlement_accounts_provider_check,
   DROP CONSTRAINT IF EXISTS marketplace_owner_settlement_accounts_payout_method_check;
--- Keep existing Wise settlement accounts and records historical; only Payoneer is offered for new setup.
+-- Keep existing Wise settlement accounts and records historical, but disable future reconciliation against them.
+UPDATE marketplace_owner_settlement_accounts SET eligibility_status='disabled',updated_at=now() WHERE provider='wise_business' AND eligibility_status<>'disabled';
 ALTER TABLE marketplace_owner_settlement_accounts
   ADD CONSTRAINT marketplace_owner_settlement_accounts_provider_check
   CHECK(provider IN ('lemon_squeezy','payoneer_business','wise_business')),
