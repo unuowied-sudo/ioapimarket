@@ -46,7 +46,7 @@ export function polarWebhookPayloadHash(rawBody) {
 
 export function buildPolarCheckoutPayload({productId,amountMinor,intentId,customerId,email,successUrl,returnUrl}) {
  if(typeof productId!=='string'||!UUID_ANY.test(productId))throw new Error('A valid Polar product UUID is required');
- if(!Number.isSafeInteger(amountMinor)||amountMinor<1000||amountMinor>1000000000)throw new Error('Polar checkout amount is outside the permitted range');
+ if(!Number.isSafeInteger(amountMinor)||amountMinor<1000||amountMinor>99999999)throw new Error('Polar checkout amount is outside the permitted range');
  if(typeof intentId!=='string'||!UUID.test(intentId)||typeof customerId!=='string'||!UUID_ANY.test(customerId))throw new Error('Valid internal payment and customer IDs are required');
  if(typeof email!=='string'||email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))throw new Error('A valid customer email is required');
  const safeUrl=value=>{
@@ -76,7 +76,7 @@ export async function createPolarCheckout({accessToken,productId,amountMinor,int
  const base=new URL(apiBaseUrl);
  if(base.protocol!=='https:'||base.hostname!=='api.polar.sh'||base.pathname!=='/'||base.search||base.hash)throw new Error('Polar API base URL must be the official production API origin');
  const payload=buildPolarCheckoutPayload({productId,amountMinor,intentId,customerId,email,successUrl,returnUrl});
- const response=await fetchImpl('https://api.polar.sh/v1/checkouts/',{
+ const response=await fetchImpl('https://api.polar.sh/v1/checkouts',{
   method:'POST',
   headers:{authorization:'Bearer '+accessToken,'content-type':'application/json',accept:'application/json'},
   body:JSON.stringify(payload),
