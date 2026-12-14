@@ -6,7 +6,7 @@ const PAYONEER_API_ORIGINS = Object.freeze({
 const PAYONEER_REFERENCE_PATTERN = /^[A-Za-z0-9._:-]{8,100}$/;
 const PAYONEER_PAYEE_ID_PATTERN = /^[A-Za-z0-9._:-]{1,100}$/;
 const CURRENCY_PATTERN = /^[A-Z]{3}$/;
-const AMOUNT_PATTERN = /^(?:0|[1-9][0-9]{0,11})(?:\\.[0-9]{1,2})?$/;
+const AMOUNT_PATTERN = /^(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,2})?$/;
 
 /**
  * Payoneer integration remains disabled until the program is approved and
