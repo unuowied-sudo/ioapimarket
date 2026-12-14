@@ -2518,7 +2518,7 @@ app.post('/api/v1/integrations/polar/webhook',{config:{rawBody:true}},async(req,
  const eventId=polarWebhookEventIdentity({'webhook-id':req.headers['webhook-id']});
  if(!eventId)return reply.code(400).send({error:'Invalid Polar webhook delivery ID'});
  const hash=polarWebhookPayloadHash(req.rawBody);
- const inserted=await pool.query("INSERT INTO marketplace_provider_webhook_events(provider,external_event_id,event_type,payload_hash,signature_scheme,signature_valid,processing_status,related_order_id) VALUES('polar',$1,$2,$3,'polar_webhooks_hmac_sha256',true,'manual_review',NULL) ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[eventId,body.type,hash]);
+ const inserted=await pool.query("INSERT INTO marketplace_provider_webhook_events(provider,external_event_id,event_type,payload_hash,signature_scheme,signature_valid,processing_status,related_order_id) VALUES('polar',$1,$2,$3,'hmac_sha256',true,'manual_review',NULL) ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[eventId,body.type,hash]);
  if(!inserted.rowCount){
   const prior=(await pool.query("SELECT event_type,payload_hash FROM marketplace_provider_webhook_events WHERE provider='polar' AND external_event_id=$1",[eventId])).rows[0];
   const incoming=Buffer.from(hash,'hex'),stored=Buffer.from(prior?.payload_hash||'','hex');
