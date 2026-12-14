@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHmac, generateKeyPairSync, sign } from 'node:crypto';
-import { verifyLemonSqueezyWebhook, verifyWiseWebhook, providerWebhookPayloadHash, settlementEventIdentity } from '../src/integrations/settlement-webhooks.js';
+import { createHmac } from 'node:crypto';
+import { verifyLemonSqueezyWebhook, providerWebhookPayloadHash, settlementEventIdentity } from '../src/integrations/settlement-webhooks.js';
+import { readFile } from 'node:fs/promises';
+const server=await readFile(new URL('../src/server.js',import.meta.url),'utf8');
 
 test('verifies Lemon Squeezy HMAC-SHA256 against exact raw body',()=>{
  const body='{"meta":{"event_name":"order_created"},"data":{"id":"123"}}';
@@ -39,4 +41,9 @@ test('Lemon Squeezy event identity fails closed without a valid payload hash',()
 test('Wise delivery identity remains scoped to provider delivery ID',()=>{
  const body={event_type:'transfers#state-change',data:{resource:{id:'transfer_1'}}};
  assert.equal(settlementEventIdentity('wise_business',body,'delivery-123','a'.repeat(64)),'delivery-123');
+});
+
+test('Payoneer webhooks remain disabled until provider-specific signature and event contracts are configured',()=>{
+ assert.doesNotMatch(server,/integrations\\/settlements\\/(wise-business|payoneer)/);
+ assert.doesNotMatch(server,/verifyWiseWebhook|verifyPayoneerWebhook/);
 });
