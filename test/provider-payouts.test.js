@@ -183,8 +183,7 @@ test('Wise payout rejects a transfer or recipient from another Wise business pro
 
 test('Wise outgoing_payment_sent is not marked paid; funds remain in clearing pending independent bank-credit confirmation',()=>{
  const settleStart=server.indexOf("app.post('/api/v1/admin/payouts/:id/settle'");
- const settleEnd=server.indexOf("\\n});",settleStart);
- const settle=server.slice(settleStart,settleEnd);
+ const settle=server.slice(settleStart);
  const holdIndex=settle.indexOf("billing.wise_payout_sent_pending_delivery");
  const clearingIndex=settle.indexOf("const clearingId=await ensureBillingAccount");
  assert.ok(holdIndex>0&&holdIndex<clearingIndex);
