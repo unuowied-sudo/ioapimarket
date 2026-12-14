@@ -2545,7 +2545,7 @@ app.post('/api/v1/admin/wallet-payment-holds/:id/release',{schema:{params:{type:
 app.post('/api/v1/admin/polar/catalog/:catalogKey/:version/publish',async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin approval required'});
- if(!/^[a-z0-9][a-z0-9._-]{2,79}$/.test(String(req.params.catalogKey||''))||!Number.isSafeInteger(Number(req.params.version))||Number(req.params.version)<1||req.body?.confirm!==true)return reply.code(400).send({error:'A valid catalog key, version and explicit confirmation are required'});
+ if(!/^[a-z0-9][a-z0-9._-]{2,79}$/.test(String(req.params.catalogKey||''))||!/^[1-9][0-9]*$/.test(String(req.params.version||''))||!Number.isSafeInteger(Number(req.params.version))||req.body?.confirm!==true)return reply.code(400).send({error:'A valid catalog key, version and explicit confirmation are required'});
  if(!process.env.POLAR_ACCESS_TOKEN)return reply.code(503).send({error:'Polar product management is not configured'});
  const client=await pool.connect();
  let providerPublished=false,providerOutcomeUncertain=false;
