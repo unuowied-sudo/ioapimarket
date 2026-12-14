@@ -1830,7 +1830,7 @@ app.get('/api/v1/admin/payout-destinations',{schema:{querystring:{type:'object',
  values.push(req.query.limit||50);
  const filter=where.length?'WHERE '+where.join(' AND '):'';
  const {rows}=await pool.query("SELECT d.id,d.beneficiary_type,d.beneficiary_id,d.provider,d.destination_kind,d.payout_currency,d.payout_asset,d.payout_network,d.payout_identifier_masked,d.ownership_proof_method,d.ownership_proof_verified_at,d.ownership_proof_reference,d.bank_code,d.account_name,d.account_last4,d.status,d.is_default,d.created_at,CASE WHEN d.beneficiary_type='owner' THEN COALESCE(op.company_name,op.legal_name) ELSE dp.display_name END AS beneficiary_name,CASE WHEN d.beneficiary_type='owner' THEN op.legal_name ELSE dp.legal_name END AS beneficiary_legal_name FROM marketplace_payout_destinations d LEFT JOIN marketplace_owner_profiles op ON d.beneficiary_type='owner' AND op.owner_user_id=d.beneficiary_id LEFT JOIN developer_profiles dp ON d.beneficiary_type='developer' AND dp.id=d.beneficiary_id "+filter+" ORDER BY d.created_at DESC LIMIT $"+values.length,values);
- return {items:rows};
+ return {items:rows,payoneerOutgoingPayoutEnabled:process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED==='true'};
 });
 app.post('/api/v1/admin/payout-destinations/:id/reveal-payee',async(req,reply)=>{
  if(req.user.role!=='admin')return reply.code(403).send({error:'Admin role required'});
