@@ -54,7 +54,8 @@ test('Owner UI exposes only approved bank payout rail and submits the selected p
 test('Admin review identifies the stored payout rail without re-enabling retired providers', () => {
   assert.match(adminJs, /esc\(item\.payout_provider\|\|'bank_transfer'\)/);
   assert.match(migration, /provider text NOT NULL CHECK\(provider IN \('bank_transfer','wise_business'\)\)/); // immutable historical migration
-  assert.match(server,/Wise payout requests are retired and cannot be claimed/);\n  assert.match(server,/Wise payout requests are retired and cannot be newly settled/);
+  assert.match(server,/Wise payout requests are retired and cannot be claimed/);
+  assert.match(server,/Wise payout requests are retired and cannot be newly settled/);
 });
 
 test('Owner payout rail schema prevents cross-network asset mismatches and plaintext destination exposure', () => {
@@ -187,7 +188,9 @@ test('PayPal payout settlement requires exact server-side verification of the ap
  const end=server.indexOf("app.post('/api/v1/owner/settlement-accounts'",start);
  const route=server.slice(start,end);
  assert.match(route,/manual_paypal_review/);
- assert.match(route,/verifyPayPalPayoutBatch/);\n assert.match(route,/senderItemId/);\n assert.match(route,/PayPal Payouts API did not verify this exact payout request/);
+ assert.match(route,/verifyPayPalPayoutBatch/);
+ assert.match(route,/senderItemId/);
+ assert.match(route,/PayPal Payouts API did not verify this exact payout request/);
 });
 
 
