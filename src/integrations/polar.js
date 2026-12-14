@@ -82,7 +82,7 @@ export async function createPolarCheckout({accessToken,productId,amountMinor,int
   body:JSON.stringify(payload),
   signal:AbortSignal.timeout(12000)
  });
- if(!response.ok)throw new Error('Polar checkout creation failed with HTTP '+response.status);
+ if(!response.ok){const error=new Error('Polar checkout creation failed with HTTP '+response.status);error.providerStatus=response.status;throw error;}
  const body=await response.json();
  if(typeof body?.id!=='string'||!UUID_ANY.test(body.id)||typeof body?.url!=='string')throw new Error('Polar returned an invalid checkout response');
  let checkoutUrl;try{checkoutUrl=new URL(body.url);}catch{throw new Error('Polar returned an invalid checkout URL');}
