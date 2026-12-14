@@ -1469,7 +1469,7 @@ app.post('/api/v1/owner/payout-destinations',{schema:{body:{type:'object',additi
    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value))return reply.code(400).send({error:'PayPal Business payout identifier must be a valid email address'});
    identifierMasked=value.replace(/^([^@]{1,2})[^@]*(@.*)$/,'$1***$2');
   }else if(provider==='payoneer_business'){
-   if(!/^[A-Za-z0-9_-]{3,80}$/.test(value))return reply.code(400).send({error:'Payoneer requires a registered Mass Payout payee ID'});
+   if(!/^[A-Za-z0-9._:-]{1,100}$/.test(value))return reply.code(400).send({error:'Payoneer requires a registered Mass Payout payee ID'});
    identifierMasked=value.slice(0,3)+'…'+value.slice(-3);
   }else if(provider==='usdt_trc20'){
    if(!/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(value))return reply.code(400).send({error:'USDT TRC-20 requires a valid TRON mainnet address'});
