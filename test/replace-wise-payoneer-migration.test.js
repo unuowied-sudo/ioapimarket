@@ -19,6 +19,7 @@ test('legacy Wise payout destinations are disabled and active approved/processin
  assert.match(migration,/provider='wise_business' AND status<>'disabled'/);
  assert.match(migration,/SET status='reconciliation_hold',execution_claimed_by=NULL,execution_claimed_at=NULL/);
  assert.match(migration,/payout_provider='wise_business' AND status IN \('approved','processing'\)/);
+ assert.match(migration,/eligibility_status='disabled'/);
 });
 
 test('historical Wise provider identities remain allowed only in database constraints for audit; new routes/UI expose Payoneer only',()=>{
