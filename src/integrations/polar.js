@@ -216,6 +216,36 @@ export function buildPolarProductPayload({catalogKey,name,description=null,price
  return payload;
 }
 
+export async function fetchPolarProduct({accessToken,productId,apiBaseUrl='https://api.polar.sh',fetchImpl=fetch}) {
+ if(typeof accessToken!=='string'||accessToken.length<20)throw new Error('Polar access token is not configured');
+ if(typeof productId!=='string'||!UUID_ANY.test(productId))throw new Error('A valid Polar product UUID is required');
+ const origin=polarApiOrigin(apiBaseUrl);
+ const response=await fetchImpl(origin+'/v1/products/'+encodeURIComponent(productId),{method:'GET',headers:{authorization:'Bearer '+accessToken,accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(12000)});
+ if(!response.ok){const error=new Error('Polar product lookup failed with HTTP '+response.status);error.providerStatus=response.status;throw error;}
+ const product=await response.json();
+ if(!product||typeof product!=='object'||Array.isArray(product)||product.id!==productId||!Array.isArray(product.prices))throw new Error('Polar returned a mismatched product resource');
+ return product;
+}
+
+export async function publishPolarCatalogProduct({accessToken,productId,catalogKey,priceId,priceAmountMinor,recurringInterval=null,recurringIntervalCount=null,apiBaseUrl='https://api.polar.sh',fetchImpl=fetch}) {
+ if(typeof catalogKey!=='string'||!/^[a-z0-9][a-z0-9._-]{2,79}$/.test(catalogKey))throw new Error('Invalid Polar catalog key');
+ if(!UUID_ANY.test(String(priceId||''))||!Number.isSafeInteger(priceAmountMinor)||priceAmountMinor<1||priceAmountMinor>999999999)throw new Error('Invalid immutable Polar catalog price mapping');
+ if(recurringInterval!==null&&!['month','year'].includes(recurringInterval))throw new Error('Invalid Polar catalog recurrence');
+ if(recurringInterval!==null&&(!Number.isInteger(recurringIntervalCount)||recurringIntervalCount<1||recurringIntervalCount>999))throw new Error('Invalid Polar recurrence count');
+ const product=await fetchPolarProduct({accessToken,productId,apiBaseUrl,fetchImpl});
+ const matches=product.prices.filter(price=>price?.id===priceId&&price.product_id===productId&&price.amount_type==='fixed'&&String(price.price_currency||'').toLowerCase()==='usd'&&price.price_amount===priceAmountMinor&&!price.is_archived);
+ const valid=product.metadata?.iom_catalog_key===catalogKey&&product.metadata?.iom_catalog_managed===true&&matches.length===1&&!product.is_archived&&(product.recurring_interval??null)===recurringInterval&&(recurringInterval===null||product.recurring_interval_count===recurringIntervalCount);
+ if(!valid)throw new Error('Polar product does not match the immutable catalog version; publication refused');
+ if(product.visibility==='public')return {productId,visibility:'public',alreadyPublished:true};
+ if(!['draft','private'].includes(product.visibility))throw new Error('Polar product is not in a publishable visibility state');
+ const origin=polarApiOrigin(apiBaseUrl);
+ const response=await fetchImpl(origin+'/v1/products/'+encodeURIComponent(productId),{method:'PATCH',headers:{authorization:'Bearer '+accessToken,'content-type':'application/json',accept:'application/json'},body:JSON.stringify({visibility:'public'}),redirect:'error',signal:AbortSignal.timeout(12000)});
+ if(!response.ok){const error=new Error('Polar product publication failed with HTTP '+response.status);error.providerStatus=response.status;throw error;}
+ const published=await response.json();
+ if(!published||published.id!==productId||published.visibility!=='public'||published.metadata?.iom_catalog_key!==catalogKey||!Array.isArray(published.prices)||published.prices.filter(price=>price?.id===priceId&&price.product_id===productId&&price.amount_type==='fixed'&&String(price.price_currency||'').toLowerCase()==='usd'&&price.price_amount===priceAmountMinor&&!price.is_archived).length!==1||published.is_archived||(published.recurring_interval??null)!==recurringInterval||(recurringInterval!==null&&published.recurring_interval_count!==recurringIntervalCount))throw new Error('Polar publication response does not match the approved catalog version');
+ return {productId,visibility:'public',alreadyPublished:false};
+}
+
 export async function listPolarProducts({accessToken,organizationId=null,page=1,limit=100,apiBaseUrl='https://api.polar.sh',fetchImpl=fetch}) {
  if(typeof accessToken!=='string'||accessToken.length<20)throw new Error('Polar access token is not configured');
  if(!Number.isInteger(page)||page<1||!Number.isInteger(limit)||limit<1||limit>100)throw new Error('Invalid Polar catalog pagination');
