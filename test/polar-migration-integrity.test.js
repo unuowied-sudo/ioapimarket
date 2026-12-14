@@ -48,6 +48,7 @@ test('Polar subscription event evidence is idempotent and finalized event facts 
  assert.match(catalog,/polar_subscription_id uuid NOT NULL UNIQUE/);
  assert.match(catalog,/customer_id uuid NOT NULL REFERENCES marketplace_customers\(id\)/);
  assert.match(catalog,/CREATE UNIQUE INDEX marketplace_polar_subscriptions_one_current_per_sku_idx/);
+ assert.match(catalog,/status IN \('trialing','active','past_due','paused'\)/);
  assert.match(catalog,/CREATE TABLE marketplace_polar_subscription_events/);
  assert.match(catalog,/provider_event_id text NOT NULL UNIQUE/);
  assert.match(catalog,/payload_sha256 char\(64\) NOT NULL/);
