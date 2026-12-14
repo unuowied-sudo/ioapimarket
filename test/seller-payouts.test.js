@@ -222,3 +222,66 @@ test('seller workspace exposes USD destination, signed challenge and USD payout 
  assert.match(seller,/payout_identifier_masked/);
  assert.doesNotMatch(seller,/payout_identifier_ciphertext/);
 });
+
+test('seller USD destinations are scoped to the authenticated verified developer profile',()=>{
+ assert.match(routes,/app\.post\('\/api\/v1\/publisher\/payout-destinations\/alternative'/);
+ assert.match(routes,/WHERE owner_user_id=\$1/);
+ assert.match(routes,/profile\.verification_status!=='verified'/);
+ assert.match(routes,/VALUES\('developer',\$1,\$2,\$3,'USD'/);
+ assert.match(routes,/payoutIdentifierFingerprint/);
+ assert.match(routes,/ON CONFLICT DO NOTHING RETURNING id,provider/);
+ assert.match(routes,/destination_kind==='paypal'/);
+ assert.match(routes,/destination_kind==='crypto'/);
+});
+
+test('seller crypto ownership challenges bind seller, destination, provider, network, address and expiry',()=>{
+ assert.match(routes,/\/publisher\/payout-destinations\/:id\/ownership-challenge/);
+ assert.match(routes,/Seller: '\+profile\.id/);
+ assert.match(routes,/Destination: '\+destination\.id/);
+ assert.match(routes,/Network: '\+destination\.payout_network/);
+ assert.match(routes,/ownership_challenge_expires_at/);
+ assert.match(routes,/safeEqualText\(sha256\(req\.body\.message\)/);
+ assert.match(routes,/verifyOwnerPayoutWalletSignature\(/);
+ assert.match(routes,/beneficiary_type='developer' AND beneficiary_id=\$2 FOR UPDATE/);
+});
+
+test('seller USD payout requests are idempotent and reserve only USD seller payable funds',()=>{
+ assert.match(routes,/app\.post\('\/api\/v1\/publisher\/payouts\/alternative'/);
+ assert.match(routes,/req\.headers\['idempotency-key'\]/);
+ assert.match(routes,/prior\.beneficiary_type!=='developer'/);
+ assert.match(routes,/currency==='USD'/);
+ assert.match(routes,/getBillingBalance\(client,\{type:'seller_payable',ownerRef:profile\.id,currency:'USD'\}\)/);
+ assert.match(routes,/currency='USD' AND status='requested'/);
+ assert.match(routes,/amountMinorToTokenUnits\(req\.body\.amountMinor,rail\.decimals\)/);
+ assert.match(routes,/cryptoPayoutRailConfigReady\(destination\.provider\)/);
+});
+
+test('seller alternative payout settlement requires exact PayPal item or verified chain transaction',()=>{
+ const settleStart=server.indexOf("app.post('/api/v1/admin/payouts/:id/settle'");
+ const settleEnd=server.indexOf("app.post('/api/v1/owner/settlement-accounts'",settleStart);
+ const settle=server.slice(settleStart,settleEnd);
+ assert.match(settle,/snapshot\?\.beneficiary_type==='owner'\|\|snapshot\?\.beneficiary_type==='developer'/);
+ assert.match(settle,/preverifiedPaypal\.beneficiaryType/);
+ assert.match(settle,/preverifiedCrypto\.beneficiaryType/);
+ assert.match(settle,/verifyPayPalPayoutBatch\(/);
+ assert.match(settle,/verifyOwnerCryptoPayoutOnChain\(/);
+ assert.match(settle,/Seller payout currency does not match the selected destination rail/);
+});
+
+test('admin destination review supports seller PayPal and signed crypto wallets with independent evidence',()=>{
+ assert.match(destinationReview,/destination\.beneficiary_type==='developer'/);
+ assert.match(destinationReview,/destination\.provider!=='paypal_business'/);
+ assert.match(destinationReview,/destination\.ownership_proof_method!=='wallet_signature'/);
+ assert.match(adminUi,/x\.beneficiary_type==='developer'&&\['bank','paypal','crypto'\]\.includes\(x\.destination_kind\)/);
+ assert.match(adminUi,/const reveal=\(isPaypal\|\|isPayoneer\|\|isCrypto\)/);
+});
+
+test('seller interface includes safe PayPal/crypto challenge and USD payout flows',()=>{
+ assert.match(seller,/seller-alternative-destination-form/);
+ assert.match(seller,/seller-create-challenge/);
+ assert.match(seller,/seller-verify-challenge/);
+ assert.match(seller,/seller-alt-payout-form/);
+ assert.match(seller,/Idempotency-Key/);
+ assert.match(seller,/payout_identifier_masked/);
+ assert.doesNotMatch(seller,/payout_identifier_ciphertext/);
+});
