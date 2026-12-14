@@ -2003,7 +2003,7 @@ app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additio
      if(!req.body.providerReference){await client.query('ROLLBACK');return reply.code(400).send({error:'Bank transfer reference is required'});}
     }else if(payout.currency==='USD'&&destination.destination_kind==='payoneer'){
      if(process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true'||destination.provider!==payout.payout_provider||destination.provider!=='payoneer_business'||destination.payout_currency!=='USD'||destination.ownership_proof_method!=='manual_payoneer_payee_review'||!destination.ownership_proof_verified_at||!destination.payout_identifier_ciphertext||!destination.payout_identifier_fingerprint||payout.payout_asset||payout.payout_network){await client.query('ROLLBACK');return reply.code(409).send({error:'Payoneer Mass Payout payee or program eligibility is no longer valid'});}
-     if(!req.body.providerReference){await client.query('ROLLBACK');return reply.code(400).send({error:'Completed Payoneer Mass Payout reference is required'});}
+     if(!req.body.providerReference){await client.query('ROLLBACK');return reply.code(400).send({error:'Completed Payoneer payment/item reference is required (not the shared batch ID)'});}
      settlementReference=req.body.providerReference;
     }else if(payout.currency==='USD'&&destination.destination_kind==='paypal'){
      if(destination.provider!==payout.payout_provider||destination.provider!=='paypal_business'||destination.payout_currency!=='USD'||destination.ownership_proof_method!=='manual_paypal_review'||!destination.ownership_proof_verified_at||payout.payout_asset){await client.query('ROLLBACK');return reply.code(409).send({error:'PayPal destination proof or payout currency is invalid'});}
