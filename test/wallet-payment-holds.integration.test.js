@@ -62,10 +62,14 @@ test('migrations enforce one-way immutable holds and immutable unlinked exceptio
   await admin.query('CREATE TABLE admin_users(id uuid PRIMARY KEY)');
   await admin.query('CREATE TABLE marketplace_customers(id uuid PRIMARY KEY)');
   await admin.query('CREATE TABLE marketplace_alt_payment_intents(id uuid PRIMARY KEY)');
+  await admin.query('CREATE TABLE marketplace_provider_webhook_events(provider text NOT NULL,external_event_id text NOT NULL,event_type text NOT NULL,payload_hash text,related_order_id text,PRIMARY KEY(provider,external_event_id))');
   const holdSql=await readFile(new URL('../sql/migrations/050_wallet_payment_exception_holds.sql',import.meta.url),'utf8');
   const reviewSql=await readFile(new URL('../sql/migrations/051_wallet_payment_exception_reviews.sql',import.meta.url),'utf8');
   await admin.query(holdSql);
   await admin.query(reviewSql);
+  await admin.query("INSERT INTO marketplace_provider_webhook_events(provider,external_event_id,event_type,payload_hash,related_order_id) VALUES('lemon_squeezy','event-refund-1','order_refunded','hash','987654')");
+  const related=(await admin.query("SELECT related_order_id FROM marketplace_provider_webhook_events WHERE external_event_id='event-refund-1'")).rows[0];
+  assert.equal(related.related_order_id,'987654');
 
   const adminId=randomUUID(),customerId=randomUUID(),intentId=randomUUID();
   await admin.query('INSERT INTO admin_users(id) VALUES($1)',[adminId]);
