@@ -31,6 +31,16 @@ test('Polar paid-order verification re-locks and revalidates the intent before p
  assert.match(paidBranch,/finally\{client\.release\(\);\}/);
 });
 
+test('Duplicate Polar paid-order deliveries can retry transient API failures without creating duplicate settlement credits',()=>{
+ assert.match(paidBranch,/body\.type==='order\.paid'\)/);
+ assert.doesNotMatch(paidBranch,/body\.type==='order\.paid'&&inserted\.rowCount/);
+ assert.match(paidBranch,/snapshot\?\.polar_order_id===data\.id/);
+ assert.match(paidBranch,/UPDATE marketplace_provider_webhook_events SET related_order_id=\$1,processing_status='manual_review'/);
+ assert.match(route,/let processing='manual_review',retryWebhook=false/);
+ assert.match(route,/catch\(error\)\{retryWebhook=true/);
+ assert.match(route,/if\(retryWebhook\)return reply\.code\(503\)/);
+});
+
 test('Verified Polar orders remain in manual review and cannot credit a wallet or seller ledger automatically',()=>{
  assert.match(paidBranch,/status='manual_review'/);
  assert.match(paidBranch,/processing='manual_review_verified'/);
