@@ -27,3 +27,31 @@ CREATE INDEX IF NOT EXISTS marketplace_wallet_payment_holds_active_customer_idx
  WHERE status='active';
 COMMENT ON TABLE marketplace_wallet_payment_holds IS
  'Blocks Buyer wallet spending after a signed Lemon Squeezy refund/dispute exception until independently documented admin resolution; does not itself reverse funds.';
+
+CREATE OR REPLACE FUNCTION guard_marketplace_wallet_payment_hold_mutation() RETURNS trigger AS $$
+BEGIN
+ IF TG_OP='DELETE' THEN
+  RAISE EXCEPTION 'Wallet payment holds are durable and cannot be deleted';
+ END IF;
+ IF OLD.status='released' THEN
+  RAISE EXCEPTION 'Released wallet payment holds are immutable';
+ END IF;
+ IF ROW(NEW.id,NEW.customer_id,NEW.payment_intent_id,NEW.provider,NEW.external_event_id,NEW.currency,NEW.amount_minor,NEW.reason,NEW.created_at)
+    IS DISTINCT FROM
+    ROW(OLD.id,OLD.customer_id,OLD.payment_intent_id,OLD.provider,OLD.external_event_id,OLD.currency,OLD.amount_minor,OLD.reason,OLD.created_at) THEN
+  RAISE EXCEPTION 'Wallet payment hold identity and evidence are immutable';
+ END IF;
+ IF NEW.status='active' AND (NEW.released_at IS NOT NULL OR NEW.released_by IS NOT NULL OR NEW.resolution_reference IS NOT NULL OR NEW.resolution_note IS NOT NULL) THEN
+  RAISE EXCEPTION 'Active wallet payment holds cannot contain release evidence';
+ END IF;
+ IF NEW.status='released' AND (NEW.released_at IS NULL OR NEW.released_by IS NULL OR length(trim(COALESCE(NEW.resolution_reference,'')))<3 OR length(trim(COALESCE(NEW.resolution_note,'')))<8) THEN
+  RAISE EXCEPTION 'Releasing a wallet payment hold requires durable evidence';
+ END IF;
+ RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS guard_marketplace_wallet_payment_hold_mutation ON marketplace_wallet_payment_holds;
+CREATE TRIGGER guard_marketplace_wallet_payment_hold_mutation
+ BEFORE UPDATE OR DELETE ON marketplace_wallet_payment_holds
+ FOR EACH ROW EXECUTE FUNCTION guard_marketplace_wallet_payment_hold_mutation();
