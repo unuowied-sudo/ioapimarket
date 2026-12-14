@@ -18,7 +18,7 @@ test('Buyer UI loads enabled payment rails dynamically and submits amount-minor 
  assert.match(ui,/api\('\/api\/v1\/customers\/wallet\/payment-methods'\)/);
  assert.match(ui,/api\('\/api\/v1\/customers\/wallet\/alternative-topups'/);
  assert.match(ui,/paymentMethod:method\.id,amountMinor/);
- for(const method of ['paypal','lemon_squeezy','usdt_trc20','usdt_bep20','usdc_solana','wise_transfer'])assert.ok(server.includes("id:'"+method+"'"));
+ for(const method of ['paypal','lemon_squeezy','usdt_trc20','usdt_bep20','usdc_solana','payoneer_transfer'])assert.ok(server.includes("id:'"+method+"'"));
 });
 
 test('Buyer UI captures PayPal return and supports resumable hosted and on-chain intents',()=>{
