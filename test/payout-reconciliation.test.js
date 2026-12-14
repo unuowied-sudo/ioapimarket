@@ -58,7 +58,7 @@ test('not-sent resolution returns to approved without releasing reserved funds',
  assert.match(reconcile,/reservedFundsRetained:true/);
  assert.match(reconcile,/returnedToApprovedQueue:true/);
  assert.match(reconcile,/payout with an external transfer reference cannot be declared not sent/);
- assert.match(reconcile,/Not-sent resolution requires a new independent evidence reference/);
+ assert.match(reconcile,/Resolution requires a new independent evidence reference/);
 });
 
 test('paid resolution verifies exact PayPal item or on-chain transfer and posts balanced ledger settlement',()=>{
