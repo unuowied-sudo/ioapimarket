@@ -399,7 +399,7 @@
       if(status==='paid'&&transactionHash.length===0&&providerReference.length<3){$('message').textContent='Provider reference is required for PayPal, Payoneer or bank payouts.';return;}if(status==='paid'&&transactionHash.length>0&&transactionHash.length<32){$('message').textContent='Blockchain transaction hash / signature is invalid.';return;}
       if(!window.confirm(status==='paid'?'Record this payout as paid?':'Record payout failure and keep reserved funds on reconciliation hold?'))return;
       button.disabled=true;
-      try{await api('/api/v1/admin/payouts/'+encodeURIComponent(id)+'/settle',{method:'POST',body:JSON.stringify({status,providerReference:status==='paid'?providerReference:undefined,transactionHash:status==='paid'?transactionHash:undefined,evidenceReference,failureCode:status==='failed'?failureCode:undefined})});await loadPayoutQueue();$('message').textContent='Payout settlement recorded.';}
+      try{await api('/api/v1/admin/payouts/'+encodeURIComponent(id)+'/settle',{method:'POST',body:JSON.stringify({status,providerReference:status==='paid'?providerReference:undefined,transactionHash:status==='paid'?transactionHash:undefined,evidenceReference,failureCode:status==='failed'?failureCode:undefined})});await loadPayoutQueue();$('message').textContent=status==='failed'?'Payout failure recorded. Funds remain reserved on reconciliation hold.':'Payout settlement recorded.';}
       catch(error){$('message').textContent=error.message;button.disabled=false;}
     });
 
