@@ -1,26 +1,33 @@
--- Replace the Wise rail with Payoneer across active payment and payout configuration.
--- Historical audit events and immutable ledger descriptions are intentionally preserved.
--- Existing Wise destinations/intents are migrated to Payoneer labels; verify their account details before use.
+-- Replace the active Wise rail with Payoneer without relabelling historical Wise transactions.
+-- Historical Wise records remain identifiable for audit; new application routes no longer accept Wise.
 ALTER TABLE marketplace_alt_payment_intents
   DROP CONSTRAINT IF EXISTS marketplace_alt_payment_intents_payment_method_check;
-UPDATE marketplace_alt_payment_intents SET payment_method='payoneer_transfer' WHERE payment_method='wise_transfer';
+-- Expire only unpaid Wise intents. Paid/manual-review history remains unchanged.
+UPDATE marketplace_alt_payment_intents
+SET status='expired',updated_at=now()
+WHERE payment_method='wise_transfer' AND status IN ('pending','awaiting_payment');
 ALTER TABLE marketplace_alt_payment_intents
   ADD CONSTRAINT marketplace_alt_payment_intents_payment_method_check
-  CHECK(payment_method IN ('paypal','usdt_bep20','usdc_solana','usdt_trc20','lemon_squeezy','payoneer_transfer'));
-
-UPDATE marketplace_alt_payment_events SET provider='payoneer_transfer' WHERE provider='wise_transfer';
+  CHECK(payment_method IN ('paypal','lemon_squeezy','usdt_trc20','usdt_bep20','usdc_solana','payoneer_transfer','wise_transfer'));
 
 ALTER TABLE marketplace_payout_destinations
   DROP CONSTRAINT IF EXISTS marketplace_payout_destinations_provider_check,
   DROP CONSTRAINT IF EXISTS marketplace_payout_destination_rail_integrity_check;
-UPDATE marketplace_payout_destinations SET provider='payoneer_business' WHERE provider='wise_business';
-UPDATE marketplace_payout_requests SET payout_provider='payoneer_business' WHERE payout_provider='wise_business';
+-- Disable legacy Wise destinations; never reinterpret their bank details as Payoneer accounts.
+UPDATE marketplace_payout_destinations
+SET status='disabled',is_default=false,updated_at=now()
+WHERE provider='wise_business' AND status<>'disabled';
+-- Approved/processing Wise payouts are uncertain external transfers: retain reservations in reconciliation_hold.
+UPDATE marketplace_payout_requests
+SET status='reconciliation_hold',execution_claimed_by=NULL,execution_claimed_at=NULL
+WHERE payout_provider='wise_business' AND status IN ('approved','processing');
+
 ALTER TABLE marketplace_payout_destinations
   ADD CONSTRAINT marketplace_payout_destinations_provider_check
-  CHECK(provider IN ('bank_transfer','payoneer_business','paypal_business','usdt_trc20','usdt_bep20','usdc_solana')),
+  CHECK(provider IN ('bank_transfer','payoneer_business','wise_business','paypal_business','usdt_trc20','usdt_bep20','usdc_solana')),
   ADD CONSTRAINT marketplace_payout_destination_rail_integrity_check CHECK (
     (
-      provider IN ('bank_transfer','payoneer_business')
+      provider IN ('bank_transfer','payoneer_business','wise_business')
       AND destination_kind='bank'
       AND payout_currency='IDR'
       AND payout_asset IS NULL
@@ -66,24 +73,21 @@ ALTER TABLE marketplace_payout_destinations
 ALTER TABLE marketplace_owner_settlement_accounts
   DROP CONSTRAINT IF EXISTS marketplace_owner_settlement_accounts_provider_check,
   DROP CONSTRAINT IF EXISTS marketplace_owner_settlement_accounts_payout_method_check;
-UPDATE marketplace_owner_settlement_accounts SET provider='payoneer_business' WHERE provider='wise_business';
-UPDATE marketplace_owner_settlement_accounts SET payout_method='receiving_account' WHERE payout_method='wise_balance';
+-- Keep existing Wise settlement accounts and records historical; only Payoneer is offered for new setup.
 ALTER TABLE marketplace_owner_settlement_accounts
   ADD CONSTRAINT marketplace_owner_settlement_accounts_provider_check
-  CHECK(provider IN ('lemon_squeezy','payoneer_business')),
+  CHECK(provider IN ('lemon_squeezy','payoneer_business','wise_business')),
   ADD CONSTRAINT marketplace_owner_settlement_accounts_payout_method_check
-  CHECK(payout_method IN ('bank_transfer','paypal','receiving_account'));
+  CHECK(payout_method IN ('bank_transfer','paypal','receiving_account','wise_balance'));
 
 ALTER TABLE marketplace_owner_settlement_records
   DROP CONSTRAINT IF EXISTS marketplace_owner_settlement_records_provider_check;
-UPDATE marketplace_owner_settlement_records SET provider='payoneer_business' WHERE provider='wise_business';
 ALTER TABLE marketplace_owner_settlement_records
   ADD CONSTRAINT marketplace_owner_settlement_records_provider_check
-  CHECK(provider IN ('lemon_squeezy','payoneer_business'));
+  CHECK(provider IN ('lemon_squeezy','payoneer_business','wise_business'));
 
 ALTER TABLE marketplace_provider_webhook_events
   DROP CONSTRAINT IF EXISTS marketplace_provider_webhook_events_provider_check;
-UPDATE marketplace_provider_webhook_events SET provider='payoneer_business' WHERE provider='wise_business';
 ALTER TABLE marketplace_provider_webhook_events
   ADD CONSTRAINT marketplace_provider_webhook_events_provider_check
-  CHECK(provider IN ('lemon_squeezy','payoneer_business'));
+  CHECK(provider IN ('lemon_squeezy','payoneer_business','wise_business'));
