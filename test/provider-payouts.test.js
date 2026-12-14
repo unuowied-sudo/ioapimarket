@@ -132,7 +132,7 @@ test('Payoneer Owner payouts use a registered USD Mass Payout payee and manual c
  const start=server.indexOf("app.post('/api/v1/admin/payouts/:id/settle'");
  const end=server.indexOf("app.post('/api/v1/owner/settlement-accounts'",start);
  const settle=server.slice(start,end);
- assert.match(settle,/Completed Payoneer Mass Payout reference is required/);
+ assert.match(settle,/Completed Payoneer payment/item reference is required/);
  assert.match(settle,/manual_payoneer_payee_review/);
  assert.match(settle,/settlement_evidence_reference/);
  assert.doesNotMatch(settle,/preverifiedPayoneer|verifyPayoneerPayout/);
