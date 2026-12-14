@@ -285,7 +285,7 @@ export async function fetchPolarSubscription({accessToken,subscriptionId,apiBase
 }
 
 export function verifyPolarSubscriptionSnapshot(subscription,{subscriptionId,customerId,externalBuyerId,catalog}) {
- const statuses=['incomplete','incomplete_expired','trialing','active','past_due','canceled','unpaid','paused','trial_ended'];
+ const statuses=['incomplete','incomplete_expired','trialing','active','past_due','canceled','unpaid','paused','trial_ended','revoked'];
  if(!subscription||typeof subscription!=='object'||Array.isArray(subscription))return false;
  if(!UUID_ANY.test(String(subscriptionId||''))||!UUID_ANY.test(String(customerId||''))||!UUID_ANY.test(String(externalBuyerId||'')))return false;
  if(!catalog||!UUID_ANY.test(String(catalog.productId||''))||!UUID_ANY.test(String(catalog.priceId||''))||!Number.isSafeInteger(catalog.priceAmountMinor)||!['month','year'].includes(catalog.recurringInterval)||!Number.isInteger(catalog.recurringIntervalCount)||catalog.recurringIntervalCount<1)return false;
