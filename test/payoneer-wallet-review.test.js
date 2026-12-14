@@ -38,3 +38,16 @@ test('Admin portal renders Payoneer manual review controls and only credits afte
  assert.match(adminUi,/Confirm the exact IDR amount, bank reference and Payoneer-approved payer/);
  assert.match(adminUi,/payerApprovalReference/);
 });
+
+test('Payoneer statement reference is atomically reserved before ledger credit to prevent concurrent cross-intent double credit',()=>{
+ const start=server.indexOf("app.post('/api/v1/admin/wallet-payments/:id/confirm'");
+ const end=server.indexOf("app.post('/mcp/v1'",start);
+ const route=server.slice(start,end);
+ const lock=route.indexOf("pg_advisory_xact_lock(hashtext('payoneer-bank-statement-reference')");
+ const reserve=route.indexOf("INSERT INTO marketplace_alt_payment_events");
+ const guard=route.indexOf("if(!reservedEvent.rowCount)");
+ const ledger=route.indexOf("postBalancedTransaction(client,{idempotencyKey:'alt-wallet-topup:'");
+ assert.ok(lock>=0&&reserve>lock&&guard>reserve&&ledger>guard,'reference lock, unique reservation, conflict guard and ledger posting must occur in that order');
+ assert.match(route,/ON CONFLICT\(provider,external_event_id\) DO NOTHING RETURNING payment_intent_id/);
+ assert.doesNotMatch(route,/SELECT payment_intent_id FROM marketplace_alt_payment_events WHERE provider='payoneer_transfer'/);
+});
