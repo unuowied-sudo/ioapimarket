@@ -293,7 +293,7 @@ $('buy-api').addEventListener('click',async()=>{
   const result=await api('/api/v1/customers/orders',{method:'POST',body:JSON.stringify({listingId:currentListing.id,...(selectedPlan?{planId:selectedPlan.id}:{}),idempotencyKey:crypto.randomUUID()})});
   notice('Purchase completed. '+result.entitlement.call_limit+' API calls are now available.');
   await loadBuyer();await openDetail(currentListing.slug);
- }catch(error){notice(error.message);}finally{button.disabled=false;}
+ }catch(error){if(polarRequest&&/previous Polar checkout attempt is closed|used for a different marketplace purchase/i.test(error.message)){try{localStorage.removeItem(polarRequest.storageKey)}catch{}}notice(error.message);}finally{button.disabled=false;}
 });
 $('review-form').addEventListener('submit',async e=>{
  e.preventDefault();if(!customerToken||!currentListing)return;
