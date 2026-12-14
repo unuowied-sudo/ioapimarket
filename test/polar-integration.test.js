@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
-import {buildPolarCheckoutPayload,createPolarCheckout,ensurePolarCustomer,verifyPolarWebhook,polarWebhookEventIdentity,polarWebhookPayloadHash} from '../src/integrations/polar.js';
+import {buildPolarCheckoutPayload,createPolarCheckout,ensurePolarCustomer,createPolarCustomerPortalSession,verifyPolarWebhook,polarWebhookEventIdentity,polarWebhookPayloadHash} from '../src/integrations/polar.js';
 
 const intentId='123e4567-e89b-42d3-a456-426614174000';
 const customerId='123e4567-e89b-42d3-a456-426614174001';
@@ -118,4 +118,23 @@ test('Polar customer sync rejects identity/email mismatch, deleted records, and 
  await assert.rejects(()=>ensurePolarCustomer({accessToken:'p'.repeat(32),externalId:customerId,email:'buyer@example.com',fetchImpl:fake}),/email differs/);
  await assert.rejects(()=>ensurePolarCustomer({accessToken:'p'.repeat(32),externalId:customerId,email:'buyer@example.com',apiBaseUrl:'https://evil.example',fetchImpl:fake}),/official production API origin/);
  await assert.rejects(()=>ensurePolarCustomer({accessToken:'p'.repeat(32),externalId:'not-a-uuid',email:'buyer@example.com',fetchImpl:fake}),/Buyer UUID/);
+});
+
+
+test('Polar customer portal session is bound to the expected customer and trusted Polar URL',async()=>{
+ const result=await createPolarCustomerPortalSession({accessToken:'p'.repeat(32),customerId:'123e4567-e89b-42d3-a456-426614174099',returnUrl:'https://market.example/marketplace',fetchImpl:async(url,options)=>{
+  assert.equal(url,'https://api.polar.sh/v1/customer-sessions/');
+  assert.equal(options.method,'POST');
+  assert.deepEqual(JSON.parse(options.body),{customer_id:'123e4567-e89b-42d3-a456-426614174099',return_url:'https://market.example/marketplace'});
+  return {ok:true,json:async()=>({customer_id:'123e4567-e89b-42d3-a456-426614174099',token:'opaque-session-token',expires_at:'2027-01-01T00:00:00Z',customer_portal_url:'https://polar.sh/customer-portal/session/opaque'})};
+ }});
+ assert.equal(result.portalUrl,'https://polar.sh/customer-portal/session/opaque');
+ assert.equal(result.expiresAt,'2027-01-01T00:00:00Z');
+});
+
+test('Polar portal rejects cross-customer, malformed, and untrusted redirects',async()=>{
+ const input={accessToken:'p'.repeat(32),customerId:'123e4567-e89b-42d3-a456-426614174099',returnUrl:'https://market.example/marketplace'};
+ await assert.rejects(()=>createPolarCustomerPortalSession({...input,fetchImpl:async()=>({ok:true,json:async()=>({customer_id:'123e4567-e89b-42d3-a456-426614174000',token:'x',expires_at:'2027-01-01T00:00:00Z',customer_portal_url:'https://polar.sh/session/x'})})}),/does not match/);
+ await assert.rejects(()=>createPolarCustomerPortalSession({...input,fetchImpl:async()=>({ok:true,json:async()=>({customer_id:input.customerId,token:'x',expires_at:'2027-01-01T00:00:00Z',customer_portal_url:'https://evil.example/session/x'})})}),/untrusted/);
+ await assert.rejects(()=>createPolarCustomerPortalSession({...input,returnUrl:'http://market.example/marketplace',fetchImpl:async()=>{throw new Error('must not call provider')}}),/HTTPS/);
 });
