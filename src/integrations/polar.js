@@ -124,3 +124,37 @@ export function verifyPolarPaidOrder(order,{orderId,intentId,customerId,productI
   &&order.metadata?.iom_payment_intent_id===intentId
   &&order.customer?.external_id===customerId;
 }
+
+
+function validatePolarCustomer(customer,{externalId,email}) {
+ if(!customer||typeof customer!=='object'||Array.isArray(customer))throw new Error('Polar returned an invalid customer resource');
+ if(customer.external_id!==externalId)throw new Error('Polar customer external ID does not match the internal Buyer');
+ if(typeof customer.id!=='string'||!UUID_ANY.test(customer.id))throw new Error('Polar returned an invalid customer ID');
+ if(typeof customer.email!=='string'||customer.email.toLowerCase()!==email.toLowerCase())throw new Error('Polar customer email differs from the verified Buyer email; manual reconciliation is required');
+ if(customer.deleted_at)throw new Error('Polar customer is deleted; manual reconciliation is required');
+ return {customerId:customer.id,externalId:customer.external_id,email:customer.email};
+}
+
+export async function ensurePolarCustomer({accessToken,externalId,email,name=null,apiBaseUrl='https://api.polar.sh',fetchImpl=fetch}) {
+ if(typeof accessToken!=='string'||accessToken.length<20)throw new Error('Polar access token is not configured');
+ if(typeof externalId!=='string'||!UUID_ANY.test(externalId))throw new Error('A valid internal Buyer UUID is required as Polar external ID');
+ if(typeof email!=='string'||email.length>254||!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email))throw new Error('A valid verified Buyer email is required');
+ if(name!==null&&(typeof name!=='string'||name.length>256))throw new Error('Polar customer name is invalid');
+ let base;try{base=new URL(apiBaseUrl);}catch{throw new Error('Polar API base URL is invalid');}
+ if(base.protocol!=='https:'||base.hostname!=='api.polar.sh'||base.pathname!=='/'||base.search||base.hash)throw new Error('Polar API base URL must be the official production API origin');
+ const headers={authorization:'Bearer '+accessToken,accept:'application/json'};
+ const endpoint='https://api.polar.sh/v1/customers/external/'+encodeURIComponent(externalId);
+ const request=async(url,options)=>fetchImpl(url,{...options,redirect:'error',signal:AbortSignal.timeout(12000)});
+ const existing=await request(endpoint,{method:'GET',headers});
+ if(existing.ok)return validatePolarCustomer(await existing.json(),{externalId,email});
+ if(existing.status!==404){const error=new Error('Polar customer lookup failed with HTTP '+existing.status);error.providerStatus=existing.status;throw error;}
+ const payload={external_id:externalId,email,type:'individual'};
+ if(name)payload.name=name;
+ const created=await request('https://api.polar.sh/v1/customers/',{method:'POST',headers:{...headers,'content-type':'application/json'},body:JSON.stringify(payload)});
+ if(created.ok)return validatePolarCustomer(await created.json(),{externalId,email});
+ if(created.status===409){
+  const raced=await request(endpoint,{method:'GET',headers});
+  if(raced.ok)return validatePolarCustomer(await raced.json(),{externalId,email});
+ }
+ const error=new Error('Polar customer creation failed with HTTP '+created.status);error.providerStatus=created.status;throw error;
+}
