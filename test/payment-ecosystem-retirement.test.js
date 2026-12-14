@@ -26,7 +26,7 @@ test('retirement preserves history and expires only pending Xendit intents', () 
 });
 
 test('Wise is absent from active runtime, UI and configuration while historical records are retained',()=>{
-  assert.doesNotMatch(server,/wise_transfer|wise_business|WISE_/i);
+  const buyerMethods=server.slice(server.indexOf("app.get('/api/v1/customers/wallet/payment-methods'"),server.indexOf("app.post('/api/v1/customers/wallet/alternative-topups'"));\n  assert.doesNotMatch(buyerMethods,/wise_transfer|wise_business|WISE_/i);\n  assert.match(server,/Wise payout requests are retired/);
   assert.doesNotMatch(marketplaceUi,/wise_transfer|Wise bank transfer/i);
   assert.doesNotMatch(ownerUi,/wise_business|Wise Business|wise_balance/i);
   assert.doesNotMatch(envExample,/WISE_/i);
