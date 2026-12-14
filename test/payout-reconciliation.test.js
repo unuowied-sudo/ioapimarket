@@ -63,6 +63,7 @@ test('not-sent resolution returns to approved without releasing reserved funds',
 
 test('paid resolution verifies exact PayPal item or on-chain transfer and posts balanced ledger settlement',()=>{
  assert.match(reconcile,/verifyPayPalPayoutBatch\(\{batchId:req\.body\.providerReference,senderItemId:snapshot\.id/);
+ assert.match(reconcile,/providerBatchReference=checked\.batchId\|\|req\.body\.providerReference/);
  assert.match(reconcile,/verifyOwnerCryptoPayoutOnChain\(snapshot\.id,req\.body\.transactionHash,req\.user\.id,true\)/);
  assert.match(reconcile,/Bank transfer reference does not match the reference recorded when the payout entered hold/);
  assert.match(reconcile,/Payoneer item or batch reference does not match the evidence recorded when the payout entered hold/);
