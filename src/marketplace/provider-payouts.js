@@ -31,6 +31,8 @@ export async function verifyPayPalPayoutBatch({batchId,receiver,amountMinor,curr
  const matches=items.filter(item=>{
   const p=item.payout_item||{},amount=p.amount||{};
   return typeof p.receiver==='string'&&p.receiver.toLowerCase()===receiver.toLowerCase()
+   &&(!p.recipient_type||p.recipient_type==='EMAIL')
+   &&(!p.recipient_wallet||String(p.recipient_wallet).toUpperCase()==='PAYPAL')
    &&amount.currency===currency&&paypalAmountMatches(amount.value,amountMinor);
  });
  if(matches.length!==1)return {verified:false,reason:matches.length?'ambiguous_batch_item':'matching_batch_item_not_found'};
