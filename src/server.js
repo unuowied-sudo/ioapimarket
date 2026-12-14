@@ -1882,15 +1882,6 @@ app.post('/api/v1/admin/payouts/:id/review',{schema:{body:{type:'object',additio
    }
    await client.query("SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))",[payout.beneficiary_type,payout.beneficiary_id]);
    const accountId=await ensureBillingAccount(client,{type:payout.beneficiary_type==='owner'?'owner_payable':'seller_payable',ownerRef:payout.beneficiary_id,currency:payout.currency,normalBalance:'credit'});
-   if(req.body.status==='paid'&&payout.beneficiary_type==='owner'&&payout.payout_provider==='wise_business'){
-   if(!preverifiedWise){await client.query('ROLLBACK');return reply.code(409).send({error:'A verified Wise transfer is required'});}
-   // Wise's outgoing_payment_sent means funds were sent to the bank network, not necessarily credited to the beneficiary.
-   // Keep the payout in clearing until independent bank-credit reconciliation; do not mark it paid here.
-   await client.query("UPDATE marketplace_payout_requests SET status='reconciliation_hold',provider_reference=$1,settlement_evidence_reference=$2,settled_by=$3,processed_at=now(),execution_claimed_by=NULL,execution_claimed_at=NULL WHERE id=$4",[preverifiedWise.transferId,req.body.evidenceReference,req.user.id,payout.id]);
-   await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.wise_payout_sent_pending_delivery','payout_request',$2,$3::jsonb)",[req.user.id,payout.id,JSON.stringify({wiseTransferId:preverifiedWise.transferId,wiseRecipientAccountId:preverifiedWise.recipientAccountId,wiseStatus:preverifiedWise.status,bankCreditConfirmationRequired:true,reservedFundsRetained:true,evidenceReference:req.body.evidenceReference})]);
-   await client.query('COMMIT');
-   return reply.code(202).send({id:payout.id,status:'reconciliation_hold',providerTransferSent:true,bankCreditConfirmationRequired:true,reservedFundsRetained:true});
-  }
   const clearingId=await ensureBillingAccount(client,{type:'payout_clearing',currency:payout.currency,normalBalance:'credit'});
    await lockBillingAccounts(client,[accountId,clearingId]);
    const balance=BigInt(await getBillingBalance(client,{type:payout.beneficiary_type==='owner'?'owner_payable':'seller_payable',ownerRef:payout.beneficiary_id,currency:payout.currency}));
@@ -2010,6 +2001,15 @@ app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additio
     if(!destination||destination.provider!==payout.payout_provider||destination.destination_kind!=='bank'||destination.payout_currency!=='IDR'||payout.currency!=='IDR'||payout.payout_asset||payout.payout_network){await client.query('ROLLBACK');return reply.code(409).send({error:'Seller payout must use the verified IDR bank destination and matching payout rail'});}
     if(!req.body.providerReference){await client.query('ROLLBACK');return reply.code(400).send({error:'Seller payout provider reference is required'});}
    }
+  }
+   if(req.body.status==='paid'&&payout.beneficiary_type==='owner'&&payout.payout_provider==='wise_business'){
+   if(!preverifiedWise){await client.query('ROLLBACK');return reply.code(409).send({error:'A verified Wise transfer is required'});}
+   // Wise's outgoing_payment_sent means funds were sent to the bank network, not necessarily credited to the beneficiary.
+   // Keep the payout in clearing until independent bank-credit reconciliation; do not mark it paid here.
+   await client.query("UPDATE marketplace_payout_requests SET status='reconciliation_hold',provider_reference=$1,settlement_evidence_reference=$2,settled_by=$3,processed_at=now(),execution_claimed_by=NULL,execution_claimed_at=NULL WHERE id=$4",[preverifiedWise.transferId,req.body.evidenceReference,req.user.id,payout.id]);
+   await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.wise_payout_sent_pending_delivery','payout_request',$2,$3::jsonb)",[req.user.id,payout.id,JSON.stringify({wiseTransferId:preverifiedWise.transferId,wiseRecipientAccountId:preverifiedWise.recipientAccountId,wiseStatus:preverifiedWise.status,bankCreditConfirmationRequired:true,reservedFundsRetained:true,evidenceReference:req.body.evidenceReference})]);
+   await client.query('COMMIT');
+   return reply.code(202).send({id:payout.id,status:'reconciliation_hold',providerTransferSent:true,bankCreditConfirmationRequired:true,reservedFundsRetained:true});
   }
   const clearingId=await ensureBillingAccount(client,{type:'payout_clearing',currency:payout.currency,normalBalance:'credit'});
   if(req.body.status==='paid'){
