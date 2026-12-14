@@ -1469,13 +1469,13 @@ app.put('/api/v1/owner/profile',{schema:{body:{type:'object',additionalPropertie
 });
 app.post('/api/v1/owner/payout-destinations',{schema:{body:{type:'object',additionalProperties:false,required:['provider'],properties:{provider:{type:'string',enum:['bank_transfer','payoneer_business','paypal_business','usdt_trc20','usdt_bep20','usdc_solana']},bankCode:{type:'string',pattern:'^[A-Z0-9_-]{2,32}$'},accountName:{type:'string',minLength:2,maxLength:160},accountNumber:{type:'string',pattern:'^[0-9]{6,30}$'},payoutIdentifier:{type:'string',minLength:3,maxLength:254}}}}},async(req,reply)=>{
  if(req.user.role!=='owner')return reply.code(403).send({error:'Owner role required'});
- if(req.body.provider==='payoneer_business'&&process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true')return reply.code(503).send({error:'Payoneer payout destination is disabled until Payoneer confirms this PT may send to the recipient receiving account'});
+ if(req.body.provider==='payoneer_business'&&process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true')return reply.code(503).send({error:'Payoneer payout destination is disabled until the PT has approved Payoneer Mass Payout access'});
  const profile=(await pool.query("SELECT legal_name,company_name,payout_kyc_status,merchant_verification_status FROM marketplace_owner_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
  if(!profile)return reply.code(409).send({error:'Complete owner payout profile first'});
  if(profile.payout_kyc_status!=='verified'||profile.merchant_verification_status!=='verified')return reply.code(409).send({error:'PT Perorangan merchant identity must be verified before adding a payout destination'});
  const provider=req.body.provider;
  let destinationKind='bank',currency='IDR',asset=null,network=null,bankCode=null,accountName=null,last4=null,encryptedBank=null,encryptedIdentifier=null,identifierFingerprint=null,identifierMasked=null,accountFingerprint=null;
- if(provider==='bank_transfer'||provider==='payoneer_business'){
+ if(provider==='bank_transfer'){
   if(!req.body.bankCode||!req.body.accountName||!req.body.accountNumber)return reply.code(400).send({error:'Bank code, account name and account number are required for bank payout rails'});
   if(profile.company_name.trim().toLowerCase()!==req.body.accountName.trim().toLowerCase())return reply.code(400).send({error:'Bank account holder name must match verified owner legal name'});
   try{encryptedBank=encryptBankAccount(req.body.accountNumber);}catch(error){return reply.code(400).send({error:'Invalid bank payout destination'});}
@@ -1484,11 +1484,14 @@ app.post('/api/v1/owner/payout-destinations',{schema:{body:{type:'object',additi
  }else{
   const value=req.body.payoutIdentifier;
   if(typeof value!=='string'||value.trim()!==value)return reply.code(400).send({error:'A valid payout identifier is required'});
-  destinationKind=provider==='paypal_business'?'paypal':'crypto';
+  destinationKind=provider==='paypal_business'?'paypal':provider==='payoneer_business'?'payoneer':'crypto';
   currency='USD';
   if(provider==='paypal_business'){
    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value))return reply.code(400).send({error:'PayPal Business payout identifier must be a valid email address'});
    identifierMasked=value.replace(/^([^@]{1,2})[^@]*(@.*)$/,'$1***$2');
+  }else if(provider==='payoneer_business'){
+   if(!/^[A-Za-z0-9_-]{3,80}$/.test(value))return reply.code(400).send({error:'Payoneer requires a registered Mass Payout payee ID'});
+   identifierMasked=value.slice(0,3)+'…'+value.slice(-3);
   }else if(provider==='usdt_trc20'){
    if(!/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(value))return reply.code(400).send({error:'USDT TRC-20 requires a valid TRON mainnet address'});
    asset='USDT';network='TRC20';identifierMasked=value.slice(0,6)+'…'+value.slice(-4);
@@ -1499,7 +1502,7 @@ app.post('/api/v1/owner/payout-destinations',{schema:{body:{type:'object',additi
    if(!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(value))return reply.code(400).send({error:'USDC Solana requires a valid Solana address'});
    asset='USDC';network='SOLANA';identifierMasked=value.slice(0,6)+'…'+value.slice(-4);
   }
-  try{encryptedIdentifier=encryptPayoutIdentifier(value);identifierFingerprint=payoutIdentifierFingerprint(value,{caseSensitive:provider==='usdt_trc20'||provider==='usdc_solana'});}catch(error){return reply.code(400).send({error:'Invalid payout identifier'});}
+  try{encryptedIdentifier=encryptPayoutIdentifier(value);identifierFingerprint=payoutIdentifierFingerprint(value,{caseSensitive:provider==='usdt_trc20'||provider==='usdc_solana'||provider==='payoneer_business'});}catch(error){return reply.code(400).send({error:'Invalid payout identifier'});}
   accountFingerprint=identifierFingerprint;
  }
  const {rows}=await pool.query("INSERT INTO marketplace_payout_destinations(beneficiary_type,beneficiary_id,provider,bank_code,account_name,account_last4,account_number_ciphertext,account_fingerprint,destination_kind,payout_currency,payout_asset,payout_network,payout_identifier_ciphertext,payout_identifier_fingerprint,payout_identifier_masked,status) VALUES('owner',$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'pending') ON CONFLICT DO NOTHING RETURNING id,provider,destination_kind,payout_currency,payout_asset,payout_network,payout_identifier_masked,bank_code,account_name,account_last4,status,created_at",[req.user.id,provider,bankCode,accountName,last4,encryptedBank,accountFingerprint,destinationKind,currency,asset,network,encryptedIdentifier,identifierFingerprint,identifierMasked]);
@@ -1572,9 +1575,9 @@ app.post('/api/v1/owner/payouts',{schema:{body:{type:'object',additionalProperti
    await client.query('COMMIT');return reply.code(200).send({...prior,replayed:true});
   }
   if(profile.entity_type!=='perseroan_perorangan'||profile.payout_kyc_status!=='verified'||profile.merchant_verification_status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'PT Perorangan merchant KYC is not verified'});}
-  const destination=(await client.query("SELECT id,provider FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='owner' AND beneficiary_id=$2 AND destination_kind='bank' AND payout_currency='IDR' AND provider IN ('bank_transfer','payoneer_business') AND status='verified' FOR UPDATE",[req.body.destinationId,req.user.id])).rows[0];
+  const destination=(await client.query("SELECT id,provider FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='owner' AND beneficiary_id=$2 AND destination_kind='bank' AND payout_currency='IDR' AND provider='bank_transfer' AND status='verified' FOR UPDATE",[req.body.destinationId,req.user.id])).rows[0];
   if(!destination){await client.query('ROLLBACK');return reply.code(400).send({error:'Verified owner bank destination required'});}
-  if(destination.provider==='payoneer_business'&&process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true'){await client.query('ROLLBACK');return reply.code(503).send({error:'Payoneer payout is disabled until outgoing payer eligibility is confirmed'});}
+  if(destination.provider==='payoneer_business'&&process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true'){await client.query('ROLLBACK');return reply.code(503).send({error:'Payoneer payout is disabled until Mass Payout program access is confirmed'});}
   const balance=BigInt(await getBillingBalance(client,{type:'owner_payable',ownerRef:req.user.id,currency:'IDR'}));
   const pending=(await client.query("SELECT COALESCE(sum(amount_minor),0)::text AS amount FROM marketplace_payout_requests WHERE beneficiary_type='owner' AND beneficiary_id=$1 AND currency='IDR' AND status='requested'",[req.user.id])).rows[0];
   const pendingAmount=BigInt(pending?.amount||'0');
@@ -1606,10 +1609,12 @@ app.post('/api/v1/owner/payouts/alternative',{schema:{body:{type:'object',additi
   }
   if(profile.entity_type!=='perseroan_perorangan'||profile.payout_kyc_status!=='verified'||profile.merchant_verification_status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Verified PT Perorangan owner KYC is required'});}
   const destination=(await client.query("SELECT id,provider,destination_kind,payout_currency,payout_asset,payout_network,status,ownership_proof_verified_at,ownership_proof_method FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='owner' AND beneficiary_id=$2 FOR UPDATE",[req.body.destinationId,req.user.id])).rows[0];
-  if(!destination||destination.status!=='verified'||destination.payout_currency!=='USD'||!['paypal','crypto'].includes(destination.destination_kind)||!destination.ownership_proof_verified_at){await client.query('ROLLBACK');return reply.code(400).send({error:'Verified PayPal or crypto destination with completed ownership proof required'});}
+  if(!destination||destination.status!=='verified'||destination.payout_currency!=='USD'||!['paypal','crypto','payoneer'].includes(destination.destination_kind)||!destination.ownership_proof_verified_at){await client.query('ROLLBACK');return reply.code(400).send({error:'Verified Payoneer, PayPal or crypto destination with completed ownership proof required'});}
   const cryptoRails={usdt_trc20:{asset:'USDT',network:'TRC20',decimals:6},usdt_bep20:{asset:'USDT',network:'BEP20',decimals:18},usdc_solana:{asset:'USDC',network:'SOLANA',decimals:6}};
   let asset=null,network=null,units=null;
-  if(destination.destination_kind==='paypal'){
+  if(destination.destination_kind==='payoneer'){
+   if(process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true'||destination.provider!=='payoneer_business'||destination.payout_asset||destination.payout_network||destination.ownership_proof_method!=='manual_payoneer_payee_review'||!destination.ownership_proof_verified_at){await client.query('ROLLBACK');return reply.code(409).send({error:'Payoneer Mass Payout payee is not active or independently verified'});}
+  }else if(destination.destination_kind==='paypal'){
    if(destination.provider!=='paypal_business'||destination.payout_asset||destination.payout_network||destination.ownership_proof_method!=='manual_paypal_review'){await client.query('ROLLBACK');return reply.code(409).send({error:'PayPal destination proof is not independently verified'});}
   }else{
    const rail=cryptoRails[destination.provider];
@@ -1808,7 +1813,7 @@ app.post('/api/v1/admin/payouts/:id/reveal-destination',{config:{rateLimit:{max:
   let accountNumber=null,payoutIdentifier=null;
   try{
    if(destination.destination_kind==='bank')accountNumber=decryptBankAccount(destination.account_number_ciphertext);
-   else if(payout.beneficiary_type==='owner'&&['paypal','crypto'].includes(destination.destination_kind))payoutIdentifier=decryptPayoutIdentifier(destination.payout_identifier_ciphertext);
+   else if(payout.beneficiary_type==='owner'&&['payoneer','paypal','crypto'].includes(destination.destination_kind))payoutIdentifier=decryptPayoutIdentifier(destination.payout_identifier_ciphertext);
    else throw new Error('Unsupported payout destination kind');
   }catch{await client.query('ROLLBACK');return reply.code(503).send({error:'Payout destination cannot be decrypted; verify encryption key configuration'});}
   await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_destination_revealed','payout_request',$2,$3::jsonb)",[req.user.id,payout.id,JSON.stringify({beneficiaryType:payout.beneficiary_type,provider:destination.provider,destinationKind:destination.destination_kind,accountLast4:destination.account_last4,reviewedBy:payout.reviewed_by})]);
@@ -1871,7 +1876,7 @@ app.post('/api/v1/admin/payouts/:id/review',{schema:{body:{type:'object',additio
      await client.query('ROLLBACK');return reply.code(409).send({error:'Owner merchant KYC must remain verified at payout approval'});
     }
     const destination=(await client.query("SELECT id,provider,destination_kind,payout_currency,payout_asset,payout_network,ownership_proof_method,ownership_proof_verified_at FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='owner' AND beneficiary_id=$2 AND status='verified' FOR UPDATE",[payout.destination_id,payout.beneficiary_id])).rows[0];
-    const bankOk=destination&&payout.payout_provider===destination.provider&&payout.currency==='IDR'&&destination.destination_kind==='bank'&&destination.payout_currency==='IDR'&&['bank_transfer','payoneer_business'].includes(destination.provider);
+    const bankOk=destination&&payout.payout_provider===destination.provider&&payout.currency==='IDR'&&destination.destination_kind==='bank'&&destination.payout_currency==='IDR'&&destination.provider==='bank_transfer';
     const paypalOk=destination&&payout.payout_provider===destination.provider&&payout.currency==='USD'&&destination.destination_kind==='paypal'&&destination.provider==='paypal_business'&&destination.payout_currency==='USD'&&destination.ownership_proof_method==='manual_paypal_review'&&destination.ownership_proof_verified_at;
     const cryptoRails={usdt_trc20:['USDT','TRC20',6],usdt_bep20:['USDT','BEP20',18],usdc_solana:['USDC','SOLANA',6]};
     const cryptoExpected=destination&&cryptoRails[destination.provider];
@@ -1975,8 +1980,8 @@ app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additio
     if(!destination||destination.status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Owner payout destination is no longer verified'});}
     if(preverifiedCrypto&&(destination.provider!==preverifiedCrypto.provider||destination.payout_identifier_fingerprint!==preverifiedCrypto.destinationFingerprint)){await client.query('ROLLBACK');return reply.code(409).send({error:'Crypto destination changed after on-chain verification; verify a new transaction'});}
     if(payout.currency==='IDR'){
-     if(destination.provider!==payout.payout_provider||destination.destination_kind!=='bank'||destination.payout_currency!=='IDR'||!['bank_transfer','payoneer_business'].includes(destination.provider)){await client.query('ROLLBACK');return reply.code(409).send({error:'Owner bank payout rail is no longer valid'});}
-     if(!req.body.providerReference){await client.query('ROLLBACK');return reply.code(400).send({error:'Payoneer / bank transfer reference is required'});}
+     if(destination.provider!==payout.payout_provider||destination.destination_kind!=='bank'||destination.payout_currency!=='IDR'||destination.provider!=='bank_transfer'){await client.query('ROLLBACK');return reply.code(409).send({error:'Owner bank payout rail is no longer valid'});}
+     if(!req.body.providerReference){await client.query('ROLLBACK');return reply.code(400).send({error:'Bank transfer reference is required'});}
     }else if(payout.currency==='USD'&&destination.destination_kind==='paypal'){
      if(destination.provider!==payout.payout_provider||destination.provider!=='paypal_business'||destination.payout_currency!=='USD'||destination.ownership_proof_method!=='manual_paypal_review'||!destination.ownership_proof_verified_at||payout.payout_asset){await client.query('ROLLBACK');return reply.code(409).send({error:'PayPal destination proof or payout currency is invalid'});}
      if(!preverifiedPaypal||payout.destination_id!==preverifiedPaypal.destinationId||payout.beneficiary_id!==preverifiedPaypal.beneficiaryId||preverifiedPaypal.destinationFingerprint!==destination.payout_identifier_fingerprint||preverifiedPaypal.amountMinor!==String(payout.amount_minor)||preverifiedPaypal.currency!==payout.currency){await client.query('ROLLBACK');return reply.code(409).send({error:'PayPal Payouts API did not verify this exact destination and amount'});}
