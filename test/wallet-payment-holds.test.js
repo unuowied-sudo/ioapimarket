@@ -11,6 +11,7 @@ const reviewMigration=await readFile(new URL('../sql/migrations/051_wallet_payme
 
 test('wallet hold schema is unique per signed provider event and requires documented release evidence',()=>{
  assert.match(holdMigration,/UNIQUE\(provider,external_event_id\)/);
+ assert.ok(holdMigration.includes('ADD COLUMN IF NOT EXISTS related_order_id text'));
  assert.match(holdMigration,/status IN \('active','released'\)/);
  assert.match(holdMigration,/released_at IS NOT NULL AND released_by IS NOT NULL/);
  assert.match(holdMigration,/length\(trim\(COALESCE\(resolution_note,''\)\)\)>=8/);
@@ -37,8 +38,20 @@ test('signed Lemon Squeezy refund/dispute events are store and mode scoped and c
  const intentLockIndex=route.indexOf('FOR UPDATE',lockIndex);
  assert.ok(lockIndex>=0&&intentLockIndex>lockIndex,'wallet advisory lock must precede intent row lock');
  assert.match(route,/INSERT INTO marketplace_wallet_payment_holds/);
+ assert.ok(route.includes('related_order_id'));
  assert.match(route,/ON CONFLICT\(provider,external_event_id\) DO NOTHING/);
  assert.match(route,/timingSafeEqual/);
+});
+
+test('refund/dispute webhooks arriving before order_created remain linked and block later credit',()=>{
+ const start=server.indexOf("app.post('/api/v1/integrations/lemon-squeezy/buyer-webhook'");
+ const end=server.indexOf("app.get('/api/v1/admin/wallet-payment-holds'",start);
+ const route=server.slice(start,end);
+ const orderCreated=route.slice(route.indexOf("const orderId=String(body?.data?.id||'')"));
+ assert.ok(orderCreated.includes('related_order_id=$1'));
+ assert.ok(orderCreated.includes('prior_refund_or_dispute_exception'));
+ assert.ok(orderCreated.includes('lockBuyerWalletForException(client,intent.customer_id'));
+ assert.ok(orderCreated.includes('INSERT INTO marketplace_wallet_payment_holds'));
 });
 
 test('wallet purchases and paid MCP calls use the shared hold lock before balance reads',()=>{
