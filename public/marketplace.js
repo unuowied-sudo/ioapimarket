@@ -67,6 +67,9 @@ async function openDetail(slug){
   $('plan-select').innerHTML=plans.length?plans.map(p=>'<option value="'+escapeHtml(p.id)+'">'+escapeHtml(p.tier.toUpperCase())+' · '+escapeHtml(p.billing_interval==='month'?'Monthly':'Yearly')+' · '+escapeHtml(p.charge_model==='per_skill'?'Per skill':'Per call')+'</option>').join(''):'<option value="">Legacy listing pricing</option>';
   const renderSelectedPlan=()=>{
    const plan=plans.find(p=>p.id===$('plan-select').value);
+   const directPolar=Boolean(plan&&plan.charge_model==='per_skill'&&plan.currency==='USD');
+   $('purchase-method-wrap').classList.toggle('hidden',!directPolar);
+   if(!directPolar)$('purchase-method').value='wallet';
    if(plan){
     $('detail-price').textContent=plan.charge_model==='per_skill'?money(plan.price_minor,plan.currency)+' / '+(plan.billing_interval==='month'?'month':'year'):money(plan.per_call_price_minor,plan.currency)+' / call';
     const quota=Number(plan.included_calls||0).toLocaleString();
@@ -139,7 +142,10 @@ function showTopupInstructions(html,{transactionForm=false}={}){
 }
 async function handleCheckoutReturn(){
  const params=new URLSearchParams(location.search),paypal=params.get('paypal');
- if(paypal==='return'){
+ if(params.get('polar_purchase')==='complete'){
+  history.replaceState({},'',location.pathname);
+  notice('Polar checkout returned. Payment must still pass server-side order verification and settlement review before API access is activated.');
+ }else if(paypal==='return'){
   const intentId=params.get('intent'),orderId=params.get('token');
   history.replaceState({},'',location.pathname);
   if(!intentId||!orderId){notice('PayPal returned without a valid payment reference. Contact support before retrying.');return;}
@@ -262,12 +268,21 @@ $('mcp-key-list').addEventListener('click',async e=>{
 $('buy-api').addEventListener('click',async()=>{
  if(!customerToken){$('auth-panel').scrollIntoView({behavior:'smooth'});notice('Sign in first to purchase or activate an API.');return;}
  if(!currentListing)return;
+ const button=$('buy-api');button.disabled=true;
  try{
   const selectedPlan=currentListing.plans?.find(p=>p.id===$('plan-select').value);
+  if(selectedPlan&&selectedPlan.charge_model==='per_skill'&&selectedPlan.currency==='USD'&&$('purchase-method').value==='polar'){
+   const result=await api('/api/v1/customers/orders/polar-checkout',{method:'POST',body:JSON.stringify({listingId:currentListing.id,planId:selectedPlan.id,idempotencyKey:crypto.randomUUID()})});
+   if(result.reconciliationRequired){notice(result.message||'Polar checkout is awaiting reconciliation. Do not retry with a new key.');return;}
+   if(!result.checkoutUrl)throw new Error('Polar did not return a checkout URL.');
+   const url=new URL(result.checkoutUrl);
+   if(url.protocol!=='https:'||!(url.hostname==='polar.sh'||url.hostname.endsWith('.polar.sh')))throw new Error('Polar returned an untrusted checkout URL.');
+   location.assign(url.toString());return;
+  }
   const result=await api('/api/v1/customers/orders',{method:'POST',body:JSON.stringify({listingId:currentListing.id,...(selectedPlan?{planId:selectedPlan.id}:{}),idempotencyKey:crypto.randomUUID()})});
   notice('Purchase completed. '+result.entitlement.call_limit+' API calls are now available.');
   await loadBuyer();await openDetail(currentListing.slug);
- }catch(error){notice(error.message);}
+ }catch(error){notice(error.message);}finally{button.disabled=false;}
 });
 $('review-form').addEventListener('submit',async e=>{
  e.preventDefault();if(!customerToken||!currentListing)return;
