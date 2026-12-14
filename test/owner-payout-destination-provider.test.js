@@ -51,6 +51,8 @@ test('Owner UI exposes Payoneer Business as a manual payout rail and submits the
   assert.match(ownerJs, /provider:\$\('payout-provider'\)\.value/);
   assert.match(ownerJs, /x\.provider\.replaceAll\('_',' '\)/);
   assert.match(ownerJs,/syncSettlementPayoutMethod/);
+  assert.match(ownerJs,/d\.payoneerReceivingAccountEnabled/);
+  assert.match(server,/Payoneer payout is disabled until receiving-account payer eligibility is confirmed/);
   assert.match(ownerJs,/isPayoneer\?'receiving_account':'bank_transfer'/);
 });
 
@@ -110,7 +112,7 @@ test('Admin cannot verify PayPal or crypto destinations without ownership proof'
 
 
 test('Owner payout UI offers only verified IDR bank rails and safely labels other destination types',()=>{
- assert.match(ownerJs,/function isOwnerPayoutEligible\(x\)/);
+ assert.match(ownerJs,/function isOwnerPayoutEligible\(x,payoneerEnabled\)/);
  assert.match(ownerJs,/x\.destination_kind==='bank'/);
  assert.match(ownerJs,/x\.payout_currency==='IDR'/);
  assert.match(ownerJs,/\['bank_transfer','payoneer_business'\]\.includes\(x\.provider\)/);
