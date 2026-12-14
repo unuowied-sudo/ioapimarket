@@ -25,13 +25,13 @@ test('Payoneer wallet credit requires payer approval evidence, statement referen
  assert.match(route,/payerApprovalReference/);
  assert.match(route,/intent\.expires_at/);
  assert.match(route,/late transfers require separate reconciliation/);
- assert.match(route,/PAYONEER_RECEIVING_ACCOUNT_ENABLED==='true'/);
+ assert.match(route,/PAYONEER_RECEIVING_ACCOUNT_ENABLED!=='true'/);
  assert.match(route,/billing\.payoneer_transfer_confirmed/);
 });
 
 test('Admin portal renders Payoneer manual review controls and only credits after explicit confirmation',()=>{
  assert.match(adminHtml,/id="payoneer-wallet-review-card"/);
- assert.match(adminHtml,/Only Payoneer-approved payers may send/);
+ assert.match(adminHtml,/payer is approved by Payoneer/);
  assert.match(adminUi,/loadPayoneerWalletPaymentQueue/);
  assert.match(adminUi,/data-payoneer-bank-reference/);
  assert.match(adminUi,/data-payoneer-payer-proof/);
