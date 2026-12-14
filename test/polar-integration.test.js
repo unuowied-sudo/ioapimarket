@@ -171,7 +171,8 @@ test('Polar product payload creates a versioned draft monthly/yearly or one-time
  assert.equal(payload.recurring_interval,'month');
  assert.equal(payload.recurring_interval_count,1);
  assert.equal(payload.prices[0].price_amount,1900);
- assert.equal(payload.metadata.iom_catalog_key,catalogInput.catalogKey);\n assert.equal(payload.metadata.iom_catalog_version,1);
+ assert.equal(payload.metadata.iom_catalog_key,catalogInput.catalogKey);
+ assert.equal(payload.metadata.iom_catalog_version,1);
  assert.equal(buildPolarProductPayload({...catalogInput,catalogKey:'skill-pro-yearly-v1',recurringInterval:'year'}).recurring_interval,'year');
  const once=buildPolarProductPayload({...catalogInput,catalogKey:'skill-once-v1',recurringInterval:null});
  assert.equal(Object.hasOwn(once,'recurring_interval'),false);
