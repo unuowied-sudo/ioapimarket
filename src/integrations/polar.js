@@ -313,3 +313,51 @@ export function verifyPolarSubscriptionSnapshot(subscription,{subscriptionId,cus
   &&Number.isFinite(modified)
   &&typeof subscription.cancel_at_period_end==='boolean';
 }
+
+
+function canonicalCatalogJson(value) {
+ if(Array.isArray(value))return '['+value.map(canonicalCatalogJson).join(',')+']';
+ if(value&&typeof value==='object')return '{'+Object.keys(value).sort().map(key=>JSON.stringify(key)+':'+canonicalCatalogJson(value[key])).join(',')+'}';
+ return JSON.stringify(value);
+}
+
+export async function persistPolarCatalogDraft({dbPool,catalog,createdBy=null}) {
+ if(!dbPool||typeof dbPool.connect!=='function')throw new Error('A PostgreSQL pool is required to persist the Polar catalog mapping');
+ if(!catalog||typeof catalog!=='object')throw new Error('Polar catalog draft is required');
+ const {catalogKey,version,tier,chargeModel,recurringInterval=null,recurringIntervalCount=null,priceAmountMinor,productId,priceId,entitlementConfig={},metadata={}}=catalog;
+ if(typeof catalogKey!=='string'||!/^[a-z0-9][a-z0-9._-]{2,79}$/.test(catalogKey))throw new Error('Invalid Polar catalog key');
+ if(!Number.isInteger(version)||version<1)throw new Error('Polar catalog version must be a positive integer');
+ if(!['basic','plus','pro','custom'].includes(tier))throw new Error('Invalid Polar catalog tier');
+ if(!['one_time','subscription'].includes(chargeModel))throw new Error('Invalid Polar catalog charge model');
+ if(chargeModel==='subscription'&&!['month','year'].includes(recurringInterval))throw new Error('Polar subscription catalog requires monthly or yearly recurrence');
+ if(chargeModel==='subscription'&&(!Number.isInteger(recurringIntervalCount)||recurringIntervalCount<1||recurringIntervalCount>999))throw new Error('Invalid Polar recurring interval count');
+ if(chargeModel==='one_time'&&(recurringInterval!==null||recurringIntervalCount!==null))throw new Error('One-time Polar products cannot have a recurring interval');
+ if(!Number.isSafeInteger(priceAmountMinor)||priceAmountMinor<1||priceAmountMinor>999999999)throw new Error('Invalid Polar catalog price amount');
+ if(!UUID_ANY.test(String(productId||''))||!UUID_ANY.test(String(priceId||'')))throw new Error('Polar catalog product and price UUIDs are required');
+ if(createdBy!==null&&!UUID_ANY.test(String(createdBy)))throw new Error('Invalid Polar catalog creator ID');
+ if(!entitlementConfig||typeof entitlementConfig!=='object'||Array.isArray(entitlementConfig)||!metadata||typeof metadata!=='object'||Array.isArray(metadata))throw new Error('Polar catalog entitlement config and metadata must be objects');
+ const client=await dbPool.connect();
+ try {
+  await client.query('BEGIN');
+  await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',['ioapimarket:polar-catalog:'+catalogKey]);
+  const prior=(await client.query('SELECT id,tier,charge_model,recurring_interval,recurring_interval_count,currency,price_amount_minor::text AS price_amount_minor,polar_product_id,polar_price_id,entitlement_config,metadata,status FROM marketplace_polar_catalog_versions WHERE catalog_key=$1 AND version=$2 FOR UPDATE',[catalogKey,version])).rows[0];
+  if(prior){
+   const same=prior.tier===tier&&prior.charge_model===chargeModel&&prior.recurring_interval===recurringInterval&&prior.recurring_interval_count===recurringIntervalCount&&prior.currency==='USD'&&BigInt(prior.price_amount_minor)===BigInt(priceAmountMinor)&&prior.polar_product_id===productId&&prior.polar_price_id===priceId&&canonicalCatalogJson(prior.entitlement_config||{})===canonicalCatalogJson(entitlementConfig)&&canonicalCatalogJson(prior.metadata||{})===canonicalCatalogJson(metadata);
+   if(!same||prior.status!=='draft')throw new Error('Polar catalog key/version already exists with different terms or is no longer a draft');
+   await client.query('COMMIT');
+   return {catalogVersionId:prior.id,catalogKey,version,duplicate:true};
+  }
+  const latest=(await client.query('SELECT COALESCE(MAX(version),0)::int AS version FROM marketplace_polar_catalog_versions WHERE catalog_key=$1',[catalogKey])).rows[0]?.version||0;
+  if(version!==latest+1)throw new Error('Polar catalog versions must be inserted sequentially; reconcile the latest version first');
+  const inserted=await client.query(
+   "INSERT INTO marketplace_polar_catalog_versions(catalog_key,version,tier,charge_model,recurring_interval,recurring_interval_count,currency,price_amount_minor,polar_product_id,polar_price_id,visibility,status,entitlement_config,metadata,created_by) VALUES($1,$2,$3,$4,$5,$6,'USD',$7,$8,$9,'draft','draft',$10::jsonb,$11::jsonb,$12) RETURNING id",
+   [catalogKey,version,tier,chargeModel,recurringInterval,recurringIntervalCount,String(priceAmountMinor),productId,priceId,JSON.stringify(entitlementConfig),JSON.stringify(metadata),createdBy]
+  );
+  if(!inserted.rows[0]?.id)throw new Error('Polar catalog draft could not be persisted');
+  await client.query('COMMIT');
+  return {catalogVersionId:inserted.rows[0].id,catalogKey,version,duplicate:false};
+ }catch(error){
+  try{await client.query('ROLLBACK');}catch{}
+  throw error;
+ }finally{client.release();}
+}
