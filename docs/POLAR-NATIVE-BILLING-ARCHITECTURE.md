@@ -1,0 +1,60 @@
+# Polar Native Billing Architecture
+
+Status: implementation contract for the Polar rail. This document does not activate production billing, create Polar catalog objects, or change the other payment providers.
+
+## Provider boundary
+
+Polar is one independent payment rail in IO API Market. PayPal, USDT TRON (TRC-20), USDT BEP-20, and USDC Solana remain independent parallel rails with their own checkout/verification, webhook or chain confirmation, clearing account, fees, reconciliation, and payout rules. Lemon Squeezy and Payoneer remain optional and gated. No provider may depend on Polar availability.
+
+All providers may feed the shared internal accounting layer, but provider-specific source records and clearing balances must remain isolated. Never treat a Polar balance as a PayPal balance, crypto treasury balance, Seller payable, or Owner payable.
+
+## Use Polar as Polar intends
+
+Polar is the Merchant of Record for transactions that actually pass through Polar. IO API Market remains responsible for delivering the purchased API/skill and enforcing product access. Buyer-facing checkout must use Polar-hosted checkout and Polar catalog products/prices; do not model recurring plans as repeated wallet top-ups or create arbitrary local recurring charges outside Polar.
+
+Use the matching Polar capability for each commercial model:
+
+- One-time API/skill purchase: Polar product with a one-time price and hosted checkout.
+- Basic / Plus / Pro subscriptions: Polar product prices with monthly or yearly recurrence. Preserve the exact Polar product, price, and subscription identifiers locally.
+- Per-call or usage-based pricing: record successful billable usage as immutable events and ingest those events into Polar using the Buyer external customer ID. Do not send failed, rejected, or refunded calls as billable events.
+- Included quota / prepaid credits: use Polar credits and meters where they match the product contract. Keep local authorization checks authoritative for immediate request gating; reconcile local usage and Polar meter state.
+- Overage: only charge over-limit usage where the Buyer explicitly accepted the applicable pricing and the Polar meter/price configuration supports it. Never silently turn a hard quota into a paid overage.
+- Customer self-service: prefer Polar customer state / customer portal capabilities for Polar subscriptions, invoices, and cancellation where available. Mirror verified state locally for API authorization.
+
+Catalog changes must be reviewed and versioned before publishing. Existing subscribers must retain their agreed catalog version unless a deliberate migration is approved.
+
+## Event and entitlement flow
+
+1. Create or resolve the Polar customer using the stable internal Buyer UUID as external customer ID. Do not use email as the external ID.
+2. Create checkout against the intended Polar product/price; store the local intent before calling Polar.
+3. Require a Buyer-scoped idempotency key. A retry must reuse the same local intent and must never create a second checkout while the first outcome is uncertain.
+4. Verify webhook signatures against the exact raw request body, enforce timestamp tolerance, and persist delivery IDs with payload-hash conflict detection.
+5. Treat webhooks as notifications, not sufficient financial proof. Retrieve the authoritative Polar resource when required and match Buyer, product, price, currency, checkout/order, amount, and local intent.
+6. Apply subscription/entitlement changes idempotently from verified lifecycle events. Handle active, past_due, uncanceled, canceled, revoked, refunded, and disputed states explicitly.
+7. Keep unknown or conflicting outcomes in manual review. Never credit a Buyer wallet, Seller payable, or Owner payable merely because a browser returned to a success URL.
+
+## Financial accounting
+
+- Keep Polar provider clearing separate from every other provider clearing account.
+- Record the gross transaction, Polar fees, taxes withheld/remitted by Polar, refunds, disputes, and net supplier settlement as distinct source facts. Do not infer net settlement from the checkout amount.
+- Polar's supplier payouts are requested/initiated through Polar's own payout workflow and are manual; they are not a generic Owner bank withdrawal and must not be modeled as an arbitrary payout destination.
+- Seller earnings and Owner revenue allocations are internal obligations only after the applicable commercial and settlement policy has been verified. Do not confuse Polar's supplier payout to IO API Market with a payout from IO API Market to a Seller.
+- Reconcile Polar's USD settlement statements and payout references before clearing the receivable. Fees must post to a fee-expense account, not be silently deducted from Buyer credit or counted as platform revenue.
+- Refunds and disputes create durable exception records/holds and must prevent further credit or payout until reconciled. A refund/dispute event must never be silently ignored.
+
+## Release gates
+
+Do not enable live billing or production settlement until all are true:
+
+- Polar organization, product catalog, prices, meters, credits, webhook endpoint, and payout account are verified in the Polar dashboard/API.
+- Sandbox checkout and webhook tests pass for one-time, monthly, yearly, usage, refund, and dispute cases.
+- Full migration chain and rollback/forward-recovery procedure are tested.
+- Unit, integration, browser, security, and CI checks pass.
+- Reconciliation proves gross-to-net amounts, fee accounting, refunds, disputes, and manual payout references.
+- Provider isolation tests prove that Polar outages or malformed events do not affect PayPal or any crypto rail.
+
+## Current implementation boundary
+
+The existing Polar foundation covers a custom-price Buyer wallet checkout, signed webhook inbox, authoritative paid-order lookup, Buyer-scoped idempotency, and a gated Owner Polar settlement-account record. Verified orders intentionally remain in manual review. This is a safe foundation, not completion of Polar-native subscriptions, meters, usage ingestion, credits, customer portal, refunds/disputes, or automated ledger allocation.
+
+The next implementation stage must build those native Polar capabilities as separate, testable workstreams. It must not replace or merge the parallel payment rails.
