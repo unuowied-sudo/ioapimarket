@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
-import {buildPolarCheckoutPayload,createPolarCheckout,ensurePolarCustomer,createPolarCustomerPortalSession,buildPolarProductPayload,listPolarProducts,createPolarProduct,withPolarCatalogAdvisoryLock,verifyPolarWebhook,polarWebhookEventIdentity,polarWebhookPayloadHash} from '../src/integrations/polar.js';
+import {buildPolarCheckoutPayload,createPolarCheckout,ensurePolarCustomer,createPolarCustomerPortalSession,buildPolarProductPayload,listPolarProducts,createPolarProduct,withPolarCatalogAdvisoryLock,fetchPolarSubscription,verifyPolarSubscriptionSnapshot,verifyPolarWebhook,polarWebhookEventIdentity,polarWebhookPayloadHash} from '../src/integrations/polar.js';
 
 const intentId='123e4567-e89b-42d3-a456-426614174000';
 const customerId='123e4567-e89b-42d3-a456-426614174001';
@@ -208,4 +208,46 @@ test('Polar catalog advisory lock releases its PostgreSQL connection',async()=>{
  assert.match(calls[0][0],/pg_advisory_lock/);
  assert.match(calls[1][0],/pg_advisory_unlock/);
  assert.deepEqual(calls[2],['release']);
+});
+
+
+const polarSubscriptionCatalog={catalogKey:'skill-basic-monthly-v1',productId:'123e4567-e89b-42d3-a456-426614174099',priceId:'123e4567-e89b-42d3-a456-426614174098',priceAmountMinor:1900,recurringInterval:'month',recurringIntervalCount:1};
+const polarSubscriptionFixture=()=>({
+ id:'123e4567-e89b-42d3-a456-426614174097',
+ customer_id:'123e4567-e89b-42d3-a456-426614174096',
+ customer:{id:'123e4567-e89b-42d3-a456-426614174096',external_id:'123e4567-e89b-42d3-a456-426614174095'},
+ product_id:polarSubscriptionCatalog.productId,
+ product:{id:polarSubscriptionCatalog.productId,metadata:{iom_catalog_key:polarSubscriptionCatalog.catalogKey}},
+ prices:[{id:polarSubscriptionCatalog.priceId,product_id:polarSubscriptionCatalog.productId,amount_type:'fixed',price_amount:1900,price_currency:'usd'}],
+ amount:1900,currency:'usd',recurring_interval:'month',recurring_interval_count:1,status:'active',
+ current_period_start:'2026-12-01T00:00:00.000Z',current_period_end:'2027-01-01T00:00:00.000Z',
+ created_at:'2026-11-20T00:00:00.000Z',modified_at:'2026-12-01T00:00:00.000Z',cancel_at_period_end:false
+});
+
+test('Polar authoritative subscription lookup pins the official API and subscription ID',async()=>{
+ const id='123e4567-e89b-42d3-a456-426614174097';
+ const resource=polarSubscriptionFixture();
+ const found=await fetchPolarSubscription({accessToken:'p'.repeat(32),subscriptionId:id,fetchImpl:async(url,options)=>{
+  assert.equal(url,'https://api.polar.sh/v1/subscriptions/'+id);
+  assert.equal(options.redirect,'error');
+  return {ok:true,json:async()=>resource};
+ }});
+ assert.equal(found.id,id);
+ await assert.rejects(()=>fetchPolarSubscription({accessToken:'p'.repeat(32),subscriptionId:'bad',fetchImpl:async()=>{throw new Error('must not call')}}),/UUID/);
+ await assert.rejects(()=>fetchPolarSubscription({accessToken:'p'.repeat(32),subscriptionId:id,fetchImpl:async()=>({ok:true,json:async()=>({...resource,id:'123e4567-e89b-42d3-a456-426614174001'})})}),/mismatched/);
+});
+
+test('Polar subscription snapshot must match Buyer, customer, product, exact price and period',()=>{
+ const args={subscriptionId:'123e4567-e89b-42d3-a456-426614174097',customerId:'123e4567-e89b-42d3-a456-426614174096',externalBuyerId:'123e4567-e89b-42d3-a456-426614174095',catalog:polarSubscriptionCatalog};
+ assert.equal(verifyPolarSubscriptionSnapshot(polarSubscriptionFixture(),args),true);
+ for(const patch of [
+  {customer:{...polarSubscriptionFixture().customer,external_id:'123e4567-e89b-42d3-a456-426614174001'}},
+  {product_id:'123e4567-e89b-42d3-a456-426614174001'},
+  {prices:[{...polarSubscriptionFixture().prices[0],price_amount:1901}]},
+  {currency:'eur'},
+  {recurring_interval:'year'},
+  {status:'unknown'},
+  {current_period_end:'2026-11-30T00:00:00.000Z'}
+ ]) assert.equal(verifyPolarSubscriptionSnapshot({...polarSubscriptionFixture(),...patch},args),false);
+ assert.equal(verifyPolarSubscriptionSnapshot(polarSubscriptionFixture(),{...args,externalBuyerId:'123e4567-e89b-42d3-a456-426614174001'}),false);
 });
