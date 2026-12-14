@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
-import {buildPolarCheckoutPayload,createPolarCheckout,ensurePolarCustomer,createPolarCustomerPortalSession,buildPolarProductPayload,listPolarProducts,createPolarProduct,withPolarCatalogAdvisoryLock,fetchPolarSubscription,verifyPolarSubscriptionSnapshot,persistPolarCatalogDraft,verifyPolarWebhook,polarWebhookEventIdentity,polarWebhookPayloadHash} from '../src/integrations/polar.js';
+import {buildPolarCheckoutPayload,createPolarCheckout,ensurePolarCustomer,createPolarCustomerPortalSession,buildPolarProductPayload,listPolarProducts,createPolarProduct,withPolarCatalogAdvisoryLock,fetchPolarSubscription,verifyPolarSubscriptionSnapshot,persistPolarCatalogDraft,persistPolarSubscriptionSnapshot,verifyPolarWebhook,polarWebhookEventIdentity,polarWebhookPayloadHash} from '../src/integrations/polar.js';
 
 const intentId='123e4567-e89b-42d3-a456-426614174000';
 const customerId='123e4567-e89b-42d3-a456-426614174001';
@@ -281,4 +281,38 @@ test('Polar catalog draft persistence rejects unsafe recurrence and non-USD assu
  const base={catalogKey:'skill-basic-monthly-v1',version:1,tier:'basic',chargeModel:'subscription',recurringInterval:'week',recurringIntervalCount:1,priceAmountMinor:1900,productId:'123e4567-e89b-42d3-a456-426614174099',priceId:'123e4567-e89b-42d3-a456-426614174098'};
  await assert.rejects(()=>persistPolarCatalogDraft({dbPool,catalog:base}),/monthly or yearly/);
  assert.equal(connected,false);
+});
+
+
+test('Polar subscription lifecycle persists only an authoritative catalog-bound Buyer snapshot',async()=>{
+ const calls=[];
+ const subscription=polarSubscriptionFixture();
+ const catalogRow={catalog_key:polarSubscriptionCatalog.catalogKey,version:1,tier:'basic',charge_model:'subscription',recurring_interval:'month',recurring_interval_count:1,currency:'USD',price_amount_minor:'1900',polar_product_id:polarSubscriptionCatalog.productId,polar_price_id:polarSubscriptionCatalog.priceId,status:'active'};
+ const dbPool={connect:async()=>({query:async(sql,args=[])=>{
+  calls.push([sql,args]);
+  if(['BEGIN','COMMIT','ROLLBACK'].includes(sql)||sql.includes('pg_advisory_xact_lock'))return {rows:[]};
+  if(sql.startsWith('INSERT INTO marketplace_polar_subscription_events'))return {rowCount:1,rows:[{id:'123e4567-e89b-42d3-a456-426614174091'}]};
+  if(sql.startsWith('SELECT catalog_key'))return {rows:[catalogRow]};
+  if(sql.startsWith('SELECT id FROM marketplace_customers'))return {rows:[{id:args[0]}]};
+  if(sql.startsWith('SELECT * FROM marketplace_polar_subscriptions'))return {rows:[]};
+  if(sql.startsWith('SELECT polar_subscription_id'))return {rows:[]};
+  if(sql.startsWith('INSERT INTO marketplace_polar_subscriptions'))return {rowCount:1,rows:[]};
+  if(sql.startsWith('UPDATE marketplace_polar_subscription_events'))return {rowCount:1,rows:[]};
+  throw new Error('Unexpected SQL: '+sql);
+ },release:()=>calls.push(['RELEASE'])})};
+ const result=await persistPolarSubscriptionSnapshot({dbPool,providerEventId:'polar-delivery-001',eventType:'subscription.active',payloadSha256:'a'.repeat(64),subscription});
+ assert.equal(result.processing,'processed');
+ assert.equal(calls.some(([sql])=>String(sql).startsWith('INSERT INTO marketplace_polar_subscriptions')),true);
+ assert.equal(calls.some(([sql])=>/marketplace_ledger|entitlement/i.test(String(sql))),false);
+ assert.equal(calls.at(-1)[0],'RELEASE');
+});
+
+test('Polar subscription lifecycle rejects event ID payload conflicts and leaves unknown catalog events in manual review',async()=>{
+ const subscription=polarSubscriptionFixture();
+ const conflictPool={connect:async()=>({query:async(sql)=>sql==='BEGIN'||sql==='ROLLBACK'?{rows:[]}:sql.startsWith('INSERT INTO marketplace_polar_subscription_events')?{rowCount:0,rows:[]}:sql.startsWith('SELECT id,event_type')?{rows:[{id:'x',event_type:'subscription.active',payload_sha256:'b'.repeat(64),processing_status:'received'}]}:{rows:[]},release:()=>{}})};
+ await assert.rejects(()=>persistPolarSubscriptionSnapshot({dbPool:conflictPool,providerEventId:'polar-delivery-001',eventType:'subscription.active',payloadSha256:'a'.repeat(64),subscription}),/reused with different evidence/);
+ const unknownPool={connect:async()=>({query:async(sql)=>sql==='BEGIN'||sql==='COMMIT'?{rows:[]}:sql.startsWith('INSERT INTO marketplace_polar_subscription_events')?{rowCount:1,rows:[{id:'x'}]}:sql.startsWith('SELECT catalog_key')?{rows:[]}:sql.startsWith('UPDATE marketplace_polar_subscription_events')?{rowCount:1,rows:[]}:({rows:[]}),release:()=>{}})};
+ const result=await persistPolarSubscriptionSnapshot({dbPool:unknownPool,providerEventId:'polar-delivery-002',eventType:'subscription.created',payloadSha256:'c'.repeat(64),subscription});
+ assert.equal(result.processing,'manual_review');
+ assert.equal(result.reason,'catalog_mapping_not_found');
 });
