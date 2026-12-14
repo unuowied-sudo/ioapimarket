@@ -116,7 +116,7 @@ test('Payoneer replaces the former Wise rail and Buyer top-ups require approved 
  assert.match(server,/PAYONEER_RECEIVING_ACCOUNT_ENABLED==='true'/);
  assert.match(marketplaceUi,/method\.id==='payoneer_transfer'/);
  assert.match(marketplaceUi,/Only send if Payoneer has approved your payer account/);
- assert.match(adminUi,/Payoneer payment/item reference \(manual verification\)/);
+ assert.match(adminUi,/Payoneer payment\\/item reference \(manual verification\)/);
  assert.match(adminUi,/Bank transfer reference \(manual verification\)/);
  assert.doesNotMatch(server,/verifyPayoneer|WISE_|wise_business|wise_transfer/i);
  assert.doesNotMatch(server,/integrations\/settlements\/payoneer/);
@@ -132,7 +132,7 @@ test('Payoneer Owner payouts use a registered USD Mass Payout payee and manual c
  const start=server.indexOf("app.post('/api/v1/admin/payouts/:id/settle'");
  const end=server.indexOf("app.post('/api/v1/owner/settlement-accounts'",start);
  const settle=server.slice(start,end);
- assert.match(settle,/Completed Payoneer payment/item reference is required/);
+ assert.match(settle,/Completed Payoneer payment\\/item reference is required/);
  assert.match(settle,/manual_payoneer_payee_review/);
  assert.match(settle,/settlement_evidence_reference/);
  assert.doesNotMatch(settle,/preverifiedPayoneer|verifyPayoneerPayout/);
