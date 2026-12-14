@@ -26,7 +26,7 @@ test('Owner Polar supplier settlement is a separate, gated provider account, not
  assert.ok(ownerRoute.includes("String(req.body.externalAccountReference||'').trim()!==String(process.env.POLAR_PAYOUT_ACCOUNT_ID||'')"));
  assert.match(ownerRoute,/payoutMethod!=='polar_connect'/);
  assert.match(ownerRoute,/settlementCurrency!=='USD'/);
- assert.match(financeRoute,/polarOwnerSettlementEnabled:process\.env\.POLAR_OWNER_SETTLEMENT_ENABLED==='true'&&Boolean\(process\.env\.POLAR_PAYOUT_ACCOUNT_ID\)/);
+ assert.match(financeRoute,/polarOwnerSettlementEnabled:process\.env\.POLAR_OWNER_SETTLEMENT_ENABLED==='true'&&POLAR_UUID_PATTERN\.test\(process\.env\.POLAR_PAYOUT_ACCOUNT_ID\|\|''\)/);
  assert.match(billing,/polar:'00000000-0000-4000-8000-000000000009'/);
 });
 
