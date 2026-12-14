@@ -23,6 +23,12 @@ SET status='reconciliation_hold',execution_claimed_by=NULL,execution_claimed_at=
 WHERE payout_provider='wise_business' AND status IN ('approved','processing');
 
 ALTER TABLE marketplace_payout_destinations
+  DROP CONSTRAINT IF EXISTS marketplace_payout_destinations_destination_kind_check;
+ALTER TABLE marketplace_payout_destinations
+  ADD CONSTRAINT marketplace_payout_destinations_destination_kind_check
+  CHECK(destination_kind IN ('bank','paypal','crypto','payoneer'));
+
+ALTER TABLE marketplace_payout_destinations
   ADD CONSTRAINT marketplace_payout_destinations_provider_check
   CHECK(provider IN ('bank_transfer','payoneer_business','wise_business','paypal_business','usdt_trc20','usdt_bep20','usdc_solana')),
   ADD CONSTRAINT marketplace_payout_destination_rail_integrity_check CHECK (
