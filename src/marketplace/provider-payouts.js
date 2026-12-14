@@ -76,7 +76,7 @@ export async function verifyWiseTransfer({transferId,amountMinor,currency='IDR',
  if(String(recipient.id)!==String(transfer.targetAccount)||recipient.active!==true||recipient.currency!==currency||recipient.country!=='ID'||recipient.legalEntityType!=='BUSINESS')return {verified:false,reason:'recipient_account_inactive_or_mismatched'};
  const wiseAccountNumber=normalizedDigits(recipientField(recipient,'accountNumberField','accountNumber'));
  const wiseBankCode=normalizedName(recipientField(recipient,'bankCodeField','bankCode'));
- const wiseName=normalizedName(recipient.ultimateBeneficiary?.name?.fullName||recipient.name?.fullName||'');
+ const wiseName=normalizedName(recipient.name?.fullName||recipient.ultimateBeneficiary?.name?.fullName||'');
  if(!wiseAccountNumber||wiseAccountNumber!==normalizedDigits(accountNumber)||!wiseBankCode||wiseBankCode!==normalizedName(bankCode)||!wiseName||wiseName!==normalizedName(accountName))return {verified:false,reason:'recipient_bank_details_mismatch'};
  return {verified:true,transferId,recipientAccountId:String(recipient.id),amountMinor,currency,status:transfer.status};
 }
