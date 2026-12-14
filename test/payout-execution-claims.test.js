@@ -28,7 +28,8 @@ test('only the claimed executor can reveal destination and settle payout',()=>{
  assert.match(reveal,/payout\.status!=='processing'/);
  assert.match(reveal,/payout\.execution_claimed_by!==req\.user\.id/);
  assert.match(reveal,/payout\.reviewed_by===req\.user\.id/);
- assert.match(reveal,/\['paypal','crypto','payoneer'\]/);\n assert.match(reveal,/\['owner','developer'\]\.includes\(payout\.beneficiary_type\)/);
+ assert.match(reveal,/\['paypal','crypto','payoneer'\]/);
+ assert.match(reveal,/\['owner','developer'\]\.includes\(payout\.beneficiary_type\)/);
  assert.match(reveal,/Cache-Control','no-store, private/);
  assert.match(settle,/payout\.status!=='processing'/);
  assert.match(settle,/payout\.execution_claimed_by!==req\.user\.id/);
