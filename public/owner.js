@@ -22,6 +22,21 @@ $('login').onclick=async()=>{try{const d=await api('/api/v1/auth/login',{method:
 $('logout').onclick=async()=>{try{await api('/api/v1/auth/logout',{method:'POST',body:'{}'})}catch{}token=null;user=null;$('workspace').classList.add('hidden');$('login-card').classList.remove('hidden');$('logout').classList.add('hidden');$('current-account').classList.add('hidden');$('current-account-email').textContent='';$('session').textContent='Not connected';$('password').value=''};
 $('refresh').onclick=()=>load().catch(e=>notice(e.message));
 $('bank-form').onsubmit=async e=>{e.preventDefault();try{await api('/api/v1/owner/payout-destinations',{method:'POST',body:JSON.stringify({provider:$('payout-provider').value,bankCode:$('bank-code').value,accountName:$('account-name').value,accountNumber:$('account-number').value})});notice('Payout destination submitted for verification.');e.target.reset();await load()}catch(e){notice(e.message)}};
+function syncSettlementForm(){
+ const payoneer=$('provider').value==='payoneer_business';
+ const method=$('payout-method');
+ for(const option of method.options)option.disabled=payoneer?option.value!=='receiving_account':option.value==='receiving_account';
+ if(payoneer)method.value='receiving_account';
+ $('settlement-currency').value=payoneer?'USD':$('settlement-currency').value||'USD';
+ $('settlement-currency').readOnly=payoneer;
+ $('external-reference').required=payoneer;
+ $('account-email').required=payoneer;
+ $('external-reference').placeholder=payoneer?'Payoneer receiving account reference':'External account reference (optional)';
+ $('account-email').placeholder=payoneer?'Verified Payoneer account email':'Account email (optional)';
+}
+$('provider').addEventListener('change',syncSettlementForm);
+$('payout-method').addEventListener('change',syncSettlementForm);
+syncSettlementForm();
 $('settlement-form').onsubmit=async e=>{e.preventDefault();try{await api('/api/v1/owner/settlement-accounts',{method:'POST',body:JSON.stringify({provider:$('provider').value,payoutMethod:$('payout-method').value,accountLabel:$('account-label').value,settlementCurrency:$('settlement-currency').value,externalAccountReference:$('external-reference').value||undefined,accountEmail:$('account-email').value||undefined})});notice('Settlement account registered. Independent verification is still required.');e.target.reset();await load()}catch(e){notice(e.message)}};
 function payoutRetryStorageKey(scope){return 'ioam-payout-retry:'+String(user?.id||'owner')+':'+scope;}
 function payoutKey(payload,scope){
