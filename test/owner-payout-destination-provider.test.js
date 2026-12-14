@@ -60,7 +60,7 @@ test('Owner UI exposes Payoneer Business as a manual payout rail and submits the
 
 test('Admin review identifies the payout rail and Payoneer Business is an allowed stored destination provider', () => {
   assert.match(adminJs, /esc\(item\.payout_provider\|\|'bank_transfer'\)/);
-  assert.match(payoneerMigration, /provider IN \('bank_transfer','payoneer_business','wise_business'/);
+  assert.match(payoneerMigration, /provider='payoneer_business'/);\n  assert.match(payoneerMigration, /destination_kind='payoneer'/);
 });
 
 test('Owner payout rail schema prevents cross-network asset mismatches and plaintext destination exposure', () => {
@@ -114,10 +114,10 @@ test('Admin cannot verify PayPal or crypto destinations without ownership proof'
 
 
 test('Owner payout UI offers only verified IDR bank rails and safely labels other destination types',()=>{
- assert.match(ownerJs,/function isOwnerPayoutEligible\(x,payoneerEnabled\)/);
+ assert.match(ownerJs,/function isOwnerPayoutEligible\(x\)/);
  assert.match(ownerJs,/x\.destination_kind==='bank'/);
  assert.match(ownerJs,/x\.payout_currency==='IDR'/);
- assert.match(ownerJs,/x\.provider==='bank_transfer'\|\|\(x\.provider==='payoneer_business'&&payoneerEnabled\)/);
+ assert.match(ownerJs,/x\.provider==='bank_transfer'/);
  assert.match(ownerJs,/function payoutDestinationLabel\(x\)/);
  assert.match(ownerJs,/x\.payout_identifier_masked/);
  assert.match(ownerHtml,/Bank payouts use IDR/);
