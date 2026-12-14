@@ -37,6 +37,7 @@ import { lockBuyerWalletForException, lockBuyerWalletForSpending } from './marke
 import { normalizeExternalReference } from './marketplace/provider-references.js';
 import { verifyPayPalPayoutBatch } from './marketplace/provider-payouts.js';
 import { getPayoneerMassPayoutConfig } from './integrations/payoneer.js';
+import { createPolarCheckout, verifyPolarWebhook, polarWebhookEventIdentity, polarWebhookPayloadHash } from './integrations/polar.js';
 const OFFICIAL_USDT_BEP20_CONTRACT='0x55d398326f99059ff775485246999027b3197955';
 const OFFICIAL_USDC_SOLANA_MINT='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const SOLANA_ADDRESS_PATTERN=/^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -77,7 +78,7 @@ await app.register(cors, { origin(origin, cb) { if (!origin || origins.includes(
 await app.register(rateLimit, { max: 120, timeWindow: '1 minute' });
 await app.register(fastifyStatic, { root: path.resolve(here, '../public'), prefix: '/' });
 
-const publicApiPaths = new Set(['/api/v1/customers/me','/api/v1/auth/google/buyer/start','/api/v1/auth/google/buyer/callback','/api/v1/auth/google/seller/start','/api/v1/auth/google/seller/callback','/api/v1/auth/login','/api/v1/integrations/telegram/events','/api/v1/integrations/telegram/campaigns/claim','/api/v1/integrations/telegram/campaigns/result','/api/v1/storefront/categories','/api/v1/storefront/apis','/api/v1/storefront/apis/popular','/api/v1/customers/register','/api/v1/customers/login','/api/v1/customers/logout','/api/v1/customers/api-keys','/api/v1/customers/api-keys/revoke','/api/v1/customers/orders','/api/v1/customers/entitlements','/api/v1/customers/wallet','/api/v1/customers/wallet/topups','/api/v1/customers/wallet/payment-methods','/api/v1/customers/wallet/alternative-topups','/api/v1/customers/wallet/alternative-topups/tx','/api/v1/customers/wallet/paypal/capture','/api/v1/integrations/gateway/usage','/api/v1/integrations/settlements/lemon-squeezy/webhook','/api/v1/integrations/lemon-squeezy/buyer-webhook','/mcp/v1']);
+const publicApiPaths = new Set(['/api/v1/customers/me','/api/v1/auth/google/buyer/start','/api/v1/auth/google/buyer/callback','/api/v1/auth/google/seller/start','/api/v1/auth/google/seller/callback','/api/v1/auth/login','/api/v1/integrations/telegram/events','/api/v1/integrations/telegram/campaigns/claim','/api/v1/integrations/telegram/campaigns/result','/api/v1/storefront/categories','/api/v1/storefront/apis','/api/v1/storefront/apis/popular','/api/v1/customers/register','/api/v1/customers/login','/api/v1/customers/logout','/api/v1/customers/api-keys','/api/v1/customers/api-keys/revoke','/api/v1/customers/orders','/api/v1/customers/entitlements','/api/v1/customers/wallet','/api/v1/customers/wallet/topups','/api/v1/customers/wallet/payment-methods','/api/v1/customers/wallet/alternative-topups','/api/v1/customers/wallet/alternative-topups/tx','/api/v1/customers/wallet/paypal/capture','/api/v1/integrations/gateway/usage','/api/v1/integrations/settlements/lemon-squeezy/webhook','/api/v1/integrations/lemon-squeezy/buyer-webhook','/api/v1/integrations/polar/webhook','/mcp/v1']);
 app.decorateRequest('user', null);
 app.addHook('onRequest', async (req,reply)=>{
  if(req.url==='/health'||!req.url.startsWith('/api/')||publicApiPaths.has(req.url.split('?')[0])||(req.method==='POST'&&/^\/api\/v1\/storefront\/apis\/[^/]+\/reviews$/.test(req.url.split('?')[0]))||(req.method==='GET'&&req.url.split('?')[0].startsWith('/api/v1/storefront/')))return;
@@ -361,6 +362,7 @@ app.get('/api/v1/customers/wallet',async(req,reply)=>{
 app.get('/api/v1/customers/wallet/payment-methods',async(req,reply)=>{
  const customer=await getMarketplaceCustomer(req);if(!customer)return reply.code(401).send({error:'Customer authentication required'});
  return {items:[
+  {id:'polar',label:'Polar.sh',currency:'USD',enabled:Boolean(process.env.POLAR_ACCESS_TOKEN&&process.env.POLAR_PRODUCT_ID&&String(process.env.POLAR_WEBHOOK_SECRET||'').startsWith('whsec_')&&/^https:\/\//i.test(publicUrl)),settlement:'webhook_verified'},
   {id:'paypal',label:'PayPal',currency:'USD',enabled:Boolean(process.env.PAYPAL_CLIENT_ID&&process.env.PAYPAL_CLIENT_SECRET&&/^https:\/\//i.test(publicUrl)),settlement:'automatic'},
   ...(process.env.LEMON_SQUEEZY_ENABLED==='true'&&process.env.LEMON_SQUEEZY_API_KEY&&process.env.LEMON_SQUEEZY_STORE_ID&&process.env.LEMON_SQUEEZY_VARIANT_ID&&String(process.env.LEMON_SQUEEZY_WEBHOOK_SECRET||'').length>=16&&/^https:\/\//i.test(process.env.LEMON_SQUEEZY_CHECKOUT_REDIRECT_URL||publicUrl)?[{id:'lemon_squeezy',label:'Lemon Squeezy',currency:'USD',enabled:true,settlement:'webhook_verified'}]:[]),
   {id:'usdt_trc20',label:'USDT (TRC-20)',currency:'USD',network:'TRON',enabled:Boolean(tronAddressHex(process.env.USDT_TRC20_DEPOSIT_ADDRESS)&&/^https:\/\//i.test(process.env.TRON_SOLIDITY_API_URL||'')),settlement:'on_chain'},
@@ -369,16 +371,17 @@ app.get('/api/v1/customers/wallet/payment-methods',async(req,reply)=>{
   {id:'payoneer_transfer',label:'Payoneer (approved payers)',currency:process.env.PAYONEER_RECEIVING_CURRENCY==='IDR'?'IDR':'USD',enabled:process.env.PAYONEER_RECEIVING_ACCOUNT_ENABLED==='true'&&['USD','IDR'].includes(process.env.PAYONEER_RECEIVING_CURRENCY||'USD')&&Boolean(process.env.PAYONEER_RECEIVING_BANK_NAME&&process.env.PAYONEER_RECEIVING_BANK_CODE&&process.env.PAYONEER_RECEIVING_ACCOUNT_NAME&&process.env.PAYONEER_RECEIVING_ACCOUNT_NUMBER),settlement:'manual_bank_review'},
  ]};
 });
-app.post('/api/v1/customers/wallet/alternative-topups',{schema:{body:{type:'object',additionalProperties:false,required:['paymentMethod','amountMinor'],properties:{paymentMethod:{type:'string',enum:['paypal','lemon_squeezy','usdt_trc20','usdt_bep20','usdc_solana','payoneer_transfer']},amountMinor:{type:'integer',minimum:1000,maximum:1000000000}}}}},async(req,reply)=>{
+app.post('/api/v1/customers/wallet/alternative-topups',{schema:{body:{type:'object',additionalProperties:false,required:['paymentMethod','amountMinor'],properties:{paymentMethod:{type:'string',enum:['polar','paypal','lemon_squeezy','usdt_trc20','usdt_bep20','usdc_solana','payoneer_transfer']},amountMinor:{type:'integer',minimum:1000,maximum:1000000000}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  const customer=await getMarketplaceCustomer(req);if(!customer)return reply.code(401).send({error:'Customer authentication required'});
  const method=req.body.paymentMethod,amount=req.body.amountMinor;
- const isPayoneer=method==='payoneer_transfer',payoneerCurrency=process.env.PAYONEER_RECEIVING_CURRENCY||'USD',walletCurrency=isPayoneer?payoneerCurrency:'USD',assetCode=(method==='usdt_trc20'||method==='usdt_bep20')?'USDT':method==='usdc_solana'?'USDC':walletCurrency;
+ const isPolar=method==='polar',isPayoneer=method==='payoneer_transfer',payoneerCurrency=process.env.PAYONEER_RECEIVING_CURRENCY||'USD',walletCurrency=isPayoneer?payoneerCurrency:'USD',assetCode=(method==='usdt_trc20'||method==='usdt_bep20')?'USDT':method==='usdc_solana'?'USDC':walletCurrency;
  if(isPayoneer&&!['USD','IDR'].includes(payoneerCurrency))return reply.code(503).send({error:'Payoneer receiving-account currency must be explicitly configured as USD or IDR'});
  if(isPayoneer&&amount<(walletCurrency==='IDR'?10000:1000))return reply.code(400).send({error:walletCurrency==='IDR'?'Payoneer transfer minimum is IDR 10,000':'Payoneer transfer minimum is USD 10.00'});
  if(!isPayoneer&&amount<1000)return reply.code(400).send({error:'Minimum PayPal or stablecoin top-up is USD 10.00'});
  const now=new Date(),expires=new Date(now.getTime()+(isPayoneer?24*60*60*1000:30*60*1000)),reference='alt-'+randomUUID();
  let config={};
+ if(isPolar&&(!process.env.POLAR_ACCESS_TOKEN||!process.env.POLAR_PRODUCT_ID||!String(process.env.POLAR_WEBHOOK_SECRET||'').startsWith('whsec_')||!/^https:\/\//i.test(publicUrl)))return reply.code(503).send({error:'Polar access token, product, webhook secret and HTTPS app URL must be configured'});
  if(method==='paypal'&&(!process.env.PAYPAL_CLIENT_ID||!process.env.PAYPAL_CLIENT_SECRET))return reply.code(503).send({error:'PayPal is not configured'});
  if(method==='lemon_squeezy'&&(process.env.LEMON_SQUEEZY_ENABLED!=='true'||!process.env.LEMON_SQUEEZY_API_KEY||!process.env.LEMON_SQUEEZY_STORE_ID||!process.env.LEMON_SQUEEZY_VARIANT_ID||String(process.env.LEMON_SQUEEZY_WEBHOOK_SECRET||'').length<16))return reply.code(503).send({error:'Lemon Squeezy API, store, variant and webhook secrets must be configured'});
  if(method==='usdt_trc20'){
@@ -395,7 +398,7 @@ app.post('/api/v1/customers/wallet/alternative-topups',{schema:{body:{type:'obje
  }
  if(isPayoneer&&(process.env.PAYONEER_RECEIVING_ACCOUNT_ENABLED!=='true'||!['USD','IDR'].includes(payoneerCurrency)||!process.env.PAYONEER_RECEIVING_BANK_NAME||!process.env.PAYONEER_RECEIVING_BANK_CODE||!process.env.PAYONEER_RECEIVING_ACCOUNT_NAME||!process.env.PAYONEER_RECEIVING_ACCOUNT_NUMBER))return reply.code(503).send({error:'Payoneer IDR receiving account is not approved and configured for this payer flow'});
  const {rows}=await pool.query("INSERT INTO marketplace_alt_payment_intents(customer_id,payment_method,wallet_currency,amount_minor,asset_code,asset_amount,provider_reference,status,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,payment_method,wallet_currency,amount_minor,asset_code,asset_amount,status,expires_at",
- [customer.id,method,walletCurrency,amount,assetCode,isPayoneer&&walletCurrency==='IDR'?String(amount):(amount/100).toFixed(2),reference,method==='paypal'?'pending':'awaiting_payment',expires]);
+ [customer.id,method,walletCurrency,amount,assetCode,isPayoneer&&walletCurrency==='IDR'?String(amount):(amount/100).toFixed(2),reference,['paypal','polar'].includes(method)?'pending':'awaiting_payment',expires]);
  const intent=rows[0];
  if(method==='lemon_squeezy'){
   try{
@@ -405,6 +408,15 @@ app.post('/api/v1/customers/wallet/alternative-topups',{schema:{body:{type:'obje
    await pool.query("UPDATE marketplace_alt_payment_intents SET provider_reference=$1,checkout_url=$2,updated_at=now() WHERE id=$3",[checkout.checkoutId,checkout.checkoutUrl,intent.id]);
    return reply.code(201).send({...intent,providerReference:checkout.checkoutId,checkoutUrl:checkout.checkoutUrl});
   }catch(error){await pool.query("UPDATE marketplace_alt_payment_intents SET status='failed',updated_at=now() WHERE id=$1",[intent.id]);req.log.warn({err:error},'Lemon Squeezy checkout creation failed');return reply.code(502).send({error:'Could not create Lemon Squeezy checkout'});}
+ }
+ if(method==='polar'){
+  try{
+   const successUrl=publicUrl.replace(/\/$/,'')+'/marketplace?payment=complete';
+   const returnUrl=publicUrl.replace(/\/$/,'')+'/marketplace';
+   const checkout=await createPolarCheckout({accessToken:process.env.POLAR_ACCESS_TOKEN,productId:process.env.POLAR_PRODUCT_ID,amountMinor:amount,intentId:intent.id,customerId:customer.id,email:customer.email,successUrl,returnUrl});
+   await pool.query("UPDATE marketplace_alt_payment_intents SET provider_reference=$1,checkout_url=$2,updated_at=now() WHERE id=$3",[checkout.checkoutId,checkout.checkoutUrl,intent.id]);
+   return reply.code(201).send({...intent,providerReference:checkout.checkoutId,checkoutUrl:checkout.checkoutUrl});
+  }catch(error){await pool.query("UPDATE marketplace_alt_payment_intents SET status='failed',updated_at=now() WHERE id=$1",[intent.id]);req.log.warn({err:error},'Polar checkout creation failed');return reply.code(502).send({error:'Could not create Polar checkout'});}
  }
  if(method==='paypal'){
   try{
@@ -2492,6 +2504,27 @@ app.post('/api/v1/admin/wallet-payment-holds/:id/release',{schema:{params:{type:
   await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.wallet_payment_hold_released','wallet_payment_hold',$2,$3::jsonb)",[req.user.id,hold.id,JSON.stringify({provider:hold.provider,externalEventId:hold.external_event_id,currency:hold.currency,amountMinor:hold.amount_minor,resolutionReference:req.body.resolutionReference.trim(),resolutionNote:req.body.resolutionNote.trim()})]);
   await client.query('COMMIT');return {id:hold.id,status:'released'};
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+});
+app.post('/api/v1/integrations/polar/webhook',{config:{rawBody:true}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const secret=process.env.POLAR_WEBHOOK_SECRET||'';
+ if(typeof req.rawBody!=='string'||!verifyPolarWebhook(req.rawBody,{
+  'webhook-id':req.headers['webhook-id'],
+  'webhook-timestamp':req.headers['webhook-timestamp'],
+  'webhook-signature':req.headers['webhook-signature']
+ },secret))return reply.code(401).send({error:'Invalid Polar webhook signature'});
+ let body;try{body=JSON.parse(req.rawBody);}catch{return reply.code(400).send({error:'Invalid Polar webhook JSON'});}
+ if(!body||typeof body.type!=='string'||body.type.length>100||!body.data||typeof body.data!=='object'||Array.isArray(body.data))return reply.code(400).send({error:'Invalid Polar webhook event'});
+ const eventId=polarWebhookEventIdentity({'webhook-id':req.headers['webhook-id']});
+ if(!eventId)return reply.code(400).send({error:'Invalid Polar webhook delivery ID'});
+ const hash=polarWebhookPayloadHash(req.rawBody);
+ const inserted=await pool.query("INSERT INTO marketplace_provider_webhook_events(provider,external_event_id,event_type,payload_hash,signature_scheme,signature_valid,processing_status,related_order_id) VALUES('polar',$1,$2,$3,'polar_webhooks_hmac_sha256',true,'manual_review',NULL) ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[eventId,body.type,hash]);
+ if(!inserted.rowCount){
+  const prior=(await pool.query("SELECT event_type,payload_hash FROM marketplace_provider_webhook_events WHERE provider='polar' AND external_event_id=$1",[eventId])).rows[0];
+  const incoming=Buffer.from(hash,'hex'),stored=Buffer.from(prior?.payload_hash||'','hex');
+  if(!prior||prior.event_type!==body.type||incoming.length!==stored.length||!timingSafeEqual(incoming,stored))return reply.code(409).send({error:'Polar webhook delivery ID was reused with a different payload'});
+ }
+ return {accepted:true,duplicate:!inserted.rowCount,processing:'manual_review'};
 });
 app.post('/api/v1/integrations/settlements/lemon-squeezy/webhook',{config:{rawBody:true}},async(req,reply)=>{
  const secret=process.env.LEMON_SQUEEZY_WEBHOOK_SECRET||'';
