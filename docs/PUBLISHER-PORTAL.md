@@ -120,7 +120,7 @@ Xendit is not part of the approved IO API Market payment ecosystem and has been 
 
 ## Lemon Squeezy and Payoneer settlement providers
 
-Owner settlement accounts are registered independently from Buyer checkout providers and Seller payouts. Lemon Squeezy is represented as an external merchant payout source (bank transfer or PayPal); Payoneer Business receiving accounts are used for eligible incoming settlements; Owner USD payouts use a separately approved Mass Payout payee ID. Provider credentials are never stored in the database.
+Owner settlement accounts are registered independently from Buyer checkout providers and Seller payouts. Lemon Squeezy is represented as an external merchant payout source (bank transfer or PayPal); Payoneer Business receiving accounts are used for eligible incoming settlements; Owner USD payouts use a separately approved Mass Payout payee ID. Use the IO API Market payout request ID as the per-item `client_reference_id` in the Payoneer payout file; when reconciling, store the completed payment/item reference, not the shared batch ID. Provider credentials are never stored in the database.
 
 ### Important current eligibility limits
 - Lemon Squeezy lists Indonesia for bank payouts and pays to a bank or verified PayPal account. However, its official documentation currently says it is no longer accepting new sign-ups and will shut down on 31 March 2027. Treat this as a legacy/temporary payout source only, not a new platform dependency.
