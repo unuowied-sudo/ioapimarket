@@ -91,10 +91,6 @@ test('PayPal payout refuses malformed batch references and malformed amount valu
  assert.equal(called,false);
 });
 
-import { readFile } from 'node:fs/promises';
-const server=await readFile(new URL('../src/server.js',import.meta.url),'utf8');
-const adminUi=await readFile(new URL('../public/app.js',import.meta.url),'utf8');
-const marketplaceUi=await readFile(new URL('../public/marketplace.js',import.meta.url),'utf8');
 
 test('admin PayPal settlement requires provider API proof for the exact batch, receiver, amount and destination',()=>{
  assert.match(server,/verifyPayPalPayoutBatch\(\{batchId:req\.body\.providerReference,receiver,amountMinor:Number\(snapshot\.amount_minor\),currency:snapshot\.currency\}\)/);
