@@ -18,12 +18,12 @@ test('Owner payout destination API supports bank, PayPal and exact crypto networ
   assert.match(route, /encryptBankAccount\(req\.body\.accountNumber\)/);
   assert.match(route, /bankAccountFingerprint\(req\.body\.accountNumber\)/);
   assert.match(route, /encryptPayoutIdentifier\(value\)/);
-  assert.match(route, /payoutIdentifierFingerprint\(value,\{caseSensitive:provider==='usdt_trc20'\|\|provider==='usdc_solana'\}\)/);
+  assert.match(route, /payoutIdentifierFingerprint\(value,\{caseSensitive:provider==='usdt_trc20'\|\|provider==='usdc_solana'\|\|provider==='payoneer_business'\}\)/);
   assert.match(route, /USDT TRC-20 requires a valid TRON mainnet address/);
   assert.match(route, /USDT BEP-20 requires a valid EVM address/);
   assert.match(route, /USDC Solana requires a valid Solana address/);
   assert.match(route, /PayPal Business payout identifier must be a valid email address/);
-  assert.match(route, /destinationKind=provider==='paypal_business'\?'paypal':'crypto'/);
+  assert.match(route, /destinationKind=provider==='paypal_business'\?'paypal':provider==='payoneer_business'\?'payoneer':'crypto'/);
   assert.match(route, /payout_currency,payout_asset,payout_network,payout_identifier_ciphertext,payout_identifier_fingerprint,payout_identifier_masked/);
   assert.match(route, /Bank account holder name must match verified owner legal name/);
   assert.match(route, /ON CONFLICT DO NOTHING RETURNING id,provider,destination_kind,payout_currency,payout_asset,payout_network,payout_identifier_masked/);
