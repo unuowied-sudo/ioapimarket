@@ -18,7 +18,7 @@
         api('/api/v1/overview'), api('/api/v1/campaigns'), api('/api/v1/marketing/channels'), api('/api/v1/content/drafts'), api('/api/v1/research/communities'), api('/api/v1/analytics/summary')
       ]);
       if (currentUser.role === 'viewer') $('mcp-skills-card').classList.add('hidden');
-      if (currentUser.role === 'admin') { await Promise.all([loadRefundQueue(),loadPayoutQueue(),loadPayoutDestinationQueue(),loadWalletPaymentHolds(),loadOwnerCommissionReconciliation()]); }
+      if (currentUser.role === 'admin') { await Promise.all([loadRefundQueue(),loadPayoutQueue(),loadPayoutDestinationQueue(),loadWalletPaymentQueue(),loadWalletPaymentHolds(),loadOwnerCommissionReconciliation()]); }
       else { const mcpData = await api('/api/v1/mcp/connections'); await loadMcpWorkspace(mcpData.items); }
       $('mcps').textContent = overview.mcpConnections;
       $('drafts').textContent = overview.campaigns.drafts;
@@ -116,6 +116,18 @@
       if ($('payout-beneficiary').value) params.set('beneficiaryType',$('payout-beneficiary').value);
       const result = await api('/api/v1/admin/payouts' + (params.size ? '?' + params.toString() : ''));
       renderPayoutQueue(result.items || []);
+    }
+    async function loadWalletPaymentQueue(){
+      if(currentUser?.role!=='admin')return;
+      const result=await api('/api/v1/admin/wallet-payments');
+      const items=result.items||[];
+      $('wallet-payment-review-items').innerHTML=items.length?items.map(item=>{
+       const active=item.status==='awaiting_payment';
+       const prefix=active?'wallet-bank':'wallet-late';
+       const action=active?'<button data-wallet-payment-confirm="'+esc(item.id)+'">Confirm & credit Buyer</button>':'<button class="secondary" data-wallet-payment-late="'+esc(item.id)+'">Record late evidence (no credit)</button>';
+       const prior=item.late_transfer_reference?'<p class="muted small">Late evidence: '+esc(item.late_transfer_reference)+' · '+esc(item.late_transfer_status||'pending')+' · not credited</p>':'';
+       return '<article class="item"><div class="row"><strong>'+esc(formatLedgerBalance(item.amount_minor,'IDR'))+'</strong>'+statusPill(item.status)+'</div><p class="muted small">'+esc(item.customer_email||item.customer_id)+' · '+esc(item.provider_reference||'')+' · '+esc(item.created_at)+'</p>'+prior+'<label>Exact bank statement reference</label><input maxlength="200" data-'+prefix+'-reference="'+esc(item.id)+'" placeholder="Statement transaction reference"><label>Payoneer approved-payer evidence reference</label><input maxlength="200" data-'+prefix+'-payer="'+esc(item.id)+'" placeholder="Payoneer payer approval / verification record"><label>Independent review note</label><input maxlength="500" data-'+prefix+'-note="'+esc(item.id)+'" placeholder="Statement date, amount, payer and account match">'+action+'</article>';
+      }).join(''):'<p class="muted small">No Payoneer Buyer deposits or late-transfer exceptions.</p>';
     }
     async function loadWalletPaymentHolds(){
       if(currentUser?.role!=='admin')return;
@@ -215,7 +227,7 @@
       if (!['owner','admin'].includes(user.role)) $('mcp-create-card').classList.add('hidden');
       if (!['owner','admin'].includes(user.role)) $('mcp-approvals-card').classList.add('hidden');
       $('refund-review-card').classList.toggle('hidden', user.role !== 'admin');
-      $('payout-review-card').classList.toggle('hidden', user.role !== 'admin');$('payout-destination-review-card').classList.toggle('hidden', user.role !== 'admin');$('wallet-hold-review-card').classList.toggle('hidden',user.role!=='admin');
+      $('payout-review-card').classList.toggle('hidden', user.role !== 'admin');$('payout-destination-review-card').classList.toggle('hidden', user.role !== 'admin');$('wallet-payment-review-card').classList.toggle('hidden',user.role!=='admin');$('wallet-hold-review-card').classList.toggle('hidden',user.role!=='admin');
       if (user.role === 'viewer') $('campaign-form-card').classList.add('hidden');
     }
     $('login').addEventListener('click', async () => {
@@ -269,6 +281,25 @@
     $('mcp-approval-refresh').addEventListener('click',async()=>{try{await loadMcpApprovals();}catch(error){$('message').textContent=error.message;}});
     $('refund-refresh').addEventListener('click',async()=>{try{await loadRefundQueue();}catch(error){$('message').textContent=error.message;}});
     $('payout-refresh').addEventListener('click',async()=>{try{await loadPayoutQueue();}catch(error){$('message').textContent=error.message;}});
+    $('wallet-payment-refresh').addEventListener('click',async()=>{try{await loadWalletPaymentQueue();}catch(error){$('message').textContent=error.message;}});
+    $('wallet-payment-review-items').addEventListener('click',async event=>{
+      const confirmButton=event.target.closest('[data-wallet-payment-confirm]');
+      const lateButton=event.target.closest('[data-wallet-payment-late]');
+      if(!confirmButton&&!lateButton)return;
+      const button=confirmButton||lateButton,isLate=Boolean(lateButton),id=isLate?button.dataset.walletPaymentLate:button.dataset.walletPaymentConfirm;
+      const prefix=isLate?'wallet-late':'wallet-bank',root=$('wallet-payment-review-items');
+      const reference=root.querySelector('[data-'+prefix+'-reference="'+CSS.escape(id)+'"]')?.value.trim()||'';
+      const payer=root.querySelector('[data-'+prefix+'-payer="'+CSS.escape(id)+'"]')?.value.trim()||'';
+      const note=root.querySelector('[data-'+prefix+'-note="'+CSS.escape(id)+'"]')?.value.trim()||'';
+      if(reference.length<3||payer.length<3||note.length<8){$('message').textContent='Bank reference and payer evidence must be 3+ characters; independent note must be 8+ characters.';return;}
+      if(!window.confirm(isLate?'Record this expired Payoneer transfer for manual reconciliation? No wallet credit will be issued.':'Confirm the exact Payoneer bank statement and approved-payer evidence, then credit this Buyer IDR wallet?'))return;
+      button.disabled=true;
+      try{
+       const path='/api/v1/admin/wallet-payments/'+encodeURIComponent(id)+(isLate?'/late-review':'/confirm');
+       await api(path,{method:'POST',body:JSON.stringify({bankStatementReference:reference,payerApprovalReference:payer,note})});
+       await loadWalletPaymentQueue();$('message').textContent=isLate?'Late transfer evidence recorded. No wallet credit was made.':'Payoneer Buyer deposit confirmed and credited.';
+      }catch(error){$('message').textContent=error.message;button.disabled=false;}
+    });
     $('wallet-hold-refresh').addEventListener('click',async()=>{try{await loadWalletPaymentHolds();}catch(error){$('message').textContent=error.message;}});
     $('wallet-hold-review-items').addEventListener('click',async event=>{
       const releaseButton=event.target.closest('[data-wallet-hold-release]');
