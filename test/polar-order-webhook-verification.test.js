@@ -24,7 +24,8 @@ test('Polar order.paid events are checked against the authoritative Orders API b
 test('Polar paid-order verification re-locks and revalidates the intent before persisting the order link',()=>{
  assert.match(paidBranch,/BEGIN/);
  assert.match(paidBranch,/FOR UPDATE/);
- assert.match(paidBranch,/locked\.provider_reference===snapshot\.provider_reference/);
+ assert.match(paidBranch,/\(!locked\.provider_reference\|\|locked\.provider_reference===checkoutId\)/);
+ assert.match(paidBranch,/checkout_id_recovered_from_order:true/);
  assert.match(paidBranch,/locked\.polar_order_id===data\.id/);
  assert.match(paidBranch,/polar_order_verified_at=COALESCE\(polar_order_verified_at,now\(\)\)/);
  assert.match(paidBranch,/related_order_id=\$1/);
