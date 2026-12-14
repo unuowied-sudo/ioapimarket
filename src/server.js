@@ -2038,7 +2038,7 @@ app.post('/api/v1/integrations/lemon-squeezy/buyer-webhook',{config:{rawBody:tru
  if(!verifyLemonSqueezyWebhook(req.rawBody,req.headers['x-signature'],secret))return reply.code(401).send({error:'Invalid Lemon Squeezy webhook signature'});
  let body;try{body=JSON.parse(req.rawBody);}catch{return reply.code(400).send({error:'Invalid webhook JSON'});}
  const eventName=body?.meta?.event_name,headerEvent=String(req.headers['x-event-name']||'');
- if(!eventName||headerEvent!==eventName)return reply.code(400).send({error:'Webhook event header does not match the signed payload'});
+ if(typeof eventName!=='string'||!eventName||eventName.length>100||headerEvent!==eventName)return reply.code(400).send({error:'Webhook event header does not match the signed payload'});
  const hash=providerWebhookPayloadHash(req.rawBody),eventId=settlementEventIdentity('lemon_squeezy',body,null,hash);
  if(!eventId)return reply.code(400).send({error:'Missing Lemon Squeezy event identity'});
  if(eventName!=='order_created'){
