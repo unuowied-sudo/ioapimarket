@@ -49,3 +49,16 @@ test('Polar webhook duplicate IDs with altered content are rejected as conflicts
 test('Polar has a dedicated provider clearing identity, not a shared provider account',()=>{
  assert.match(billing,/polar:'00000000-0000-4000-8000-000000000009'/);
 });
+
+
+test('Polar subscription webhooks fetch authoritative state and persist only verified catalog-bound snapshots',()=>{
+ assert.match(server,/fetchPolarSubscription/);
+ assert.match(server,/persistPolarSubscriptionSnapshot/);
+ assert.match(route,/subscription\.created/);
+ assert.match(route,/subscription\.active/);
+ assert.match(route,/subscription\.past_due/);
+ assert.match(route,/verifyPolarSubscriptionSnapshot/);
+ assert.match(route,/processingStatus/);
+ assert.doesNotMatch(route,/UPDATE marketplace_ledger/);
+ assert.doesNotMatch(route,/grant.*entitlement/i);
+});
