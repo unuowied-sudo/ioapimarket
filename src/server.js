@@ -258,7 +258,7 @@ app.post('/api/v1/customers/orders/polar-checkout',{schema:{body:{type:'object',
  if(!pool)return reply.code(503).send({error:'Database is required'});
  const customer=await getMarketplaceCustomer(req);if(!customer)return reply.code(401).send({error:'Customer authentication required'});
  if(!process.env.POLAR_ACCESS_TOKEN||!POLAR_UUID_PATTERN.test(process.env.POLAR_PRODUCT_ID||'')||!/^(whsec_|polar_whs_)/.test(String(process.env.POLAR_WEBHOOK_SECRET||''))||!/^https:\/\//i.test(process.env.APP_PUBLIC_URL||''))return reply.code(503).send({error:'Polar marketplace checkout is not configured'});
- const publicUrl=new URL(process.env.APP_PUBLIC_URL);
+ let publicUrl;try{publicUrl=new URL(process.env.APP_PUBLIC_URL);}catch{return reply.code(503).send({error:'APP_PUBLIC_URL is invalid'});}
  if(publicUrl.protocol!=='https:'||publicUrl.username||publicUrl.password)return reply.code(503).send({error:'APP_PUBLIC_URL must be a credential-free HTTPS origin'});
  const client=await pool.connect();let intent;
  try{
