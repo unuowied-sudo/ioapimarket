@@ -23,11 +23,11 @@ test('legacy Wise payout destinations are disabled and active approved/processin
 });
 
 test('historical Wise provider identities remain allowed only in database constraints for audit; new routes/UI expose Payoneer only',()=>{
- assert.match(migration,/provider IN \('bank_transfer','payoneer_business','wise_business'/);
+ assert.match(migration,/provider IN \('bank_transfer','wise_business'\)/);\n assert.match(migration,/provider='payoneer_business'/);\n assert.match(migration,/destination_kind='payoneer'/);\n assert.match(migration,/manual_payoneer_payee_review/);
  assert.match(migration,/provider IN \('lemon_squeezy','payoneer_business','wise_business'\)/);
  assert.match(server,/provider:\{type:'string',enum:\['bank_transfer','payoneer_business','paypal_business'/);
  assert.doesNotMatch(server,/wise_business|wise_balance|WISE_/i);
- assert.match(ownerUi,/value="payoneer_business">Payoneer Business/);
+ assert.match(ownerUi,/value="payoneer_business">Payoneer Mass Payout · USD/);
  assert.doesNotMatch(ownerUi,/wise_business|Wise Business/i);
 });
 
