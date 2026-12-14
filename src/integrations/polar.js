@@ -269,3 +269,48 @@ export async function withPolarCatalogAdvisoryLock(pool,catalogKey,work) {
   else client.release();
  }
 }
+
+
+export async function fetchPolarSubscription({accessToken,subscriptionId,apiBaseUrl='https://api.polar.sh',fetchImpl=fetch}) {
+ if(typeof accessToken!=='string'||accessToken.length<20)throw new Error('Polar access token is not configured');
+ if(typeof subscriptionId!=='string'||!UUID_ANY.test(subscriptionId))throw new Error('A valid Polar subscription UUID is required');
+ const origin=polarApiOrigin(apiBaseUrl);
+ const response=await fetchImpl(origin+'/v1/subscriptions/'+encodeURIComponent(subscriptionId),{
+  method:'GET',headers:{authorization:'Bearer '+accessToken,accept:'application/json'},
+  redirect:'error',signal:AbortSignal.timeout(12000)
+ });
+ if(!response.ok){const error=new Error('Polar subscription lookup failed with HTTP '+response.status);error.providerStatus=response.status;throw error;}
+ const subscription=await response.json();
+ if(!subscription||typeof subscription!=='object'||Array.isArray(subscription)||subscription.id!==subscriptionId)throw new Error('Polar returned a mismatched subscription resource');
+ return subscription;
+}
+
+export function verifyPolarSubscriptionSnapshot(subscription,{subscriptionId,customerId,externalBuyerId,catalog}) {
+ const statuses=['incomplete','incomplete_expired','trialing','active','past_due','canceled','unpaid','paused','trial_ended'];
+ if(!subscription||typeof subscription!=='object'||Array.isArray(subscription))return false;
+ if(!UUID_ANY.test(String(subscriptionId||''))||!UUID_ANY.test(String(customerId||''))||!UUID_ANY.test(String(externalBuyerId||'')))return false;
+ if(!catalog||!UUID_ANY.test(String(catalog.productId||''))||!UUID_ANY.test(String(catalog.priceId||''))||!Number.isSafeInteger(catalog.priceAmountMinor)||!['month','year'].includes(catalog.recurringInterval)||!Number.isInteger(catalog.recurringIntervalCount)||catalog.recurringIntervalCount<1)return false;
+ const priceList=Array.isArray(subscription.prices)?subscription.prices:[];
+ const price=priceList.find(item=>item?.id===catalog.priceId);
+ const start=Date.parse(subscription.current_period_start),end=Date.parse(subscription.current_period_end);
+ const modified=Date.parse(subscription.modified_at||subscription.created_at);
+ return subscription.id===subscriptionId
+  &&subscription.customer_id===customerId
+  &&subscription.customer?.id===customerId
+  &&subscription.customer?.external_id===externalBuyerId
+  &&subscription.product_id===catalog.productId
+  &&subscription.product?.id===catalog.productId
+  &&subscription.product?.metadata?.iom_catalog_key===catalog.catalogKey
+  &&price?.product_id===catalog.productId
+  &&price?.amount_type==='fixed'
+  &&price?.price_amount===catalog.priceAmountMinor
+  &&String(price?.price_currency||'').toLowerCase()==='usd'
+  &&Number(subscription.amount)===catalog.priceAmountMinor
+  &&String(subscription.currency||'').toLowerCase()==='usd'
+  &&subscription.recurring_interval===catalog.recurringInterval
+  &&subscription.recurring_interval_count===catalog.recurringIntervalCount
+  &&statuses.includes(subscription.status)
+  &&Number.isFinite(start)&&Number.isFinite(end)&&end>start
+  &&Number.isFinite(modified)
+  &&typeof subscription.cancel_at_period_end==='boolean';
+}
