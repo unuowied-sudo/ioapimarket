@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {fetchPolarOrder,verifyPolarPaidOrder} from '../src/integrations/polar.js';
+import {fetchPolarOrder,fetchPolarProduct,verifyPolarPaidOrder,verifyPolarRecurringProduct} from '../src/integrations/polar.js';
 
 const orderId='123e4567-e89b-42d3-a456-426614174010';
 const intentId='123e4567-e89b-42d3-a456-426614174000';
@@ -44,4 +44,24 @@ test('Polar subscription order verification binds the monthly or annual recurrin
 test('Polar direct subscriptions can use low prices while wallet checkout keeps its higher minimum',()=>{
  assert.equal(verifyPolarPaidOrder({...paidOrder,subtotal_amount:1,subscription:{recurring_interval:'month',recurring_interval_count:1}},{...expected,amountMinor:1,minimumAmountMinor:1,expectedRecurringInterval:'month'}),true);
  assert.equal(verifyPolarPaidOrder({...paidOrder,subtotal_amount:1,subscription:{recurring_interval:'month',recurring_interval_count:1}},{...expected,amountMinor:1,expectedRecurringInterval:'month'}),false);
+});
+
+test('Polar recurring product configuration must be active, custom-priced USD, and match the requested cadence',()=>{
+ const product={id:productId,is_recurring:true,is_archived:false,visibility:'public',recurring_interval:'month',recurring_interval_count:1,prices:[{amount_type:'custom',price_currency:'usd',is_archived:false}]};
+ assert.equal(verifyPolarRecurringProduct(product,{productId,interval:'month'}),true);
+ assert.equal(verifyPolarRecurringProduct(product,{productId,interval:'year'}),false);
+ assert.equal(verifyPolarRecurringProduct({...product,is_archived:true},{productId,interval:'month'}),false);
+ assert.equal(verifyPolarRecurringProduct({...product,prices:[{amount_type:'fixed',price_currency:'usd'}]},{productId,interval:'month'}),false);
+ assert.equal(verifyPolarRecurringProduct({...product,recurring_interval_count:12},{productId,interval:'month'}),false);
+});
+
+test('Polar product lookup uses only the official HTTPS product endpoint and rejects mismatched IDs',async()=>{
+ let called=false;
+ const product={id:productId,is_recurring:true,is_archived:false,visibility:'public',recurring_interval:'month',recurring_interval_count:1,prices:[{amount_type:'custom',price_currency:'usd'}]};
+ const result=await fetchPolarProduct({accessToken:'p'.repeat(32),productId,fetchImpl:async(url,options)=>{
+  called=true;assert.equal(url,'https://api.polar.sh/v1/products/'+productId);assert.equal(options.method,'GET');assert.equal(options.redirect,'error');return {ok:true,json:async()=>product};
+ }});
+ assert.equal(called,true);assert.equal(result.id,productId);
+ await assert.rejects(()=>fetchPolarProduct({accessToken:'p'.repeat(32),productId,apiBaseUrl:'https://evil.example',fetchImpl:async()=>{throw new Error('must not call');}}));
+ await assert.rejects(()=>fetchPolarProduct({accessToken:'p'.repeat(32),productId,fetchImpl:async()=>({ok:true,json:async()=>({...product,id:checkoutId})})}));
 });
