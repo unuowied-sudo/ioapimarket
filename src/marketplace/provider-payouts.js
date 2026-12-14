@@ -4,12 +4,12 @@ function paypalApiBase(env=process.env){
  return env.PAYPAL_ENV==='live'?'https://api-m.paypal.com':'https://api-m.sandbox.paypal.com';
 }
 function paypalAmountMatches(value,amountMinor){
- if(typeof value!=='string'||!/^(0|[1-9][0-9]*)(\\.[0-9]{1,2})?$/.test(value)||!Number.isSafeInteger(amountMinor)||amountMinor<1)return false;
+ if(typeof value!=='string'||!/^(0|[1-9][0-9]*)(\.[0-9]{1,2})?$/.test(value)||!Number.isSafeInteger(amountMinor)||amountMinor<1)return false;
  const [whole,fraction='']=value.split('.');
  return BigInt(whole)*100n+BigInt(fraction.padEnd(2,'0'))===BigInt(amountMinor);
 }
 export async function verifyPayPalPayoutBatch({batchId,receiver,amountMinor,currency='USD',fetchImpl=fetch,env=process.env}){
- if(typeof batchId!=='string'||!/^[A-Z0-9-]{8,64}$/i.test(batchId)||typeof receiver!=='string'||!/^\\S+@\\S+\\.\\S+$/.test(receiver)||currency!=='USD')return {verified:false,reason:'invalid_payout_reference'};
+ if(typeof batchId!=='string'||!/^[A-Z0-9-]{8,64}$/i.test(batchId)||typeof receiver!=='string'||!/^\S+@\S+\.\S+$/.test(receiver)||currency!=='USD')return {verified:false,reason:'invalid_payout_reference'};
  const token=await getPayPalAccessToken({fetchImpl});
  const base=paypalApiBase(env),items=[];
  let totalPages=1;
