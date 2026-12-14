@@ -26,7 +26,7 @@ function syncSettlementForm(){
  const payoneer=$('provider').value==='payoneer_business';
  const method=$('payout-method');
  for(const option of method.options)option.disabled=payoneer?option.value!=='receiving_account':option.value==='receiving_account';
- if(payoneer)method.value='receiving_account';
+ if(payoneer)method.value='receiving_account';else if(method.value==='receiving_account')method.value='bank_transfer';
  $('settlement-currency').value=payoneer?'USD':$('settlement-currency').value||'USD';
  $('settlement-currency').readOnly=payoneer;
  $('external-reference').required=payoneer;
