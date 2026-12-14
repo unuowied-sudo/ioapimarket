@@ -115,7 +115,7 @@ test('Owner payout UI offers only verified IDR bank rails and safely labels othe
  assert.match(ownerJs,/function isOwnerPayoutEligible\(x,payoneerEnabled\)/);
  assert.match(ownerJs,/x\.destination_kind==='bank'/);
  assert.match(ownerJs,/x\.payout_currency==='IDR'/);
- assert.match(ownerJs,/\['bank_transfer','payoneer_business'\]\.includes\(x\.provider\)/);
+ assert.match(ownerJs,/x\.provider==='bank_transfer'\|\|\(x\.provider==='payoneer_business'&&payoneerEnabled\)/);
  assert.match(ownerJs,/function payoutDestinationLabel\(x\)/);
  assert.match(ownerJs,/x\.payout_identifier_masked/);
  assert.match(ownerHtml,/Bank payouts use IDR/);
