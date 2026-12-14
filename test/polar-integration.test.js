@@ -167,7 +167,7 @@ test('Polar catalog rejects unsafe or ambiguous pricing and public auto-publishi
 test('Polar product listing validates pagination and provider product records',async()=>{
  const product={id:'123e4567-e89b-42d3-a456-426614174099',prices:[],metadata:{iom_catalog_key:'existing-v1'}};
  const result=await listPolarProducts({accessToken:'p'.repeat(32),organizationId:'123e4567-e89b-42d3-a456-426614174001',fetchImpl:async(url,options)=>{
-  assert.equal(url,'https://api.polar.sh/v1/products/?page=1&limit=100&sorting=-created_at&organization_id=123e4567-e89b-42d3-a456-426614174001');
+  assert.equal(url,'https://api.polar.sh/v1/products/?page=1&limit=100&organization_id=123e4567-e89b-42d3-a456-426614174001');
   assert.equal(options.redirect,'error');
   return {ok:true,json:async()=>({items:[product],pagination:{total_count:1,max_page:1}})};
  }});
