@@ -1634,6 +1634,96 @@ app.post('/api/v1/publisher/payout-destinations',{schema:{body:{type:'object',ad
  if(!rows[0])return reply.code(409).send({error:'Payout destination already exists or could not be registered'});
  return reply.code(201).send(rows[0]);
 });
+app.post('/api/v1/publisher/payout-destinations/alternative',{schema:{body:{type:'object',additionalProperties:false,required:['provider','payoutIdentifier'],properties:{provider:{type:'string',enum:['paypal_business','usdt_trc20','usdt_bep20','usdc_solana']},payoutIdentifier:{type:'string',minLength:3,maxLength:254}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const profile=(await pool.query("SELECT id,verification_status FROM developer_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
+ if(!profile)return reply.code(409).send({error:'Create a seller profile first'});
+ if(profile.verification_status!=='verified')return reply.code(409).send({error:'Seller identity must be verified before adding a payout destination'});
+ const provider=req.body.provider,value=req.body.payoutIdentifier;
+ if(value.trim()!==value)return reply.code(400).send({error:'Payout identifier must not contain surrounding whitespace'});
+ let kind='paypal',asset=null,network=null,masked='';
+ if(provider==='paypal_business'){
+  if(!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(value))return reply.code(400).send({error:'PayPal payout identifier must be a valid email address'});
+  masked=value.replace(/^([^@]{1,2})[^@]*(@.*)$/,'$1***$2');
+ }else{
+  kind='crypto';
+  if(provider==='usdt_trc20'){
+   if(!/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(value))return reply.code(400).send({error:'USDT TRC-20 requires a valid TRON mainnet address'});
+   asset='USDT';network='TRC20';
+  }else if(provider==='usdt_bep20'){
+   if(!/^0x[0-9a-fA-F]{40}$/.test(value))return reply.code(400).send({error:'USDT BEP-20 requires a valid EVM address'});
+   asset='USDT';network='BEP20';
+  }else if(provider==='usdc_solana'){
+   if(!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(value))return reply.code(400).send({error:'USDC Solana requires a valid Solana address'});
+   asset='USDC';network='SOLANA';
+  }
+  masked=value.slice(0,6)+'…'+value.slice(-4);
+ }
+ let encrypted,fingerprint;
+ try{encrypted=encryptPayoutIdentifier(value);fingerprint=payoutIdentifierFingerprint(value,{caseSensitive:provider==='usdt_trc20'||provider==='usdc_solana'});}catch{return reply.code(400).send({error:'Invalid payout identifier'});}
+ const result=await pool.query("INSERT INTO marketplace_payout_destinations(beneficiary_type,beneficiary_id,provider,destination_kind,payout_currency,payout_asset,payout_network,payout_identifier_ciphertext,payout_identifier_fingerprint,payout_identifier_masked,account_fingerprint,status) VALUES('developer',$1,$2,$3,'USD',$4,$5,$6,$7,$8,$7,'pending') ON CONFLICT DO NOTHING RETURNING id,provider,destination_kind,payout_currency,payout_asset,payout_network,payout_identifier_masked,status,created_at",[profile.id,provider,kind,asset,network,encrypted,fingerprint,masked]);
+ if(!result.rows[0])return reply.code(409).send({error:'Payout destination already exists or could not be registered'});
+ return reply.code(201).send(result.rows[0]);
+});
+app.post('/api/v1/publisher/payout-destinations/:id/ownership-challenge',{config:{rateLimit:{max:10,timeWindow:'15 minutes'}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const profile=(await pool.query("SELECT id,verification_status FROM developer_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
+ if(!profile||profile.verification_status!=='verified')return reply.code(403).send({error:'Verified seller profile required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const destination=(await client.query("SELECT id,provider,payout_network,payout_identifier_ciphertext,status,destination_kind FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='developer' AND beneficiary_id=$2 FOR UPDATE",[req.params.id,profile.id])).rows[0];
+  if(!destination||destination.destination_kind!=='crypto'||destination.status!=='pending'){await client.query('ROLLBACK');return reply.code(404).send({error:'Pending seller crypto payout destination not found'});}
+  const address=decryptPayoutIdentifier(destination.payout_identifier_ciphertext),nonce=randomSecret(32),expiresAt=new Date(Date.now()+10*60*1000).toISOString();
+  const message=['IO API Market seller payout address ownership verification','Seller: '+profile.id,'Destination: '+destination.id,'Provider: '+destination.provider,'Network: '+destination.payout_network,'Address: '+address,'Challenge: '+nonce,'Expires: '+expiresAt].join('\\n');
+  await client.query("UPDATE marketplace_payout_destinations SET ownership_challenge_hash=$1,ownership_challenge_expires_at=$2 WHERE id=$3",[sha256(message),expiresAt,destination.id]);
+  await client.query('COMMIT');reply.header('Cache-Control','no-store, private');return {message,expiresAt,network:destination.payout_network,provider:destination.provider};
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+});
+app.post('/api/v1/publisher/payout-destinations/:id/verify-signature',{config:{rateLimit:{max:10,timeWindow:'15 minutes'}},schema:{body:{type:'object',additionalProperties:false,required:['message','signature'],properties:{message:{type:'string',minLength:40,maxLength:1200},signature:{type:'string',minLength:80,maxLength:300}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const profile=(await pool.query("SELECT id,verification_status FROM developer_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
+ if(!profile||profile.verification_status!=='verified')return reply.code(403).send({error:'Verified seller profile required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const destination=(await client.query("SELECT id,provider,payout_identifier_ciphertext,ownership_challenge_hash,ownership_challenge_expires_at,status,destination_kind FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='developer' AND beneficiary_id=$2 FOR UPDATE",[req.params.id,profile.id])).rows[0];
+  if(!destination||destination.destination_kind!=='crypto'||destination.status!=='pending'||!destination.ownership_challenge_hash||!destination.ownership_challenge_expires_at||new Date(destination.ownership_challenge_expires_at).getTime()<=Date.now()){await client.query('ROLLBACK');return reply.code(409).send({error:'Ownership challenge is missing or expired; generate a new challenge'});}
+  if(!safeEqualText(sha256(req.body.message),destination.ownership_challenge_hash)){await client.query('ROLLBACK');return reply.code(400).send({error:'Signed message does not match the active ownership challenge'});}
+  const address=decryptPayoutIdentifier(destination.payout_identifier_ciphertext);
+  if(!verifyOwnerPayoutWalletSignature({provider:destination.provider,address,message:req.body.message,signature:req.body.signature})){await client.query('ROLLBACK');return reply.code(400).send({error:'Wallet signature does not prove control of this exact payout address'});}
+  await client.query("UPDATE marketplace_payout_destinations SET ownership_proof_method='wallet_signature',ownership_proof_verified_at=now(),ownership_verified_by=NULL,ownership_challenge_hash=NULL,ownership_challenge_expires_at=NULL WHERE id=$1",[destination.id]);
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.seller_payout_wallet_ownership_proved','payout_destination',$2,$3::jsonb)",[req.user.id,destination.id,JSON.stringify({provider:destination.provider,method:'wallet_signature'})]);
+  await client.query('COMMIT');return {id:destination.id,ownershipProof:'verified',destinationStatus:'pending',nextStep:'Independent admin review'};
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+});
+app.post('/api/v1/publisher/payouts/alternative',{schema:{body:{type:'object',additionalProperties:false,required:['destinationId','amountMinor'],properties:{destinationId:{type:'string',format:'uuid'},amountMinor:{type:'integer',minimum:1,maximum:1000000000}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const idempotencyKey=String(req.headers['idempotency-key']||'');
+ if(!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(idempotencyKey))return reply.code(400).send({error:'A valid UUID Idempotency-Key header is required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const profile=(await client.query("SELECT id,verification_status FROM developer_profiles WHERE owner_user_id=$1 FOR UPDATE",[req.user.id])).rows[0];
+  if(!profile||profile.verification_status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Verified seller profile is required'});}
+  const prior=(await client.query("SELECT id,beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,payout_asset,payout_network,payout_amount_units,status,requested_at FROM marketplace_payout_requests WHERE idempotency_key=$1",[idempotencyKey])).rows[0];
+  if(prior){if(prior.beneficiary_type!=='developer'||prior.beneficiary_id!==profile.id||prior.destination_id!==req.body.destinationId||Number(prior.amount_minor)!==req.body.amountMinor||prior.currency!=='USD'){await client.query('ROLLBACK');return reply.code(409).send({error:'Idempotency-Key was already used for a different payout request'});}await client.query('COMMIT');return reply.code(200).send({...prior,replayed:true});}
+  const destination=(await client.query("SELECT id,provider,destination_kind,payout_currency,payout_asset,payout_network,ownership_proof_method,ownership_proof_verified_at,status FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='developer' AND beneficiary_id=$2 FOR UPDATE",[req.body.destinationId,profile.id])).rows[0];
+  if(!destination||destination.status!=='verified'||destination.payout_currency!=='USD'){await client.query('ROLLBACK');return reply.code(409).send({error:'Verified seller PayPal or crypto destination required'});}
+  const cryptoRails={usdt_trc20:{asset:'USDT',network:'TRC20',decimals:6},usdt_bep20:{asset:'USDT',network:'BEP20',decimals:18},usdc_solana:{asset:'USDC',network:'SOLANA',decimals:6}};
+  let asset=null,network=null,units=null;
+  if(destination.destination_kind==='paypal'){if(destination.provider!=='paypal_business'||destination.payout_asset||destination.payout_network||destination.ownership_proof_method!=='manual_paypal_review'||!destination.ownership_proof_verified_at){await client.query('ROLLBACK');return reply.code(409).send({error:'Independently verified PayPal destination required'});}}
+  else if(destination.destination_kind==='crypto'){const rail=cryptoRails[destination.provider];if(!rail||!cryptoPayoutRailConfigReady(destination.provider)||destination.payout_asset!==rail.asset||destination.payout_network!==rail.network||destination.ownership_proof_method!=='wallet_signature'||!destination.ownership_proof_verified_at){await client.query('ROLLBACK');return reply.code(409).send({error:'Verified crypto rail, treasury configuration and wallet ownership proof required'});}asset=rail.asset;network=rail.network;units=amountMinorToTokenUnits(req.body.amountMinor,rail.decimals);}
+  else{await client.query('ROLLBACK');return reply.code(409).send({error:'Unsupported seller payout destination'});}
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('developer-alternative-payout'),hashtext($1))",[profile.id]);
+  const balance=BigInt(await getBillingBalance(client,{type:'seller_payable',ownerRef:profile.id,currency:'USD'}));
+  const pending=(await client.query("SELECT COALESCE(sum(amount_minor),0)::text AS amount FROM marketplace_payout_requests WHERE beneficiary_type='developer' AND beneficiary_id=$1 AND currency='USD' AND status='requested'",[profile.id])).rows[0];
+  const pendingAmount=BigInt(pending?.amount||'0'),available=calculatePayoutRequestAvailability(balance,pendingAmount);
+  if(available<BigInt(req.body.amountMinor)){await client.query('ROLLBACK');return reply.code(409).send({error:'Insufficient unreserved seller USD earnings balance',availableMinor:available.toString(),pendingPayoutMinor:pendingAmount.toString()});}
+  const inserted=await client.query("INSERT INTO marketplace_payout_requests(beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,payout_provider,idempotency_key,payout_asset,payout_network,payout_amount_units) VALUES('developer',$1,$2,$3,'USD',$4,$5,$6,$7,$8) RETURNING id,beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,payout_provider,payout_asset,payout_network,payout_amount_units,status,requested_at",[profile.id,destination.id,req.body.amountMinor,destination.provider,idempotencyKey,asset,network,units]);
+  await client.query('COMMIT');return reply.code(201).send(inserted.rows[0]);
+ }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Payout request key conflict; retry with the same Idempotency-Key'});throw error;}finally{client.release();}
+});
 app.post('/api/v1/publisher/payouts',{schema:{body:{type:'object',additionalProperties:false,required:['destinationId','amountIdr'],properties:{destinationId:{type:'string',format:'uuid'},amountIdr:{type:'integer',minimum:10000,maximum:1000000000}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  const idempotencyKey=String(req.headers['idempotency-key']||'');
