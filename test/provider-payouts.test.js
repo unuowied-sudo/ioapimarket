@@ -192,5 +192,6 @@ test('Wise outgoing_payment_sent is not marked paid; funds remain in clearing pe
  assert.match(settle,/bankCreditConfirmationRequired:true/);
  assert.match(settle,/reservedFundsRetained:true/);
  assert.match(adminUi,/Verify Wise transfer & hold pending bank credit/);
+ assert.match(adminUi,/Provider reference:/);
  assert.match(adminUi,/pending independent bank-credit confirmation/);
 });
