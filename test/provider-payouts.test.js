@@ -95,11 +95,11 @@ test('admin PayPal settlement requires provider API proof for the exact batch, r
  assert.match(server,/preverifiedPaypal\.destinationFingerprint!==destination\.payout_identifier_fingerprint/);
  assert.match(server,/settlementReference=preverifiedPaypal\.transactionId/);
  assert.match(server,/providerBatchReference:preverifiedPaypal\?\.batchId/);
- assert.match(adminUi,/PayPal payout batch ID \(API verified\)/);
+ assert.match(adminUi,/PayPal payout batch ID \(API verification required\)/);
 });
 
 test('Wise payout uses provider API verification while ordinary bank transfers remain manual-evidence flows',()=>{
- assert.match(adminUi,/Wise transfer ID \(API verified\)/);
+ assert.match(adminUi,/Wise transfer ID \(API verification required\)/);
  assert.match(adminUi,/Bank transfer reference \(manual verification\)/);
  assert.match(server,/Independent settlement evidence/);
  assert.match(server,/verifyWiseTransfer\(\{transferId:req\.body\.providerReference/);
