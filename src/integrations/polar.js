@@ -208,12 +208,12 @@ export function buildPolarProductPayload({catalogKey,name,description=null,price
  const entries=Object.entries(metadata);
  if(entries.length>49)throw new Error('Polar product metadata exceeds the safe key limit');
  for(const [key,value] of entries)if(key.length>40||!(typeof value==='string'&&value.length<=500||typeof value==='boolean'||typeof value==='number'&&Number.isFinite(value)))throw new Error('Polar product metadata contains an invalid value');
- return {
+ const payload={
   name:name.trim(),description,visibility,prices:prices.map(price=>validatePolarCatalogPrice(price,{recurring})),
-  recurring_interval:recurring?recurringInterval:null,
-  recurring_interval_count:recurring?recurringIntervalCount:null,
   metadata:{...metadata,iom_catalog_key:catalogKey,iom_catalog_managed:true}
  };
+ if(recurring){payload.recurring_interval=recurringInterval;payload.recurring_interval_count=recurringIntervalCount;}
+ return payload;
 }
 
 export async function listPolarProducts({accessToken,organizationId=null,page=1,limit=100,apiBaseUrl='https://api.polar.sh',fetchImpl=fetch}) {
@@ -248,8 +248,8 @@ export async function createPolarProduct({accessToken,catalog,dbPool,apiBaseUrl=
   const response=await fetchImpl(origin+'/v1/products/',{method:'POST',headers:{authorization:'Bearer '+accessToken,'content-type':'application/json',accept:'application/json'},body:JSON.stringify({...payload,...(catalog.organizationId?{organization_id:catalog.organizationId}:{})}),redirect:'error',signal:AbortSignal.timeout(12000)});
   if(!response.ok){const error=new Error('Polar product creation failed with HTTP '+response.status);error.providerStatus=response.status;throw error;}
   const product=await response.json();
-  if(!product||!UUID_ANY.test(String(product.id||''))||product.metadata?.iom_catalog_key!==catalog.catalogKey||product.visibility!=='draft'||!Array.isArray(product.prices)||product.prices.length!==1||product.prices[0].price_amount!==payload.prices[0].price_amount||String(product.prices[0].price_currency).toLowerCase()!=='usd'||product.recurring_interval!==(catalog.recurringInterval||null))throw new Error('Polar product response does not match the requested immutable catalog version');
-  return {productId:product.id,catalogKey:catalog.catalogKey,name:product.name,visibility:product.visibility,recurringInterval:product.recurring_interval,prices:product.prices};
+  if(!product||!UUID_ANY.test(String(product.id||''))||product.metadata?.iom_catalog_key!==catalog.catalogKey||product.visibility!=='draft'||!Array.isArray(product.prices)||product.prices.length!==1||!UUID_ANY.test(String(product.prices[0]?.id||''))||product.prices[0].amount_type!=='fixed'||product.prices[0].price_amount!==payload.prices[0].price_amount||String(product.prices[0].price_currency).toLowerCase()!=='usd'||(product.recurring_interval??null)!==(catalog.recurringInterval||null))throw new Error('Polar product response does not match the requested immutable catalog version');
+  return {productId:product.id,priceId:product.prices[0].id,catalogKey:catalog.catalogKey,name:product.name,visibility:product.visibility,recurringInterval:product.recurring_interval??null,prices:product.prices};
  });
 }
 
