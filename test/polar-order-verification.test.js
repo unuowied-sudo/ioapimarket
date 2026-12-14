@@ -1,0 +1,34 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {fetchPolarOrder,verifyPolarPaidOrder} from '../src/integrations/polar.js';
+
+const orderId='123e4567-e89b-42d3-a456-426614174010';
+const intentId='123e4567-e89b-42d3-a456-426614174000';
+const customerId='123e4567-e89b-42d3-a456-426614174001';
+const productId='123e4567-e89b-42d3-a456-426614174002';
+const checkoutId='123e4567-e89b-42d3-a456-426614174003';
+const expected={orderId,intentId,customerId,productId,checkoutId,amountMinor:2500};
+const paidOrder={id:orderId,status:'paid',paid:true,currency:'usd',subtotal_amount:2500,total_amount:2700,product_id:productId,checkout_id:checkoutId,metadata:{iom_payment_provider:'polar',iom_payment_intent_id:intentId},customer:{external_id:customerId}};
+
+test('Polar order lookup calls only the official HTTPS API with a bearer token and rejects redirects',async()=>{
+ let called=false;
+ const order=await fetchPolarOrder({accessToken:'p'.repeat(32),orderId,fetchImpl:async(url,options)=>{
+  called=true;assert.equal(url,'https://api.polar.sh/v1/orders/'+orderId);assert.equal(options.method,'GET');assert.equal(options.redirect,'error');assert.equal(options.headers.authorization,'Bearer '+'p'.repeat(32));
+  return {ok:true,json:async()=>paidOrder};
+ }});
+ assert.equal(called,true);assert.equal(order.id,orderId);
+ await assert.rejects(()=>fetchPolarOrder({accessToken:'p'.repeat(32),orderId,apiBaseUrl:'https://evil.example',fetchImpl:async()=>{throw new Error('must not call');}}));
+ await assert.rejects(()=>fetchPolarOrder({accessToken:'p'.repeat(32),orderId:'bad',fetchImpl:async()=>{throw new Error('must not call');}}));
+ await assert.rejects(()=>fetchPolarOrder({accessToken:'p'.repeat(32),orderId,fetchImpl:async()=>({ok:true,json:async()=>({...paidOrder,id:checkoutId})})}));
+});
+
+test('Polar paid-order verification binds paid status, exact base amount, product, checkout, Buyer and internal intent',()=>{
+ assert.equal(verifyPolarPaidOrder(paidOrder,expected),true);
+ for(const patch of [
+  {status:'pending'},{paid:false},{currency:'eur'},{subtotal_amount:2499},{product_id:'other'},
+  {checkout_id:'other'},{metadata:{iom_payment_provider:'paypal',iom_payment_intent_id:intentId}},
+  {metadata:{iom_payment_provider:'polar',iom_payment_intent_id:'other'}},
+  {customer:{external_id:'other'}},{total_amount:2500}
+ ])assert.equal(verifyPolarPaidOrder({...paidOrder,...patch},expected),false);
+ assert.equal(verifyPolarPaidOrder(paidOrder,{...expected,amountMinor:0}),false);
+});
