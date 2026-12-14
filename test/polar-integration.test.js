@@ -20,6 +20,12 @@ test('Polar checkout payload binds exact amount, product, buyer, and internal in
  assert.match(payload.success_url,/checkout_id=\{CHECKOUT_ID\}/);
 });
 
+test('Polar recurring subscriptions can use low prices without changing the wallet top-up minimum',()=>{
+ const low=buildPolarCheckoutPayload({...input,amountMinor:1,minimumAmountMinor:1});
+ assert.equal(low.amount,1);
+ assert.throws(()=>buildPolarCheckoutPayload({...input,amountMinor:1}));
+});
+
 test('Polar checkout rejects malformed IDs, amounts, email, and unsafe redirects',()=>{
  for(const patch of [{productId:'x'},{intentId:'not-uuid'},{customerId:'x'},{amountMinor:999},{amountMinor:100000000},{amountMinor:1000000000},{email:'bad'},{successUrl:'javascript:alert(1)'},{returnUrl:'https://x.example/#frag'}])
   assert.throws(()=>buildPolarCheckoutPayload({...input,...patch}));
