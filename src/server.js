@@ -2024,6 +2024,14 @@ app.get('/api/v1/owner/settlement-accounts',async(req,reply)=>{
  const settlements=(await pool.query("SELECT id,settlement_account_id,provider,external_payout_reference,gross_amount_minor,fee_amount_minor,net_amount_minor,currency,status,expected_arrival_at,settled_at,bank_statement_reference,evidence_reference,created_at FROM marketplace_owner_settlement_records WHERE owner_user_id=$1 ORDER BY created_at DESC LIMIT 100",[req.user.id])).rows;
  return {accounts,settlements};
 });
+app.get('/api/v1/admin/settlement-accounts',async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Admin role required'});
+ const status=String(req.query.status||'pending');
+ const where=status==='all'?'':'WHERE a.eligibility_status IN (\'pending\',\'disabled\') OR a.verification_status IN (\'pending\',\'rejected\')';
+ const {rows}=await pool.query("SELECT a.id,a.owner_user_id,p.legal_name,p.company_name,a.provider,a.payout_method,a.settlement_currency,a.account_label,a.external_account_reference,a.account_email,a.eligibility_status,a.verification_status,a.review_note,a.created_at FROM marketplace_owner_settlement_accounts a LEFT JOIN marketplace_owner_profiles p ON p.owner_user_id=a.owner_user_id "+where+" ORDER BY a.created_at ASC LIMIT 200");
+ return {items:rows,payoneerReceivingAccountEnabled:process.env.PAYONEER_RECEIVING_ACCOUNT_ENABLED==='true'};
+});
 app.post('/api/v1/admin/settlement-accounts/:id/review',{schema:{body:{type:'object',additionalProperties:false,required:['eligibilityStatus','verificationStatus'],properties:{eligibilityStatus:{type:'string',enum:['eligible','ineligible','disabled']},verificationStatus:{type:'string',enum:['verified','rejected']},note:{type:'string',maxLength:500}}}}},async(req,reply)=>{
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
  if(req.body.eligibilityStatus==='eligible'&&req.body.verificationStatus!=='verified')return reply.code(400).send({error:'Eligible accounts must be independently verified'});
