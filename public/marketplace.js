@@ -122,14 +122,14 @@ function updateWalletTopupHint(){
  const amount=$('wallet-topup-amount'),hint=$('wallet-topup-hint');
  if(!method){hint.textContent='No payment method is currently configured.';$('wallet-topup-submit').disabled=true;return;}
  const idr=method.currency==='IDR';amount.min=idr?'10000':'10';amount.step=idr?'1':'0.01';amount.placeholder=idr?'10000':'10.00';
- hint.textContent=(idr?'Minimum IDR 10,000. ':'Minimum USD 10.00. ')+(method.network?'Network: '+method.network+'. ':'')+(method.id==='payoneer_transfer'?'Only Payoneer-approved payers may use this receiving account; wallet credit requires independent payer and bank-statement review.':method.id==='lemon_squeezy'?'Wallet credit waits for the signed Lemon Squeezy webhook.':method.id==='paypal'?'You will approve payment on PayPal and return here for capture.':method.id.startsWith('usdt_')||method.id==='usdc_solana'?'Send the exact network and token amount shown; transaction verification is required.':'');
+ hint.textContent=(idr?'Minimum IDR 10,000. ':'Minimum USD 10.00. ')+(method.network?'Network: '+method.network+'. ':'')+(method.id==='payoneer_transfer'?'Only Payoneer-approved payers may use this receiving account; wallet credit requires independent payer and bank-statement review.':method.id==='polar'?'Polar checkout is hosted by Polar; wallet credit remains pending until the signed order is verified and reconciled.':method.id==='lemon_squeezy'?'Wallet credit waits for the signed Lemon Squeezy webhook.':method.id==='paypal'?'You will approve payment on PayPal and return here for capture.':method.id.startsWith('usdt_')||method.id==='usdc_solana'?'Send the exact network and token amount shown; transaction verification is required.':'');
  $('wallet-topup-submit').disabled=!method.enabled;
 }
 function renderWalletTopups(items){
  walletTopups=items;
  $('wallet-topups-list').innerHTML=items.length?items.map(item=>{
   const active=['pending','awaiting_payment'].includes(item.status)&&(!item.expires_at||new Date(item.expires_at)>new Date());
-  const resume=active&&['paypal','lemon_squeezy'].includes(item.payment_method)&&item.checkout_url?'<button type="button" class="secondary" data-resume-checkout="'+escapeHtml(item.id)+'">Continue checkout</button>':active&&['usdt_trc20','usdt_bep20','usdc_solana'].includes(item.payment_method)&&item.deposit_address?'<button type="button" class="secondary" data-resume-topup="'+escapeHtml(item.id)+'">Resume payment</button>':'';
+  const resume=active&&['polar','paypal','lemon_squeezy'].includes(item.payment_method)&&item.checkout_url?'<button type="button" class="secondary" data-resume-checkout="'+escapeHtml(item.id)+'">Continue checkout</button>':active&&['usdt_trc20','usdt_bep20','usdc_solana'].includes(item.payment_method)&&item.deposit_address?'<button type="button" class="secondary" data-resume-topup="'+escapeHtml(item.id)+'">Resume payment</button>':'';
   return '<div class="review row"><div><strong>'+escapeHtml(item.payment_method||item.provider||'Wallet funding')+'</strong><div class="muted small">'+new Date(item.created_at).toLocaleString()+' · '+escapeHtml(item.status)+(item.network?' · '+escapeHtml(item.network):'')+'</div></div><div class="row"><strong>'+money(item.amount_minor,item.currency)+'</strong>'+resume+'</div></div>';
  }).join(''):'<div class="muted small">No wallet funding yet.</div>';
 }
