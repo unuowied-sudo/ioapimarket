@@ -21,13 +21,13 @@ test('Polar checkout payload binds exact amount, product, buyer, and internal in
 });
 
 test('Polar checkout rejects malformed IDs, amounts, email, and unsafe redirects',()=>{
- for(const patch of [{productId:'x'},{intentId:'not-uuid'},{customerId:'x'},{amountMinor:999},{amountMinor:1000000001},{email:'bad'},{successUrl:'javascript:alert(1)'},{returnUrl:'https://x.example/#frag'}])
+ for(const patch of [{productId:'x'},{intentId:'not-uuid'},{customerId:'x'},{amountMinor:999},{amountMinor:100000000},{amountMinor:1000000000},{email:'bad'},{successUrl:'javascript:alert(1)'},{returnUrl:'https://x.example/#frag'}])
   assert.throws(()=>buildPolarCheckoutPayload({...input,...patch}));
 });
 
 test('Polar checkout API accepts only verified official Polar checkout URLs and matching amounts',async()=>{
  const fake=async(url,options)=>{
-  assert.equal(url,'https://api.polar.sh/v1/checkouts/');
+  assert.equal(url,'https://api.polar.sh/v1/checkouts');
   const payload=JSON.parse(options.body);
   assert.equal(payload.amount,2500);
   return {ok:true,json:async()=>({id:'123e4567-e89b-42d3-a456-426614174003',url:'https://buy.polar.sh/checkout/abc',status:'open',currency:'usd',amount:2500,product_id:productId})};
