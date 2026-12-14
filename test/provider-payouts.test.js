@@ -107,7 +107,7 @@ test('Payoneer replaces the former Wise rail and remains explicitly manual-revie
  assert.match(server,/bankStatementReference:bankReference/);
  assert.match(server,/billing\.payoneer_transfer_confirmed/);
  assert.match(server,/provider IN \('bank_transfer','payoneer_business'\)/);
- assert.match(server,/provider==='payoneer_business'/);
+ assert.match(server,/destination_kind==='payoneer'/);\n assert.match(server,/manual_payoneer_payee_review/);
  assert.match(server,/payoutMethod:\{type:'string',enum:\['bank_transfer','paypal','receiving_account'\]\}/);
  assert.doesNotMatch(server,/verifyPayoneer|WISE_|wise_business|wise_transfer/i);
  assert.doesNotMatch(server,/integrations\/settlements\/payoneer/);
@@ -123,5 +123,5 @@ test('Payoneer Owner payout requires a transfer reference and manual evidence; n
  assert.match(settle,/Payoneer \/ bank transfer reference is required/);
  assert.match(settle,/settlement_evidence_reference/);
  assert.doesNotMatch(settle,/preverifiedPayoneer|verifyPayoneerPayout/);
- assert.match(adminUi,/Confirm the Payoneer transfer after checking the provider dashboard and bank evidence/);
+ assert.match(adminUi,/Confirm the Payoneer Mass Payout is completed in the Payoneer Console/);
 });
