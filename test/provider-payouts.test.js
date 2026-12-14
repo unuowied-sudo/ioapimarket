@@ -180,3 +180,17 @@ test('Wise payout rejects a transfer or recipient from another Wise business pro
  const result=await verifyWiseTransfer({transferId:'12345',amountMinor:250000,bankCode:'BCA',accountName:'PT EXAMPLE INDONESIA',accountNumber:'1234567890',fetchImpl,env:wiseEnv});
  assert.deepEqual(result,{verified:false,reason:'transfer_business_profile_mismatch'});
 });
+
+test('Wise outgoing_payment_sent is not marked paid; funds remain in clearing pending independent bank-credit confirmation',()=>{
+ const settleStart=server.indexOf("app.post('/api/v1/admin/payouts/:id/settle'");
+ const settleEnd=server.indexOf("\\n});",settleStart);
+ const settle=server.slice(settleStart,settleEnd);
+ const holdIndex=settle.indexOf("billing.wise_payout_sent_pending_delivery");
+ const clearingIndex=settle.indexOf("const clearingId=await ensureBillingAccount");
+ assert.ok(holdIndex>0&&holdIndex<clearingIndex);
+ assert.match(settle,/status='reconciliation_hold',provider_reference=\\$1/);
+ assert.match(settle,/bankCreditConfirmationRequired:true/);
+ assert.match(settle,/reservedFundsRetained:true/);
+ assert.match(adminUi,/Verify Wise transfer & hold pending bank credit/);
+ assert.match(adminUi,/pending independent bank-credit confirmation/);
+});
