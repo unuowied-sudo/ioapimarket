@@ -88,7 +88,8 @@ Required configuration should be separated for sandbox and production. Current i
 - `POLAR_ACCESS_TOKEN`
 - `POLAR_WEBHOOK_SECRET`
 - `POLAR_ENV` (sandbox / production)
-- `POLAR_PRODUCT_ID` (a custom-price product UUID used for Buyer wallet funding and the current direct USD subscription checkout path)
+- `POLAR_PRODUCT_ID` (the custom-price product UUID for Buyer wallet funding)
+- `POLAR_MONTHLY_PRODUCT_ID` and `POLAR_ANNUAL_PRODUCT_ID` (separate recurring custom-price product UUIDs; each must be configured with the matching one-month or one-year Polar recurring interval. Direct subscription checkout fails closed unless both are valid, and the authoritative order's subscription interval is checked against the selected plan)
 - `POLAR_OWNER_SETTLEMENT_ENABLED` (default off; manual Owner supplier settlement registration gate)
 - `POLAR_PAYOUT_ACCOUNT_ID` (the exact configured Polar payout account UUID; never accepted from the browser as authoritative)
 - `APP_PUBLIC_URL` for success / cancel redirects
@@ -116,7 +117,7 @@ The Owner finance screen can register a separate `polar` / `polar_connect` settl
 1. Confirm Polar account eligibility, business onboarding, and merchant-of-record approval for IO API Market's exact product category and legal entity.
 2. Confirm supported payout destination / country / currency for the actual Polar account. Do not infer Indonesia eligibility from Polar's general global-market claims.
 3. Confirm the current webhook signature implementation and subscribe to the documented `order.paid`, `order.updated`, `order.refunded`, and relevant `refund.*` / dispute events using Polar's official documentation / SDK. `order.paid` is now used for authoritative order lookup, but refunds/disputes are not yet auto-reconciled.
-4. Confirm the exact product and price catalog for one-time API purchases, Basic / Plus / Pro plans, monthly / annual subscriptions, usage overages, and prepaid credits. The current direct Polar checkout path is deliberately limited to paid USD monthly/annual per-skill subscriptions; per-call usage and other pricing modes are not converted to Polar recurring checkout. The Buyer wallet top-up product must be configured as a Polar custom-price product; Polar ignores the checkout amount override for fixed/free prices and caps custom checkout amount at 99,999,999 cents. The integration enforces this API ceiling and validates the returned checkout amount, currency and product before returning a checkout URL.
+4. Confirm the exact product and price catalog for one-time API purchases, Basic / Plus / Pro plans, monthly / annual subscriptions, usage overages, and prepaid credits. The current direct Polar checkout path is deliberately limited to paid USD monthly/annual per-skill subscriptions; it requires separate monthly and annual recurring Polar custom-price products, and verifies the returned order's recurring interval against the selected plan. Per-call usage and other pricing modes are not converted to Polar recurring checkout. The Buyer wallet top-up product must be configured as a Polar custom-price product; Polar ignores the checkout amount override for fixed/free prices and caps custom checkout amount at 99,999,999 cents. The integration enforces this API ceiling and validates the returned checkout amount, currency and product before returning a checkout URL.
 5. Confirm how marketplace seller allocation and refunds / chargebacks are handled contractually and operationally under the single Polar supplier account.
 6. Confirm whether any Polar native payout can be directed to a destination other than the supported connected payout account. Until proven, keep Polar settlement separate from platform alternative payout rails.
 
