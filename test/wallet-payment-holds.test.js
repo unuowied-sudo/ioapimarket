@@ -35,7 +35,7 @@ test('wallet purchases and paid MCP calls check active holds under the same cust
  const purchaseStart=server.indexOf("app.post('/api/v1/customers/orders'");
  const purchaseEnd=server.indexOf("app.post('/api/v1/customers/api-keys'",purchaseStart);
  const purchase=server.slice(purchaseStart,purchaseEnd);
- const purchaseLock=purchase.indexOf("pg_advisory_xact_lock(hashtext($1),hashtext($2))",[customer.id,pricing.currency]);
+ const purchaseLock=purchase.indexOf('pg_advisory_xact_lock(hashtext($1),hashtext($2))',[customer.id,pricing.currency]');
  const purchaseHold=purchase.indexOf("FROM marketplace_wallet_payment_holds");
  const purchaseBalance=purchase.indexOf("getBillingBalance");
  assert.ok(purchaseLock>=0&&purchaseHold>purchaseLock&&purchaseBalance>purchaseHold);
