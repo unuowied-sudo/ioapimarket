@@ -396,7 +396,7 @@ export async function persistPolarSubscriptionSnapshot({dbPool,providerEventId,e
    }
   }
   const catalog=(await client.query(
-   "SELECT catalog_key,version,tier,charge_model,recurring_interval,recurring_interval_count,currency,price_amount_minor::text AS price_amount_minor,polar_product_id,polar_price_id,status FROM marketplace_polar_catalog_versions WHERE catalog_key=$1 AND polar_product_id=$2 AND polar_price_id=$3 AND charge_model='subscription' AND status IN ('active','retired','blocked')",
+   "SELECT catalog_key,version,tier,charge_model,recurring_interval,recurring_interval_count,currency,price_amount_minor::text AS price_amount_minor,polar_product_id,polar_price_id,status,retired_at FROM marketplace_polar_catalog_versions WHERE catalog_key=$1 AND polar_product_id=$2 AND polar_price_id=$3 AND charge_model='subscription' AND status IN ('active','retired','blocked')",
    [catalogKey,subscription.product_id,polarPriceId]
   )).rows[0];
   const manualReview=async code=>{
@@ -415,6 +415,8 @@ export async function persistPolarSubscriptionSnapshot({dbPool,providerEventId,e
   const periodEnd=new Date(subscription.current_period_end).toISOString();
   const providerCreatedAt=new Date(createdAt).toISOString();
   const providerModifiedAt=new Date(modifiedAt).toISOString();
+  if(!existing&&catalog.status==='blocked')return await manualReview('blocked_catalog_new_subscription');
+  if(!existing&&catalog.status==='retired'&&catalog.retired_at&&createdAt>=Date.parse(catalog.retired_at))return await manualReview('retired_catalog_new_subscription');
   if(existing){
    const identityMatches=String(existing.customer_id)===externalBuyerId&&existing.catalog_key===catalog.catalog_key&&existing.catalog_version===catalog.version&&existing.polar_customer_id===subscription.customer_id&&existing.polar_product_id===catalog.polar_product_id&&existing.polar_price_id===catalog.polar_price_id;
    if(!identityMatches)return await manualReview('subscription_identity_conflict');
