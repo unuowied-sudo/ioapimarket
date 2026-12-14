@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS marketplace_polar_purchase_intents (
  idempotency_key text NOT NULL,
  request_hash text NOT NULL CHECK(request_hash ~ '^[0-9a-f]{64}$'),
  pricing_snapshot jsonb NOT NULL CHECK(jsonb_typeof(pricing_snapshot)='object'),
- amount_minor bigint NOT NULL CHECK(amount_minor BETWEEN 1000 AND 99999999),
+ amount_minor bigint NOT NULL CHECK(amount_minor BETWEEN 1 AND 99999999),
  currency text NOT NULL CHECK(currency='USD'),
  billing_interval text NOT NULL CHECK(billing_interval IN ('month','year')),
  provider_checkout_id uuid NULL,
