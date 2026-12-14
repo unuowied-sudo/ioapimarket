@@ -30,7 +30,7 @@ function syncSettlementForm(){
  $('settlement-currency').value=payoneer?'USD':$('settlement-currency').value||'USD';
  $('settlement-currency').readOnly=payoneer;
  $('external-reference').required=payoneer;
- $('account-email').required=payoneer;
+ $('account-email').required=false;
  $('external-reference').placeholder=payoneer?'Payoneer receiving account reference':'External account reference (optional)';
  $('account-email').placeholder=payoneer?'Verified Payoneer account email':'Account email (optional)';
 }
