@@ -16,7 +16,7 @@ The five principal ecosystem rails are:
 4. USDT on BNB Smart Chain (BEP-20)
 5. USDC on Solana
 
-Lemon Squeezy remains optional. Payoneer replaces Wise for the relevant receiving / payout use cases. Wise must remain retired and must not be re-enabled. Do not introduce Xendit or another unapproved provider.
+Lemon Squeezy and Payoneer are optional and independently gated. Payoneer replaces Wise only for the relevant receiving / payout use cases when explicitly enabled and eligible; it is not a required method. Wise must remain retired and must not be re-enabled. Do not introduce Xendit or another unapproved provider.
 
 PayPal and the three crypto rails must remain available to both Buyer and Seller where the relevant payment / receiving workflow supports them. Owner finance must represent all five principal rails. Provider availability is always capability- and verification-gated; a UI option must not imply that a provider account is active.
 
@@ -37,7 +37,7 @@ The owner-level PayPal, USDT TRC-20, USDT BEP-20, USDC Solana, and eligible Payo
 3. Create a local payment intent in a pending state with an immutable snapshot: buyer, seller allocation inputs, internal product, Polar product/price reference, currency, amount, billing mode, and expiry.
 4. Create a Polar hosted checkout using server-side credentials and a stable internal correlation ID in checkout metadata / external customer identity where supported.
 5. Persist the Polar checkout ID and return only a validated HTTPS Polar checkout URL.
-6. For `order.paid`, retrieve the order through Polar's authenticated `GET /v1/orders/{id}` API and compare its paid status, base subtotal, currency, product, checkout, customer external ID, and internal intent metadata against the locked local intent. The current implementation persists the verified order ID and timestamp but leaves the intent in `manual_review`; it does not yet credit wallets or allocate Seller payable entries.
+6. For `order.paid`, retrieve the order through Polar's authenticated `GET /v1/orders/{id}` API and compare its paid status, base subtotal, currency, product, checkout, customer external ID, and internal intent metadata against the locked local intent. The current implementation persists the verified order ID and timestamp but leaves the wallet intent in `manual_review`; it does not yet credit wallets or allocate Seller payable entries. Migration 062 and `POST /api/v1/customers/orders/polar-checkout` add a separate direct checkout path for paid USD monthly/annual per-skill subscriptions. It snapshots the server-resolved listing/plan, uses buyer-scoped idempotency, and verifies the authoritative order in the webhook. Verified subscription purchases remain `manual_review_verified`: no order, entitlement, Seller payable, or Owner payable is created until the refund/dispute and balanced-ledger settlement workflow is implemented.
 7. Treat browser success / cancel redirects as UX only. They are never proof of payment.
 8. Reconcile late, duplicate, missing, refunded, disputed, and out-of-order events without double-credit or double-reversal.
 
@@ -88,7 +88,7 @@ Required configuration should be separated for sandbox and production. Current i
 - `POLAR_ACCESS_TOKEN`
 - `POLAR_WEBHOOK_SECRET`
 - `POLAR_ENV` (sandbox / production)
-- `POLAR_PRODUCT_ID` (a custom-price product UUID for Buyer wallet funding)
+- `POLAR_PRODUCT_ID` (a custom-price product UUID used for Buyer wallet funding and the current direct USD subscription checkout path)
 - `POLAR_OWNER_SETTLEMENT_ENABLED` (default off; manual Owner supplier settlement registration gate)
 - `POLAR_PAYOUT_ACCOUNT_ID` (the exact configured Polar payout account UUID; never accepted from the browser as authoritative)
 - `APP_PUBLIC_URL` for success / cancel redirects
@@ -116,7 +116,7 @@ The Owner finance screen can register a separate `polar` / `polar_connect` settl
 1. Confirm Polar account eligibility, business onboarding, and merchant-of-record approval for IO API Market's exact product category and legal entity.
 2. Confirm supported payout destination / country / currency for the actual Polar account. Do not infer Indonesia eligibility from Polar's general global-market claims.
 3. Confirm the current webhook signature implementation and subscribe to the documented `order.paid`, `order.updated`, `order.refunded`, and relevant `refund.*` / dispute events using Polar's official documentation / SDK. `order.paid` is now used for authoritative order lookup, but refunds/disputes are not yet auto-reconciled.
-4. Confirm the exact product and price catalog for one-time API purchases, Basic / Plus / Pro plans, monthly / annual subscriptions, usage overages, and prepaid credits. The Buyer wallet top-up product must be configured as a Polar custom-price product; Polar ignores the checkout amount override for fixed/free prices and caps custom checkout amount at 99,999,999 cents. The integration enforces this API ceiling and validates the returned checkout amount, currency and product before returning a checkout URL.
+4. Confirm the exact product and price catalog for one-time API purchases, Basic / Plus / Pro plans, monthly / annual subscriptions, usage overages, and prepaid credits. The current direct Polar checkout path is deliberately limited to paid USD monthly/annual per-skill subscriptions; per-call usage and other pricing modes are not converted to Polar recurring checkout. The Buyer wallet top-up product must be configured as a Polar custom-price product; Polar ignores the checkout amount override for fixed/free prices and caps custom checkout amount at 99,999,999 cents. The integration enforces this API ceiling and validates the returned checkout amount, currency and product before returning a checkout URL.
 5. Confirm how marketplace seller allocation and refunds / chargebacks are handled contractually and operationally under the single Polar supplier account.
 6. Confirm whether any Polar native payout can be directed to a destination other than the supported connected payout account. Until proven, keep Polar settlement separate from platform alternative payout rails.
 
