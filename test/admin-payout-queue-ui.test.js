@@ -30,7 +30,7 @@ test('payout queue UI filters beneficiary and status, escapes API data, and mask
 
 test('payout approval and settlement require explicit confirmations and evidence validation',()=>{
  assert.match(app,/Approve this payout and reserve the funds/);
- assert.match(app,/Record payout failure and release reserved funds/);
+ assert.match(app,/Record payout failure and keep reserved funds on reconciliation hold/);
  assert.match(app,/evidenceReference\.length<8/);
  assert.match(app,/providerReference\.length<3/);
  assert.match(server,/payout\.reviewed_by===req\.user\.id/);
