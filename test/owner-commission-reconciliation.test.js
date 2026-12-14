@@ -65,7 +65,7 @@ test('reconciliation writes an audit event in the same transaction and rolls bac
 test('admin finance UI previews balances before explicit reconciliation and explains it is not a payout', () => {
   assert.match(adminHtml, /id="owner-commission-preview"/);
   assert.match(adminHtml, /id="owner-commission-reconcile"/);
-  assert.match(adminHtml, /does not initiate a bank or Wise transfer/);
+  assert.match(adminHtml, /does not initiate a bank or Payoneer transfer/);
   assert.match(adminJs, /loadOwnerCommissionReconciliation\(\)/);
   assert.match(adminJs, /window\.confirm\('Transfer all positive residual platform commission balances/);
   assert.match(adminJs, /body:JSON\.stringify\(\{confirm:true\}\)/);
