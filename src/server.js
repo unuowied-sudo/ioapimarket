@@ -2180,7 +2180,7 @@ app.get('/api/v1/admin/wallet-payments',async(req,reply)=>{
  const {rows}=await pool.query("SELECT i.id,i.customer_id,c.email AS customer_email,i.wallet_currency,i.amount_minor,i.asset_code,i.asset_amount,i.provider_reference,i.status,i.expires_at,i.created_at,e.external_event_id AS late_transfer_reference,e.verification_status AS late_transfer_status FROM marketplace_alt_payment_intents i JOIN marketplace_customers c ON c.id=i.customer_id LEFT JOIN LATERAL (SELECT external_event_id,verification_status FROM marketplace_alt_payment_events WHERE payment_intent_id=i.id AND provider='payoneer_transfer' ORDER BY created_at DESC LIMIT 1) e ON true WHERE i.payment_method='payoneer_transfer' AND i.status IN ('awaiting_payment','expired','manual_review') ORDER BY i.created_at ASC LIMIT 100");
  return {items:rows};
 });
-app.post('/api/v1/admin/wallet-payments/:id/confirm',{schema:{body:{type:'object',additionalProperties:false,required:['bankStatementReference','payerApprovalReference','note'],properties:{bankStatementReference:{type:'string',minLength:3,maxLength:200},payerApprovalReference:{type:'string',minLength:3,maxLength:200},note:{type:'string',minLength:8,maxLength:500,pattern:'.*\\\\S.*'}}}}},async(req,reply)=>{
+app.post('/api/v1/admin/wallet-payments/:id/confirm',{schema:{body:{type:'object',additionalProperties:false,required:['bankStatementReference','payerApprovalReference','note'],properties:{bankStatementReference:{type:'string',minLength:3,maxLength:200},payerApprovalReference:{type:'string',minLength:3,maxLength:200},note:{type:'string',minLength:8,maxLength:500}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin confirmation required'});
  if(process.env.PAYONEER_RECEIVING_ACCOUNT_ENABLED!=='true')return reply.code(503).send({error:'Payoneer receiving-account credits are disabled pending provider eligibility confirmation'});
@@ -2210,7 +2210,7 @@ app.post('/api/v1/admin/wallet-payments/:id/confirm',{schema:{body:{type:'object
   await client.query('COMMIT');return {id:intent.id,status:'paid'};
  }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Bank statement reference has already been used'});throw error;}finally{client.release();}
 });
-app.post('/api/v1/admin/wallet-payments/:id/late-review',{schema:{body:{type:'object',additionalProperties:false,required:['bankStatementReference','payerApprovalReference','note'],properties:{bankStatementReference:{type:'string',minLength:3,maxLength:200},payerApprovalReference:{type:'string',minLength:3,maxLength:200},note:{type:'string',minLength:8,maxLength:500,pattern:'.*\\\\S.*'}}}}},async(req,reply)=>{
+app.post('/api/v1/admin/wallet-payments/:id/late-review',{schema:{body:{type:'object',additionalProperties:false,required:['bankStatementReference','payerApprovalReference','note'],properties:{bankStatementReference:{type:'string',minLength:3,maxLength:200},payerApprovalReference:{type:'string',minLength:3,maxLength:200},note:{type:'string',minLength:8,maxLength:500}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
  if(process.env.PAYONEER_RECEIVING_ACCOUNT_ENABLED!=='true')return reply.code(503).send({error:'Payoneer receiving-account review is disabled'});
