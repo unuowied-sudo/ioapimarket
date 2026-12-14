@@ -1634,7 +1634,7 @@ app.post('/api/v1/publisher/payout-destinations',{schema:{body:{type:'object',ad
  if(!rows[0])return reply.code(409).send({error:'Payout destination already exists or could not be registered'});
  return reply.code(201).send(rows[0]);
 });
-app.post('/api/v1/publisher/payout-destinations/alternative',{schema:{body:{type:'object',additionalProperties:false,required:['provider','payoutIdentifier'],properties:{provider:{type:'string',enum:['paypal_business','usdt_trc20','usdt_bep20','usdc_solana']},payoutIdentifier:{type:'string',minLength:3,maxLength:254}}}}},async(req,reply)=>{
+app.post('/api/v1/publisher/payout-destinations/alternative',{config:{rateLimit:{max:5,timeWindow:'15 minutes'}},schema:{body:{type:'object',additionalProperties:false,required:['provider','payoutIdentifier'],properties:{provider:{type:'string',enum:['paypal_business','usdt_trc20','usdt_bep20','usdc_solana']},payoutIdentifier:{type:'string',minLength:3,maxLength:254}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  const profile=(await pool.query("SELECT id,verification_status FROM developer_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
  if(!profile)return reply.code(409).send({error:'Create a seller profile first'});
@@ -1929,8 +1929,9 @@ app.post('/api/v1/admin/payout-destinations/:id/review',{schema:{body:{type:'obj
   }
   let proofMethod=destination.ownership_proof_method,proofVerifiedAt=destination.ownership_proof_verified_at,proofReference=null;
   if(req.body.decision==='verified'&&destination.destination_kind==='paypal'){
-   if(!['owner','developer'].includes(destination.beneficiary_type)||destination.provider!=='paypal_business'||!req.body.proofReference){await client.query('ROLLBACK');return reply.code(400).send({error:'PayPal requires an independently checked PayPal account ownership proof reference'});}
-   proofReference=req.body.proofReference.trim();if(proofReference.length<8){await client.query('ROLLBACK');return reply.code(400).send({error:'PayPal ownership evidence reference must contain at least 8 non-space characters'});}proofMethod='manual_paypal_review';proofVerifiedAt=new Date().toISOString();
+   const note=String(req.body.note||'').trim(),evidence=String(req.body.proofReference||'').trim();
+   if(!['owner','developer'].includes(destination.beneficiary_type)||destination.provider!=='paypal_business'||note.length<8||evidence.length<8){await client.query('ROLLBACK');return reply.code(400).send({error:'PayPal verification requires an independent review note and account ownership evidence reference (minimum 8 characters each)'});}
+   proofReference=evidence;proofMethod='manual_paypal_review';proofVerifiedAt=new Date().toISOString();
   }else if(req.body.decision==='verified'&&destination.destination_kind==='bank'&&destination.beneficiary_type==='developer'){
    const note=String(req.body.note||'').trim(),evidence=String(req.body.proofReference||'').trim();
    if(note.length<8||evidence.length<8){await client.query('ROLLBACK');return reply.code(400).send({error:'Seller bank verification requires an independent review note and bank/provider evidence reference (minimum 8 characters each)'});}
