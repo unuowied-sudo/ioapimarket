@@ -58,7 +58,7 @@ Keep `MCP_ALLOWED_HOSTS` empty until a controlled egress proxy/firewall blocks l
 - ASVS 5.0.0 L1/L2 register: every applicable requirement needs evidence and independent review. No compliance claim is made by this project.
 - Branch protection on `main`, required successful CI, signed release policy and provenance verification.
 - Full authenticated E2E tests with buyer/seller/owner/admin identities, including cross-tenant IDOR and negative authorization tests.
-- Payoneer receiving-account approval and exact IDR bank details, Payoneer partner/API access (if automated payouts are enabled later), Lemon Squeezy sandbox credentials, verified webhook fixtures, payout/settlement test cases and bank reconciliation evidence.
+- Payoneer receiving-account approval and exact IDR details, Payoneer Mass Payout program access and active payee registration for Owner USD payouts, Lemon Squeezy sandbox credentials, verified webhook fixtures, payout/settlement test cases and bank reconciliation evidence.
 
 ## Release decision checklist
 
