@@ -474,6 +474,12 @@ app.post('/api/v1/customers/wallet/paypal/capture',{schema:{body:{type:'object',
   await client.query('COMMIT');return {success:true,status:'paid',walletCurrency:'USD',amountMinor:intent.amount_minor};
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
+app.get('/api/v1/admin/wallet-payments',async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Admin role required'});
+ await pool.query("UPDATE marketplace_alt_payment_intents SET status='expired',updated_at=now() WHERE payment_method='payoneer_transfer' AND status='awaiting_payment' AND expires_at<=now()");
+ const {rows}=await pool.query("SELECT id,customer_id,wallet_currency,amount_minor,asset_code,asset_amount,provider_reference,status,expires_at,created_at FROM marketplace_alt_payment_intents WHERE payment_method='payoneer_transfer' AND status='awaiting_payment' ORDER BY created_at ASC LIMIT 100");
+ return {items:rows};
+});
 app.post('/api/v1/admin/wallet-payments/:id/confirm',{schema:{body:{type:'object',additionalProperties:false,required:['bankStatementReference','payerApprovalReference'],properties:{bankStatementReference:{type:'string',minLength:3,maxLength:200},payerApprovalReference:{type:'string',minLength:3,maxLength:200},note:{type:'string',maxLength:500}}}}},async(req,reply)=>{
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin confirmation required'});
  const client=await pool.connect();
@@ -481,6 +487,7 @@ app.post('/api/v1/admin/wallet-payments/:id/confirm',{schema:{body:{type:'object
   await client.query('BEGIN');
   const intent=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
   if(!intent||intent.payment_method!=='payoneer_transfer'||intent.status!=='awaiting_payment'){await client.query('ROLLBACK');return reply.code(409).send({error:'Payoneer transfer intent is not awaiting confirmation'});}
+  if(new Date(intent.expires_at).getTime()<=Date.now()){await client.query("UPDATE marketplace_alt_payment_intents SET status='expired',updated_at=now() WHERE id=$1",[intent.id]);await client.query('COMMIT');return reply.code(409).send({error:'Payoneer transfer intent expired; late transfers require separate reconciliation'});}
   const bankReference=String(req.body.bankStatementReference||'').trim();if(bankReference.length<3){await client.query('ROLLBACK');return reply.code(400).send({error:'Bank statement reference must contain at least three non-space characters'});}
   const payerApprovalReference=String(req.body.payerApprovalReference||'').trim();if(payerApprovalReference.length<3){await client.query('ROLLBACK');return reply.code(400).send({error:'Payoneer payer approval evidence reference is required'});}
   const duplicatePayoneerReference=(await client.query("SELECT payment_intent_id FROM marketplace_alt_payment_events WHERE provider='payoneer_transfer' AND external_event_id=$1",[bankReference])).rows[0];if(duplicatePayoneerReference){await client.query('ROLLBACK');return reply.code(409).send({error:'Payoneer bank statement reference has already been used'});}
