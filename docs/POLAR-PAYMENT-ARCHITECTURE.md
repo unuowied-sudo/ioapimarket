@@ -1,0 +1,121 @@
+# Polar Central Payment Architecture
+
+Status: implementation design / staging only  
+Branch: `feat/polar-central-payment-ecosystem`  
+Baseline: `feat/payoneer-payouts-mainline`
+
+## 1. Product decisions (locked)
+
+Polar is the primary payment ecosystem and the central hosted checkout / merchant-of-record rail for IO API Market. It is not an optional add-on and must be represented consistently in the buyer payment experience, finance reporting, reconciliation, and owner reporting.
+
+The five principal ecosystem rails are:
+
+1. Polar.sh
+2. PayPal
+3. USDT on TRON (TRC-20)
+4. USDT on BNB Smart Chain (BEP-20)
+5. USDC on Solana
+
+Lemon Squeezy remains optional. Payoneer replaces Wise for the relevant receiving / payout use cases. Wise must remain retired and must not be re-enabled. Do not introduce Xendit or another unapproved provider.
+
+PayPal and the three crypto rails must remain available to both Buyer and Seller where the relevant payment / receiving workflow supports them. Owner finance must represent all five principal rails. Provider availability is always capability- and verification-gated; a UI option must not imply that a provider account is active.
+
+## 2. Separate the money flows
+
+Polar is the primary Buyer checkout rail for eligible IO API Market digital products and subscriptions. Polar acts as merchant of record for those transactions; the platform must not record a paid purchase merely because a browser returns from checkout.
+
+Seller earnings are internal marketplace liabilities allocated only after a verified, paid Polar order (or a separately verified payment on an explicitly enabled alternative rail). Seller withdrawals remain a distinct payout workflow with independent review, idempotency, provider evidence, and global reference uniqueness.
+
+Owner receipts from Polar must be reconciled from Polar's actual order / fee / refund / dispute / payout ledger. Do not manufacture an owner balance from checkout creation or from gross order value. Polar's native merchant payout is a separate provider settlement path; it must not be represented as a generic PayPal / crypto / Payoneer payout destination unless Polar explicitly supports that destination for the account.
+
+The owner-level PayPal, USDT TRC-20, USDT BEP-20, USDC Solana, and eligible Payoneer withdrawal workflows remain separate platform treasury rails. No automatic conversion between IDR, USD, and crypto is allowed without an explicit, auditable FX rule.
+
+## 3. Required checkout lifecycle
+
+1. Authenticate the Buyer on the server.
+2. Resolve the exact marketplace product / package / subscription from trusted database state. Never accept a client-supplied amount, seller, commission, Polar product ID, or entitlement from the browser as authoritative.
+3. Create a local payment intent in a pending state with an immutable snapshot: buyer, seller allocation inputs, internal product, Polar product/price reference, currency, amount, billing mode, and expiry.
+4. Create a Polar hosted checkout using server-side credentials and a stable internal correlation ID in checkout metadata / external customer identity where supported.
+5. Persist the Polar checkout ID and return only a validated HTTPS Polar checkout URL.
+6. Grant entitlements, credit wallets, and post seller payable ledger entries only after an authenticated Polar webhook and authoritative order verification confirm the correct paid order, amount, currency, product, customer correlation, and live/sandbox mode.
+7. Treat browser success / cancel redirects as UX only. They are never proof of payment.
+8. Reconcile late, duplicate, missing, refunded, disputed, and out-of-order events without double-credit or double-reversal.
+
+## 4. Webhook and event processing requirements
+
+Before implementation, confirm the exact current Polar webhook signature contract and event catalog from Polar's official SDK / documentation. Do not copy Lemon Squeezy's HMAC header scheme or assume the same signature format.
+
+The receiver must:
+
+- retain the exact raw request bytes;
+- verify the signature, timestamp tolerance, and delivery identifier using the documented Polar scheme;
+- reject missing, malformed, expired, or invalid signatures;
+- persist the provider delivery ID, event type, resource ID, payload hash, signature result, and processing status;
+- enforce idempotency with a unique provider + delivery identity;
+- detect a reused delivery identity with a different payload as a security conflict;
+- acknowledge only after durable event persistence;
+- process events asynchronously / transactionally with row locks;
+- fetch the authoritative Polar resource when event payload completeness or ordering is uncertain;
+- never trust a client redirect, email, or unverified event body to settle money;
+- keep unknown outcomes in a reconciliation hold instead of releasing reserved funds.
+
+## 5. Ledger invariants
+
+- Every posted transaction is balanced.
+- A Polar order can create at most one marketplace sale allocation.
+- A refund / dispute can reverse no more than the corresponding captured and allocated amount.
+- Partial refunds must be represented as partial reversals, not full-order reversals.
+- Fees, tax, net proceeds, seller share, and owner share must be separate ledger postings.
+- Provider settlement and marketplace seller liability are different accounting events.
+- Seller payable balances must not be confused with Polar's merchant balance.
+- Never create a negative seller balance silently; route insufficient reversal recovery to a controlled debt / reserve / manual-review state.
+- Provider references and transaction IDs must be globally unique across Owner and Seller payouts where they represent the same external transfer.
+- All money calculations use integer minor units / exact decimal strings; never binary floating point.
+
+## 6. Subscription and usage-billing boundaries
+
+Polar may manage recurring subscription lifecycle, proration, payment recovery, and customer portal flows. IO API Market remains responsible for enforcing product-specific entitlements and marketplace access in its own authorization layer.
+
+The platform's existing Basic / Plus / Pro packages, per-call or per-skill billing, monthly / annual cadence, call limits, and over-limit rules must be mapped deliberately to Polar products, prices, benefits, and/or meters. Do not assume Polar's credit or meter state automatically enforces our API gateway limits. The platform must continue to enforce usage limits server-side.
+
+## 7. Account and environment safety
+
+Required configuration should be separated for sandbox and production. Suggested secret/config names (final names to be aligned with the implementation):
+
+- `POLAR_ACCESS_TOKEN`
+- `POLAR_WEBHOOK_SECRET`
+- `POLAR_ENV` (sandbox / production)
+- product and price IDs maintained as server-side configuration or trusted database records
+- `APP_PUBLIC_URL` for success / cancel redirects
+
+Never expose access tokens or webhook secrets to browser code, logs, API responses, or public diagnostics. Fail closed when credentials, product mapping, webhook verification, or environment consistency is missing.
+
+## 8. Rollout and release gates
+
+- Staging only; no production deployment as part of this work.
+- Existing PayPal and crypto payment / payout flows must remain functional.
+- Lemon Squeezy remains opt-in and independently gated.
+- Payoneer remains disabled unless the account's receiving / Mass Payout capability is explicitly approved and configured.
+- Wise remains retired.
+- No schema migration is applied until its forward path, rollback / recovery plan, and data preflight are tested.
+- No merge until unit tests, integration tests, migration checks, webhook replay tests, role-boundary tests, and accounting invariants pass.
+- Verify CI against the exact PR head SHA before marking any gate green.
+
+## 9. Open implementation checks (must be resolved before live enablement)
+
+1. Confirm Polar account eligibility, business onboarding, and merchant-of-record approval for IO API Market's exact product category and legal entity.
+2. Confirm supported payout destination / country / currency for the actual Polar account. Do not infer Indonesia eligibility from Polar's general global-market claims.
+3. Confirm the current webhook signature implementation and exact event names using Polar's official documentation / SDK.
+4. Confirm the exact product and price catalog for one-time API purchases, Basic / Plus / Pro plans, monthly / annual subscriptions, usage overages, and prepaid credits.
+5. Confirm how marketplace seller allocation and refunds / chargebacks are handled contractually and operationally under the single Polar supplier account.
+6. Confirm whether any Polar native payout can be directed to a destination other than the supported connected payout account. Until proven, keep Polar settlement separate from platform alternative payout rails.
+
+## Official references
+
+- Polar integration and SDK: https://polar.sh/integrate
+- Polar subscriptions: https://polar.sh/features/subscriptions
+- Polar credits and prepaid balances: https://polar.sh/features/credits
+- Polar finance and payouts: https://polar.sh/features/finance
+- Polar payment processor partners: https://polar.sh/legal/payment-processor-partners
+- Polar buyer terms / merchant-of-record role: https://polar.sh/legal/checkout-buyer-terms
+- Polar acceptable use policy: https://polar.sh/legal/acceptable-use-policy
