@@ -138,7 +138,7 @@ function validatePolarCustomer(customer,{externalId,email}) {
 export async function ensurePolarCustomer({accessToken,externalId,email,name=null,apiBaseUrl='https://api.polar.sh',fetchImpl=fetch}) {
  if(typeof accessToken!=='string'||accessToken.length<20)throw new Error('Polar access token is not configured');
  if(typeof externalId!=='string'||!UUID_ANY.test(externalId))throw new Error('A valid internal Buyer UUID is required as Polar external ID');
- if(typeof email!=='string'||email.length>254||!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email))throw new Error('A valid verified Buyer email is required');
+ if(typeof email!=='string'||email.length>254||email.trim()!==email||email.split('@').length!==2||!email.split('@')[0]||!email.split('@')[1].includes('.')||email.split('@')[1].startsWith('.')||email.split('@')[1].endsWith('.')||Array.from(email).some(char=>char.charCodeAt(0)<=32||char.charCodeAt(0)===127))throw new Error('A valid verified Buyer email is required');
  if(name!==null&&(typeof name!=='string'||name.length>256))throw new Error('Polar customer name is invalid');
  let base;try{base=new URL(apiBaseUrl);}catch{throw new Error('Polar API base URL is invalid');}
  if(base.protocol!=='https:'||base.hostname!=='api.polar.sh'||base.pathname!=='/'||base.search||base.hash)throw new Error('Polar API base URL must be the official production API origin');
@@ -222,7 +222,6 @@ export async function listPolarProducts({accessToken,organizationId=null,page=1,
  if(organizationId!==null&&!UUID_ANY.test(organizationId))throw new Error('Invalid Polar organization UUID');
  const origin=polarApiOrigin(apiBaseUrl),url=new URL(origin+'/v1/products/');
  url.searchParams.set('page',String(page));url.searchParams.set('limit',String(limit));
- url.searchParams.set('sorting','-created_at');
  if(organizationId)url.searchParams.set('organization_id',organizationId);
  const response=await fetchImpl(url.toString(),{method:'GET',headers:{authorization:'Bearer '+accessToken,accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(12000)});
  if(!response.ok){const error=new Error('Polar product catalog lookup failed with HTTP '+response.status);error.providerStatus=response.status;throw error;}
