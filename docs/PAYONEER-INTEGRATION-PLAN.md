@@ -6,9 +6,9 @@ Status: architecture prepared; integration is NOT enabled. No Payoneer credentia
 
 | IO API Market role | Payoneer capability | Preparation decision |
 |---|---|---|
-| Buyer pays the platform | Accounts Receivable / payment requests / receiving accounts; Checkout is a separate product | Do not expose a generic Payoneer Buyer checkout yet. Confirm program, merchant and Indonesia eligibility first. |
-| Seller receives marketplace earnings | Mass Payout / payee onboarding | Intended integration path, subject to an approved Mass Payout program and payee onboarding. |
-| Owner receives platform earnings | Mass Payout to the Owner's registered Payoneer payee, if the program permits it | Keep this separate from a withdrawal from the Owner's own Payoneer balance. |
+| Buyer pays the platform | Approved-payer receiving account / Accounts Receivable; Checkout is a separate product | A disabled-by-default IDR receiving-account transfer workflow is implemented. Only Payoneer-approved payers may send; Admin manually checks payer approval and the exact bank statement before credit. This is not a generic checkout. |
+| Seller receives marketplace earnings | No Payoneer rail | Seller payouts remain verified Indonesian IDR bank transfer only; do not enable Payoneer for Sellers. |
+| Owner receives platform earnings | Mass Payout to the Owner's registered Payoneer payee, if the program permits it | A disabled-by-default manual workflow is implemented; Admin verifies the Payee ID and manually submits/settles in Payoneer Console. No API submission is enabled. |
 | Owner moves Payoneer funds to an Indonesian bank | Payoneer Withdrawal API or Payoneer account UI | Separate owner-consented flow; never infer that a payout to a Payoneer payee is the same as a bank withdrawal. |
 
 Payoneer Checkout is not assumed to be available to this Indonesian PT Perorangan. The public Checkout page states eligibility limitations, including US/Hong Kong entity conditions and a stated monthly webstore-volume threshold. Accounts Receivable, Checkout, Mass Payout, and Withdrawal are distinct products and require separate approval/access.
@@ -37,6 +37,21 @@ The Owner's bank account must already be registered and approved within Payoneer
 ### C. Buyer collections
 
 Do not activate Payoneer as a Buyer checkout method merely because the platform has Mass Payout access. Confirm the exact Payoneer Accounts Receivable or Checkout product, supported payer countries, currencies, merchant entity requirements, refund/dispute lifecycle, and API access first. Payment requests/receiving accounts are not interchangeable with a card checkout session.
+
+## 2A. Current repository implementation (14 Dec 2026)
+
+The current application code prepares these manual, disabled-by-default flows:
+- Buyer IDR top-up: Payoneer receiving account details are shown only when `PAYONEER_RECEIVING_ACCOUNT_ENABLED=true`; Admin confirmation requires a normalized unique bank statement reference, approved-payer evidence reference, and an independent note. Expired transfers can be recorded as `manual_review` evidence but are never credited by that route.
+- Owner USD payout: Owner may register a Payoneer Mass Payout Payee ID only when `PAYONEER_OUTGOING_PAYOUT_ENABLED=true`. Admin manually verifies the payee in Payoneer Console; a different Admin claims execution and manually submits the transfer. The completed per-payee item reference and independent evidence are recorded. The shared batch ID is not accepted as the item reference.
+- Owner settlement account: Owner can register a Payoneer USD receiving-account reference and email; Admin independently reviews it before eligibility.
+- Seller payout: remains Indonesian IDR bank transfer only.
+- Payoneer API foundation is not wired into these manual routes. No Payoneer token, payout submission, webhook, or automated settlement flow is enabled.
+
+The normal Buyer confirmation endpoint refuses expired intents. The late-review endpoint only records evidence and explicitly returns `credited:false`; it does not provide a credit override. Any later accounting correction requires a separately approved, auditable manual ledger workflow.
+
+## 2B. Other provider lifecycle dependency
+
+Lemon Squeezy's official documentation currently states that it is no longer accepting new sign-ups and will shut down on 31 March 2027. Keep the Lemon Squeezy rail disabled if the existing merchant account's continuity and migration plan cannot be confirmed. Do not assume a current account will remain available after the shutdown date.
 
 ## 3. Security and financial invariants
 
