@@ -62,7 +62,7 @@ function recipientField(account,key,fallback){
 export async function verifyWiseTransfer({transferId,amountMinor,currency='IDR',bankCode,accountName,accountNumber,fetchImpl=fetch,env=process.env}){
  if(typeof transferId!=='string'||!/^\d{1,18}$/.test(transferId)||!Number.isSafeInteger(amountMinor)||amountMinor<1||currency!=='IDR'||!bankCode||!accountName||!accountNumber)return {verified:false,reason:'invalid_transfer_reference'};
  if(!env.WISE_USER_ACCESS_TOKEN)throw new Error('Wise OAuth user access token is not configured');
- if(!/^\d{1,18}$/.test(String(env.WISE_PROFILE_ID||'')))throw new Error('Wise Business profile ID is not configured');
+ if(!/^[0-9]{1,18}$/.test(String(env.WISE_PROFILE_ID??'')))throw new Error('Wise Business profile ID is not configured');
  const expectedProfileId=String(env.WISE_PROFILE_ID);
  const base=wiseApiBase(env),headers={Authorization:'Bearer '+env.WISE_USER_ACCESS_TOKEN,Accept:'application/json'};
  const transferResponse=await fetchImpl(base+'/transfers/'+encodeURIComponent(transferId),{headers,signal:AbortSignal.timeout(12000)});
