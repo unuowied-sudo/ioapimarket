@@ -1921,6 +1921,1170 @@ async function verifyOwnerCryptoPayoutOnChain(payoutId,transactionHash,adminId){
  if(!verification?.verified)return {ok:false,status:409,error:'Blockchain transaction does not prove the exact outgoing payout',reason:verification?.reason||'verification_failed'};
  return {ok:true,transactionHash,destinationId:payout.destination_id,destinationFingerprint:payout.payout_identifier_fingerprint,provider:payout.provider,amountMinor:String(payout.amount_minor),currency:payout.currency,payoutAsset:payout.payout_asset,payoutNetwork:payout.payout_network,payoutAmountUnits:String(payout.payout_amount_units)};
 }
+app.post('/api/v1/admin/payouts/:id/claim',async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const payout=(await client.query("SELECT id,status,payout_provider,reviewed_by,execution_claimed_by FROM marketplace_payout_requests WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  if(payout?.payout_provider==='wise_business'){await client.query('ROLLBACK');return reply.code(409).send({error:'Wise payout requests are retired and cannot be claimed for execution'});}
+  if(!payout||payout.status!=='approved'||payout.execution_claimed_by){await client.query('ROLLBACK');return reply.code(409).send({error:'Only approved, unclaimed payouts can be claimed'});}
+  if(payout.reviewed_by===req.user.id){await client.query('ROLLBACK');return reply.code(403).send({error:'The payout reviewer cannot execute the same payout'});}
+  const result=await client.query("UPDATE marketplace_payout_requests SET status='processing',execution_claimed_by=$1,execution_claimed_at=now() WHERE id=$2 AND status='approved' RETURNING id,status,execution_claimed_by,execution_claimed_at",[req.user.id,payout.id]);
+  if(!result.rowCount){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout execution claim was taken by another administrator'});}
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_execution_claimed','payout_request',$2,$3::jsonb)",[req.user.id,payout.id,JSON.stringify({reviewedBy:payout.reviewed_by})]);
+  await client.query('COMMIT');return result.rows[0];
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+});
+app.post('/api/v1/admin/payouts/:id/release-claim',{schema:{body:{type:'object',additionalProperties:false,required:['reason','reconciliationReference'],properties:{reason:{type:'string',minLength:8,maxLength:500},reconciliationReference:{type:'string',minLength:8,maxLength:500}}}}},async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const payout=(await client.query("SELECT id,status,payout_provider,execution_claimed_by,execution_claimed_at,reviewed_by FROM marketplace_payout_requests WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  if(payout?.payout_provider==='wise_business'){await client.query('ROLLBACK');return reply.code(409).send({error:'Wise payout requests cannot be claimed or released for execution'});}
+  if(!payout||payout.status!=='processing'){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout has no active execution claim'});}
+  if(req.body.reason.trim().length<8){await client.query('ROLLBACK');return reply.code(400).send({error:'A meaningful claim release reason is required'});}
+  if(String(req.body.reconciliationReference||'').trim().length<8){await client.query('ROLLBACK');return reply.code(400).send({error:'Independent provider, bank or chain reconciliation evidence is required'});}
+  const claimedAt=Date.parse(payout.execution_claimed_at);
+  if(!Number.isFinite(claimedAt)||Date.now()-claimedAt<30*60*1000){await client.query('ROLLBACK');return reply.code(409).send({error:'Execution claim cannot be released until it is at least 30 minutes old and independently reconciled'});}
+  if(payout.execution_claimed_by===req.user.id){await client.query('ROLLBACK');return reply.code(403).send({error:'A different administrator must release an execution claim'});}
+  await client.query("UPDATE marketplace_payout_requests SET status='reconciliation_hold',execution_claimed_by=NULL,execution_claimed_at=NULL WHERE id=$1",[payout.id]);
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_execution_claim_held','payout_request',$2,$3::jsonb)",[req.user.id,payout.id,JSON.stringify({previousExecutor:payout.execution_claimed_by,reason:req.body.reason.trim(),reconciliationReference:req.body.reconciliationReference.trim(),claimAgeMs:Date.now()-claimedAt})]);
+  await client.query('COMMIT');return {id:payout.id,status:'reconciliation_hold',executionClaimReleased:false,reconciliationRequired:true};
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+});
+app.post('/api/v1/admin/payouts/:id/reveal-destination',{config:{rateLimit:{max:10,timeWindow:'15 minutes'}}},async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Admin role required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const payout=(await client.query("SELECT id,beneficiary_type,beneficiary_id,destination_id,currency,amount_minor,payout_provider,payout_amount_units,status,reviewed_by,execution_claimed_by FROM marketplace_payout_requests WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  if(!payout||payout.status!=='processing'){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout must be claimed for execution before revealing destination details'});}
+  if(payout.payout_provider==='wise_business'){await client.query('ROLLBACK');return reply.code(409).send({error:'Wise payout destinations are retired'});}
+  if(payout.execution_claimed_by!==req.user.id){await client.query('ROLLBACK');return reply.code(403).send({error:'Only the administrator holding the execution claim can reveal this destination'});}
+  if(!payout.reviewed_by||payout.reviewed_by===req.user.id){await client.query('ROLLBACK');return reply.code(403).send({error:'A different administrator from the payout reviewer must access destination details'});}
+  if(payout.beneficiary_type==='owner'){
+   const profile=(await client.query("SELECT entity_type,payout_kyc_status,merchant_verification_status FROM marketplace_owner_profiles WHERE owner_user_id=$1 FOR UPDATE",[payout.beneficiary_id])).rows[0];
+   if(!profile||profile.entity_type!=='perseroan_perorangan'||profile.payout_kyc_status!=='verified'||profile.merchant_verification_status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Owner verification must remain valid before destination access'});}
+  }else if(payout.beneficiary_type==='developer'){
+   const profile=(await client.query("SELECT verification_status FROM developer_profiles WHERE id=$1 FOR UPDATE",[payout.beneficiary_id])).rows[0];
+   if(!profile||profile.verification_status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Seller verification must remain valid before destination access'});}
+  }else{await client.query('ROLLBACK');return reply.code(409).send({error:'Unsupported payout beneficiary type'});}
+  const destination=(await client.query("SELECT provider,destination_kind,payout_currency,payout_asset,payout_network,payout_identifier_ciphertext,payout_identifier_fingerprint,bank_code,account_name,account_last4,account_number_ciphertext,status FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type=$2 AND beneficiary_id=$3 FOR UPDATE",[payout.destination_id,payout.beneficiary_type,payout.beneficiary_id])).rows[0];
+  if(!destination||destination.status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout destination is no longer verified'});}
+  if(destination.provider!==payout.payout_provider){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout provider no longer matches the verified destination'});}
+  let accountNumber=null,payoutIdentifier=null;
+  try{
+   if(destination.destination_kind==='bank')accountNumber=decryptBankAccount(destination.account_number_ciphertext);
+   else if(payout.beneficiary_type==='owner'&&['payoneer','paypal','crypto'].includes(destination.destination_kind))payoutIdentifier=decryptPayoutIdentifier(destination.payout_identifier_ciphertext);
+   else throw new Error('Unsupported payout destination kind');
+  }catch{await client.query('ROLLBACK');return reply.code(503).send({error:'Payout destination cannot be decrypted; verify encryption key configuration'});}
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_destination_revealed','payout_request',$2,$3::jsonb)",[req.user.id,payout.id,JSON.stringify({beneficiaryType:payout.beneficiary_type,provider:destination.provider,destinationKind:destination.destination_kind,accountLast4:destination.account_last4,reviewedBy:payout.reviewed_by})]);
+  await client.query('COMMIT');
+  reply.header('Cache-Control','no-store, private').header('Pragma','no-cache');
+  return {payoutId:payout.id,provider:destination.provider,destinationKind:destination.destination_kind,bankCode:destination.bank_code,accountName:destination.account_name,accountNumber,payoutIdentifier,payoutAsset:destination.payout_asset,payoutNetwork:destination.payout_network,payoutAmountUnits:payout.payout_amount_units?String(payout.payout_amount_units):null,currency:payout.currency,amountMinor:String(payout.amount_minor),warning:'Use only to execute this claimed payout. This response is sensitive and is not proof of transfer.'};
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+});
+app.get('/api/v1/admin/payout-destinations',{schema:{querystring:{type:'object',additionalProperties:false,properties:{status:{type:'string',enum:['pending','verified','disabled']},beneficiaryType:{type:'string',enum:['owner','developer']},limit:{type:'integer',minimum:1,maximum:100,default:50}}}}},async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
+ const values=[],where=[];
+ if(req.query.status){values.push(req.query.status);where.push('d.status=,{schema:{body:{type:'object',additionalProperties:false,required:['status','evidenceReference'],properties:{status:{type:'string',enum:['paid','failed']},providerReference:{type:'string',minLength:3,maxLength:200},transactionHash:{type:'string',minLength:32,maxLength:120},evidenceReference:{type:'string',minLength:8,maxLength:500},failureCode:{type:'string',minLength:3,maxLength:80}}}}},async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
+ if(req.body.evidenceReference.trim().length<8)return reply.code(400).send({error:'Settlement evidence reference must contain at least 8 non-space characters'});
+ if(req.body.status==='paid'&&req.body.providerReference!==undefined&&req.body.providerReference.trim().length<3)return reply.code(400).send({error:'Provider reference must contain at least 3 non-space characters'});
+ if(req.body.status==='failed'&&(!req.body.failureCode||req.body.failureCode.trim().length<3))return reply.code(400).send({error:'A specific failure code and independently reconciled provider/bank evidence are required before releasing reserved payout funds'});
+ if(req.body.status==='failed'&&req.body.failureCode.trim()!==req.body.failureCode)return reply.code(400).send({error:'Failure code must not contain surrounding whitespace'});
+ if(req.body.status==='paid'&&req.body.transactionHash!==undefined&&req.body.transactionHash.trim()!==req.body.transactionHash)return reply.code(400).send({error:'Blockchain transaction hash must not contain surrounding whitespace'});
+ let preverifiedCrypto=null;
+ if(req.body.status==='paid'&&req.body.transactionHash){const checked=await verifyOwnerCryptoPayoutOnChain(req.params.id,req.body.transactionHash,req.user.id);if(!checked.ok)return reply.code(checked.status).send({error:checked.error,reason:checked.reason});preverifiedCrypto=checked;}
+ let preverifiedPaypal=null;
+ if(req.body.status==='paid'&&req.body.providerReference){
+  const snapshot=(await pool.query("SELECT p.id,p.beneficiary_type,p.beneficiary_id,p.destination_id,p.amount_minor,p.currency,p.status,p.reviewed_by,p.execution_claimed_by,p.payout_provider,d.provider,d.destination_kind,d.payout_currency,d.payout_identifier_ciphertext,d.payout_identifier_fingerprint FROM marketplace_payout_requests p JOIN marketplace_payout_destinations d ON d.id=p.destination_id WHERE p.id=$1",[req.params.id])).rows[0];
+  if(snapshot?.beneficiary_type==='owner'&&snapshot.provider==='paypal_business'&&snapshot.destination_kind==='paypal'){
+   if(snapshot.status!=='processing'||snapshot.execution_claimed_by!==req.user.id||snapshot.reviewed_by===req.user.id)return reply.code(409).send({error:'A valid independent payout execution claim is required'});
+   if(snapshot.payout_provider!==snapshot.provider||snapshot.currency!=='USD'||snapshot.payout_currency!=='USD'||!snapshot.payout_identifier_ciphertext||!snapshot.payout_identifier_fingerprint)return reply.code(409).send({error:'PayPal payout rail or destination is invalid'});
+   let receiver;try{receiver=decryptPayoutIdentifier(snapshot.payout_identifier_ciphertext);}catch{return reply.code(503).send({error:'PayPal payout destination cannot be decrypted'});}
+   try{
+    const checked=await verifyPayPalPayoutBatch({batchId:req.body.providerReference,senderItemId:snapshot.id,receiver,amountMinor:Number(snapshot.amount_minor),currency:snapshot.currency});
+    if(!checked.verified)return reply.code(409).send({error:'PayPal has not confirmed the exact payout item for this payout request as successful',reason:checked.reason});
+    preverifiedPaypal={...checked,destinationId:snapshot.destination_id,beneficiaryId:snapshot.beneficiary_id,destinationFingerprint:snapshot.payout_identifier_fingerprint,amountMinor:String(snapshot.amount_minor),currency:snapshot.currency};
+   }catch(error){req.log.warn({err:error},'PayPal payout verification unavailable');return reply.code(503).send({error:'PayPal Payouts API verification is unavailable; payout remains reserved'});}
+  }
+ }
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const payout=(await client.query("SELECT * FROM marketplace_payout_requests WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  if(!payout||payout.status!=='processing'){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout must be claimed for execution before settlement'});}
+  if(payout.execution_claimed_by!==req.user.id){await client.query('ROLLBACK');return reply.code(403).send({error:'Only the administrator holding the execution claim can settle this payout'});}
+  if(preverifiedCrypto&&(payout.destination_id!==preverifiedCrypto.destinationId||String(payout.amount_minor)!==preverifiedCrypto.amountMinor||payout.currency!==preverifiedCrypto.currency||payout.payout_asset!==preverifiedCrypto.payoutAsset||payout.payout_network!==preverifiedCrypto.payoutNetwork||String(payout.payout_amount_units)!==preverifiedCrypto.payoutAmountUnits)){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout details changed after blockchain verification; verify a new transaction'});}
+  if(preverifiedPaypal&&(payout.destination_id!==preverifiedPaypal.destinationId||payout.beneficiary_id!==preverifiedPaypal.beneficiaryId||String(payout.amount_minor)!==preverifiedPaypal.amountMinor||payout.currency!==preverifiedPaypal.currency||payout.payout_provider!=='paypal_business')){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout details changed after PayPal verification; verify the exact payout item again'});}
+  if(payout.payout_provider==='wise_business'){await client.query('ROLLBACK');return reply.code(409).send({error:'Wise payouts are retired and cannot be newly settled; reconcile historical transfers separately'});}
+  if(!['owner','developer'].includes(payout.beneficiary_type)){await client.query('ROLLBACK');return reply.code(409).send({error:'Unsupported payout beneficiary type'});}
+  if(payout.reviewed_by===req.user.id){await client.query('ROLLBACK');return reply.code(403).send({error:'A different administrator must settle a payout approved by another administrator'});}
+  let settlementReference=req.body.providerReference||null,verifiedTxHash=null;
+  if(req.body.status==='paid'){
+   if(payout.beneficiary_type==='owner'){
+    const profile=(await client.query("SELECT entity_type,payout_kyc_status,merchant_verification_status FROM marketplace_owner_profiles WHERE owner_user_id=$1 FOR UPDATE",[payout.beneficiary_id])).rows[0];
+    if(!profile||profile.entity_type!=='perseroan_perorangan'||profile.payout_kyc_status!=='verified'||profile.merchant_verification_status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Owner merchant KYC must remain verified at payout settlement'});}
+    const destination=(await client.query("SELECT id,provider,destination_kind,payout_currency,payout_asset,payout_network,payout_identifier_ciphertext,payout_identifier_fingerprint,ownership_proof_method,ownership_proof_verified_at,status FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='owner' AND beneficiary_id=$2 FOR UPDATE",[payout.destination_id,payout.beneficiary_id])).rows[0];
+    if(!destination||destination.status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Owner payout destination is no longer verified'});}
+    if(preverifiedCrypto&&(destination.provider!==preverifiedCrypto.provider||destination.payout_identifier_fingerprint!==preverifiedCrypto.destinationFingerprint)){await client.query('ROLLBACK');return reply.code(409).send({error:'Crypto destination changed after on-chain verification; verify a new transaction'});}
+    if(payout.currency==='IDR'){
+     if(destination.provider!==payout.payout_provider||destination.destination_kind!=='bank'||destination.payout_currency!=='IDR'||!['bank_transfer'].includes(destination.provider)){await client.query('ROLLBACK');return reply.code(409).send({error:'Owner bank payout rail is no longer valid'});}
+     if(!req.body.providerReference){await client.query('ROLLBACK');return reply.code(400).send({error:'Bank transfer reference is required'});}
+     try{settlementReference=normalizeExternalReference(req.body.providerReference);}catch{await client.query('ROLLBACK');return reply.code(400).send({error:'Invalid bank transfer reference'});}
+    }else if(payout.currency==='USD'&&destination.destination_kind==='payoneer'){
+     if(process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true'||destination.provider!==payout.payout_provider||destination.provider!=='payoneer_business'||destination.payout_currency!=='USD'||destination.payout_asset||destination.payout_network||destination.ownership_proof_method!=='manual_payoneer_payee_review'||!destination.ownership_proof_verified_at||payout.payout_asset){await client.query('ROLLBACK');return reply.code(409).send({error:'Payoneer Mass Payout payee or program eligibility is no longer valid'});}
+     try{settlementReference=normalizeExternalReference(req.body.providerReference);}catch{await client.query('ROLLBACK');return reply.code(400).send({error:'Completed Payoneer payment/item reference is required; do not enter the shared batch ID'});}
+    }else if(payout.currency==='USD'&&destination.destination_kind==='paypal'){
+     if(destination.provider!==payout.payout_provider||destination.provider!=='paypal_business'||destination.payout_currency!=='USD'||destination.ownership_proof_method!=='manual_paypal_review'||!destination.ownership_proof_verified_at||payout.payout_asset){await client.query('ROLLBACK');return reply.code(409).send({error:'PayPal destination proof or payout currency is invalid'});}
+     if(!preverifiedPaypal||payout.destination_id!==preverifiedPaypal.destinationId||payout.beneficiary_id!==preverifiedPaypal.beneficiaryId||preverifiedPaypal.destinationFingerprint!==destination.payout_identifier_fingerprint||preverifiedPaypal.amountMinor!==String(payout.amount_minor)||preverifiedPaypal.currency!==payout.currency){await client.query('ROLLBACK');return reply.code(409).send({error:'PayPal Payouts API did not verify this exact payout request, destination and amount'});}
+     settlementReference=preverifiedPaypal.payoutItemId;
+    }else if(payout.currency==='USD'&&destination.destination_kind==='crypto'&&payout.payout_asset){
+     const rails={usdt_trc20:{asset:'USDT',network:'TRC20',decimals:6},usdt_bep20:{asset:'USDT',network:'BEP20',decimals:18},usdc_solana:{asset:'USDC',network:'SOLANA',decimals:6}};
+     const rail=rails[destination.provider];
+     if(!rail||destination.payout_asset!==rail.asset||destination.payout_network!==rail.network||payout.payout_asset!==rail.asset||payout.payout_network!==rail.network||destination.payout_currency!=='USD'||destination.ownership_proof_method!=='wallet_signature'||!destination.ownership_proof_verified_at||!payout.payout_amount_units||String(payout.payout_amount_units)!==amountMinorToTokenUnits(Number(payout.amount_minor),rail.decimals)){await client.query('ROLLBACK');return reply.code(409).send({error:'Crypto payout rail or wallet ownership proof is invalid'});}
+     if(!req.body.transactionHash||!preverifiedCrypto){await client.query('ROLLBACK');return reply.code(400).send({error:'A verified outgoing blockchain transaction hash / signature is required'});}
+     verifiedTxHash=preverifiedCrypto.transactionHash;settlementReference=preverifiedCrypto.transactionHash;
+    }else{await client.query('ROLLBACK');return reply.code(409).send({error:'Owner payout currency does not match the selected destination rail'});}
+   }else if(payout.beneficiary_type==='developer'){
+    const profile=(await client.query("SELECT id,verification_status FROM developer_profiles WHERE id=$1 FOR UPDATE",[payout.beneficiary_id])).rows[0];
+    if(!profile||profile.verification_status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Seller identity must remain verified at payout settlement'});}
+    const destination=(await client.query("SELECT id,provider FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='developer' AND beneficiary_id=$2 AND status='verified' FOR UPDATE",[payout.destination_id,payout.beneficiary_id])).rows[0];
+    if(!destination||destination.provider!==payout.payout_provider){await client.query('ROLLBACK');return reply.code(409).send({error:'Seller payout destination is no longer verified'});}
+    if(!req.body.providerReference){await client.query('ROLLBACK');return reply.code(400).send({error:'Seller payout provider reference is required'});}
+    try{settlementReference=normalizeExternalReference(req.body.providerReference);}catch{await client.query('ROLLBACK');return reply.code(400).send({error:'Invalid seller payout provider reference'});}
+   }
+  }
+  const clearingId=await ensureBillingAccount(client,{type:'payout_clearing',currency:payout.currency,normalBalance:'credit'});
+  if(req.body.status==='paid'){
+   const cashId=await ensureBillingAccount(client,{type:'psp_clearing',ownerRef:providerClearingOwnerRef(payout.payout_provider),currency:payout.currency,normalBalance:'debit'});
+   await postBalancedTransaction(client,{idempotencyKey:'payout-paid:'+payout.id,source:payout.beneficiary_type==='owner'?'owner_payout':'seller_payout',description:'Payout settled '+payout.id,metadata:{providerReference:settlementReference,payoutAsset:payout.payout_asset||null,payoutNetwork:payout.payout_network||null,transactionHash:verifiedTxHash},createdBy:req.user.id,postings:[{accountId:clearingId,debit:payout.amount_minor},{accountId:cashId,credit:payout.amount_minor}]});
+   await client.query("UPDATE marketplace_payout_requests SET status='paid',provider_reference=$1,payout_transaction_hash=$2,payout_transaction_verified_at=CASE WHEN $2 IS NOT NULL THEN now() ELSE NULL END,settlement_evidence_reference=$3,settled_by=$4,processed_at=now() WHERE id=$5",[settlementReference,verifiedTxHash,req.body.evidenceReference,req.user.id,payout.id]);
+  }else{
+   // A typed failure code and free-text reference do not prove that no transfer occurred.
+   // Keep reserved funds in payout_clearing until an independent provider/bank reconciliation resolves the outcome.
+   await client.query("UPDATE marketplace_payout_requests SET status='reconciliation_hold',failure_code=$1,settlement_evidence_reference=$2,settled_by=$3,processed_at=now(),execution_claimed_by=NULL,execution_claimed_at=NULL WHERE id=$4",[req.body.failureCode,req.body.evidenceReference,req.user.id,payout.id]);
+   await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_failure_held','payout_request',$2,$3::jsonb)",[req.user.id,payout.id,JSON.stringify({failureCode:req.body.failureCode,evidenceReference:req.body.evidenceReference,requiresIndependentReconciliation:true,reservedFundsRetained:true})]);
+   await client.query('COMMIT');
+   return reply.code(202).send({id:payout.id,status:'reconciliation_hold',reconciliationRequired:true,reservedFundsRetained:true});
+  }
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_settled','payout_request',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({status:req.body.status,providerReference:req.body.status==='paid'?settlementReference:null,providerBatchReference:preverifiedPaypal?.batchId||null,paypalTransactionId:preverifiedPaypal?.transactionId||null,paypalSenderItemId:preverifiedPaypal?.senderItemId||null,transactionHash:verifiedTxHash,evidenceReference:req.body.evidenceReference,failureCode:req.body.status==='failed'?(req.body.failureCode||'PAYOUT_FAILED'):null})]);
+  await client.query('COMMIT');return {id:payout.id,status:req.body.status,transactionVerified:Boolean(verifiedTxHash)};
+ }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Payout transaction hash or provider reference has already been used'});throw error;}finally{client.release();}
+});
+
+app.post('/api/v1/owner/settlement-accounts',{schema:{body:{type:'object',additionalProperties:false,required:['provider','payoutMethod','accountLabel','settlementCurrency'],properties:{provider:{type:'string',enum:['lemon_squeezy','payoneer_business']},payoutMethod:{type:'string',enum:['bank_transfer','paypal','receiving_account']},accountLabel:{type:'string',minLength:2,maxLength:120},externalAccountReference:{type:'string',maxLength:200},accountEmail:{type:'string',format:'email',maxLength:254},settlementCurrency:{type:'string',pattern:'^[A-Z]{3}$'}}}}},async(req,reply)=>{
+ if(req.user.role!=='owner')return reply.code(403).send({error:'Owner role required'});
+ if(req.body.provider==='payoneer_business'&&process.env.PAYONEER_RECEIVING_ACCOUNT_ENABLED!=='true')return reply.code(503).send({error:'Payoneer settlement account is disabled until receiving-account eligibility is confirmed'});
+ const profile=(await pool.query("SELECT entity_type,merchant_verification_status FROM marketplace_owner_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
+ if(!profile||profile.entity_type!=='perseroan_perorangan'||profile.merchant_verification_status!=='verified')return reply.code(409).send({error:'Verified PT Perorangan merchant profile required'});
+ if(req.body.provider==='lemon_squeezy'&&req.body.payoutMethod==='receiving_account')return reply.code(400).send({error:'Invalid Lemon Squeezy payout method'});
+ if(req.body.provider==='payoneer_business'&&(req.body.payoutMethod!=='receiving_account'||req.body.settlementCurrency!=='USD'||String(req.body.externalAccountReference||'').trim().length<8||!req.body.accountEmail))return reply.code(400).send({error:'Payoneer Business settlement requires a USD receiving account reference and verified account email'});
+ const {rows}=await pool.query("INSERT INTO marketplace_owner_settlement_accounts(owner_user_id,provider,payout_method,account_label,external_account_reference,account_email,settlement_currency) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(owner_user_id,provider,payout_method,settlement_currency) DO UPDATE SET account_label=EXCLUDED.account_label,external_account_reference=EXCLUDED.external_account_reference,account_email=EXCLUDED.account_email,eligibility_status='pending',verification_status='pending',updated_at=now() RETURNING id,provider,payout_method,account_label,external_account_reference,account_email,settlement_currency,eligibility_status,verification_status,created_at",[req.user.id,req.body.provider,req.body.payoutMethod,req.body.accountLabel.trim(),req.body.externalAccountReference||null,req.body.accountEmail||null,req.body.settlementCurrency]);
+ return reply.code(201).send(rows[0]);
+});
+app.get('/api/v1/owner/settlement-accounts',async(req,reply)=>{
+ if(req.user.role!=='owner')return reply.code(403).send({error:'Owner role required'});
+ const accounts=(await pool.query("SELECT id,provider,payout_method,account_label,external_account_reference,account_email,settlement_currency,eligibility_status,verification_status,verified_at,review_note,created_at FROM marketplace_owner_settlement_accounts WHERE owner_user_id=$1 ORDER BY created_at DESC",[req.user.id])).rows;
+ const settlements=(await pool.query("SELECT id,settlement_account_id,provider,external_payout_reference,gross_amount_minor,fee_amount_minor,net_amount_minor,currency,status,expected_arrival_at,settled_at,bank_statement_reference,evidence_reference,created_at FROM marketplace_owner_settlement_records WHERE owner_user_id=$1 ORDER BY created_at DESC LIMIT 100",[req.user.id])).rows;
+ return {accounts,settlements};
+});
+app.get('/api/v1/admin/settlement-accounts',async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Admin role required'});
+ const status=String(req.query.status||'pending');
+ const where=status==='all'?'':"WHERE a.eligibility_status='pending' OR a.verification_status='pending'";
+ const {rows}=await pool.query("SELECT a.id,a.owner_user_id,p.legal_name,p.company_name,a.provider,a.payout_method,a.settlement_currency,a.account_label,a.external_account_reference,a.account_email,a.eligibility_status,a.verification_status,a.review_note,a.created_at FROM marketplace_owner_settlement_accounts a LEFT JOIN marketplace_owner_profiles p ON p.owner_user_id=a.owner_user_id "+where+" ORDER BY a.created_at ASC LIMIT 200");
+ return {items:rows,payoneerReceivingAccountEnabled:process.env.PAYONEER_RECEIVING_ACCOUNT_ENABLED==='true'};
+});
+app.post('/api/v1/admin/settlement-accounts/:id/review',{schema:{body:{type:'object',additionalProperties:false,required:['eligibilityStatus','verificationStatus','note'],properties:{eligibilityStatus:{type:'string',enum:['eligible','ineligible','disabled']},verificationStatus:{type:'string',enum:['verified','rejected']},note:{type:'string',minLength:8,maxLength:500}}}}},async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
+ if(req.body.eligibilityStatus==='eligible'&&req.body.verificationStatus!=='verified')return reply.code(400).send({error:'Eligible accounts must be independently verified'});
+ const existingAccount=(await pool.query("SELECT provider FROM marketplace_owner_settlement_accounts WHERE id=$1",[req.params.id])).rows[0];
+ if(!existingAccount)return reply.code(404).send({error:'Settlement account not found'});
+ if(existingAccount.provider==='wise_business'&&(req.body.eligibilityStatus==='eligible'||req.body.verificationStatus==='verified'))return reply.code(409).send({error:'Wise settlement accounts are retired and cannot be reactivated'});
+ if(existingAccount.provider==='payoneer_business'&&req.body.eligibilityStatus==='eligible'&&process.env.PAYONEER_RECEIVING_ACCOUNT_ENABLED!=='true')return reply.code(503).send({error:'Payoneer receiving-account eligibility is not enabled'});
+ const result=await pool.query("UPDATE marketplace_owner_settlement_accounts SET eligibility_status=$1,verification_status=$2,verified_at=CASE WHEN $2='verified' THEN now() ELSE NULL END,review_note=$3,updated_at=now() WHERE id=$4 RETURNING id,provider,eligibility_status,verification_status,verified_at",[req.body.eligibilityStatus,req.body.verificationStatus,req.body.note||null,req.params.id]);
+ if(!result.rowCount)return reply.code(404).send({error:'Settlement account not found'});
+ await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.settlement_account_reviewed','owner_settlement_account',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({eligibilityStatus:req.body.eligibilityStatus,verificationStatus:req.body.verificationStatus,note:req.body.note||null})]);
+ return result.rows[0];
+});
+app.post('/api/v1/admin/settlement-records',{schema:{body:{type:'object',additionalProperties:false,required:['settlementAccountId','externalPayoutReference','grossAmountMinor','feeAmountMinor','netAmountMinor','currency','idempotencyKey'],properties:{settlementAccountId:{type:'string',format:'uuid'},externalPayoutReference:{type:'string',minLength:2,maxLength:200},grossAmountMinor:{type:'integer',minimum:1,maximum:9007199254740991},feeAmountMinor:{type:'integer',minimum:0,maximum:9007199254740991},netAmountMinor:{type:'integer',minimum:1,maximum:9007199254740991},currency:{type:'string',pattern:'^[A-Z]{3}$'},idempotencyKey:{type:'string',minLength:8,maxLength:200},expectedArrivalAt:{type:'string',format:'date-time'},evidenceReference:{type:'string',maxLength:500}}}}},async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Admin role required'});
+ if(req.body.grossAmountMinor-req.body.feeAmountMinor!==req.body.netAmountMinor)return reply.code(400).send({error:'Net settlement must equal gross less fees'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const account=(await client.query("SELECT id,owner_user_id,provider,settlement_currency,eligibility_status,verification_status FROM marketplace_owner_settlement_accounts WHERE id=$1 FOR UPDATE",[req.body.settlementAccountId])).rows[0];
+  if(!account){await client.query('ROLLBACK');return reply.code(404).send({error:'Settlement account not found'});}
+  if(account.provider==='wise_business'){await client.query('ROLLBACK');return reply.code(409).send({error:'Wise is retired; no new settlement records can be created for historical Wise accounts'});}
+  if(account.eligibility_status!=='eligible'||account.verification_status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Settlement account is not eligible and verified'});}
+  if(account.settlement_currency!==req.body.currency){await client.query('ROLLBACK');return reply.code(400).send({error:'Settlement currency mismatch'});}
+  const {rows}=await client.query("INSERT INTO marketplace_owner_settlement_records(owner_user_id,settlement_account_id,provider,external_payout_reference,gross_amount_minor,fee_amount_minor,net_amount_minor,currency,status,expected_arrival_at,evidence_reference,idempotency_key,recorded_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'reported',$9,$10,$11,$12) ON CONFLICT(idempotency_key) DO NOTHING RETURNING id,provider,external_payout_reference,gross_amount_minor,fee_amount_minor,net_amount_minor,currency,status,created_at",[account.owner_user_id,account.id,account.provider,req.body.externalPayoutReference,req.body.grossAmountMinor,req.body.feeAmountMinor,req.body.netAmountMinor,req.body.currency,req.body.expectedArrivalAt||null,req.body.evidenceReference||null,req.body.idempotencyKey,req.user.id]);
+  if(!rows[0]){await client.query('ROLLBACK');return reply.code(409).send({error:'Duplicate settlement record or idempotency key'});}
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.settlement_recorded','owner_settlement_record',$2,$3::jsonb)",[req.user.id,rows[0].id,JSON.stringify({provider:account.provider,externalPayoutReference:req.body.externalPayoutReference,netAmountMinor:req.body.netAmountMinor,currency:req.body.currency})]);
+  await client.query('COMMIT');return reply.code(201).send(rows[0]);
+ }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Settlement provider reference or idempotency key already exists'});throw error;}finally{client.release();}
+});
+app.post('/api/v1/admin/settlement-records/:id/reconcile',{schema:{body:{type:'object',additionalProperties:false,required:['bankStatementReference'],properties:{bankStatementReference:{type:'string',minLength:3,maxLength:200},settledAt:{type:'string',format:'date-time'}}}}},async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin reconciliation required'});
+ const bankReference=String(req.body.bankStatementReference||'').trim();
+ if(bankReference.length<3)return reply.code(400).send({error:'A non-empty bank statement line reference is required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const record=(await client.query("SELECT * FROM marketplace_owner_settlement_records WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  if(!record||!['reported','in_transit'].includes(record.status)){await client.query('ROLLBACK');return reply.code(409).send({error:'Settlement record is not reconcilable'});}
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('owner-settlement'),hashtext($1))",[record.owner_user_id]);
+  const account=(await client.query("SELECT id,owner_user_id,provider,settlement_currency,eligibility_status,verification_status FROM marketplace_owner_settlement_accounts WHERE id=$1 FOR UPDATE",[record.settlement_account_id])).rows[0];
+  if(!account||account.owner_user_id!==record.owner_user_id||account.provider!==record.provider||account.settlement_currency!==record.currency||account.eligibility_status!=='eligible'||account.verification_status!=='verified'){
+   await client.query('ROLLBACK');return reply.code(409).send({error:'Provider settlement account must remain eligible, verified and currency-matched'});
+  }
+  const gross=BigInt(record.gross_amount_minor),fee=BigInt(record.fee_amount_minor),net=BigInt(record.net_amount_minor);
+  if(gross<=0n||fee<0n||gross-fee!==net||net<=0n){await client.query('ROLLBACK');return reply.code(409).send({error:'Settlement gross, fee and net amounts are inconsistent'});}
+  const providerRef=providerClearingOwnerRef(record.provider);
+  const clearingId=await ensureBillingAccount(client,{type:'psp_clearing',ownerRef:providerRef,currency:record.currency,normalBalance:'debit'});
+  const bankId=await ensureBillingAccount(client,{type:'bank_cash',ownerRef:record.owner_user_id,currency:record.currency,normalBalance:'debit'});
+  const clearingBalance=BigInt(await getBillingBalance(client,{type:'psp_clearing',ownerRef:providerRef,currency:record.currency}));
+  if(clearingBalance<gross){await client.query('ROLLBACK');return reply.code(409).send({error:'Insufficient verified provider clearing balance; do not reconcile funds that have not been received'});}
+  const postings=[{accountId:bankId,debit:net},{accountId:clearingId,credit:gross}];
+  if(fee>0n){
+   const feeId=await ensureBillingAccount(client,{type:'provider_fee_expense',ownerRef:providerRef,currency:record.currency,normalBalance:'debit'});
+   postings.splice(1,0,{accountId:feeId,debit:fee});
+  }
+  await postBalancedTransaction(client,{idempotencyKey:'settlement-reconciled:'+record.id,source:'provider_settlement',description:'Provider settlement reconciled to PT bank account',metadata:{provider:record.provider,externalPayoutReference:record.external_payout_reference,grossAmountMinor:String(gross),feeAmountMinor:String(fee),netAmountMinor:String(net),bankStatementReference:bankReference},createdBy:req.user.id,postings});
+  await client.query("UPDATE marketplace_owner_settlement_records SET status='reconciled',bank_statement_reference=$1,settled_at=$2,updated_at=now() WHERE id=$3",[bankReference,req.body.settledAt||new Date().toISOString(),record.id]);
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.settlement_reconciled','owner_settlement_record',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({provider:record.provider,grossAmountMinor:String(gross),feeAmountMinor:String(fee),netAmountMinor:String(net),bankStatementReference:bankReference})]);
+  await client.query('COMMIT');return {id:record.id,status:'reconciled',grossAmountMinor:String(gross),feeAmountMinor:String(fee),netAmountMinor:String(net)};
+ }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Bank statement reference has already been used for another settlement'});throw error;}finally{client.release();}
+});
+app.post('/api/v1/integrations/lemon-squeezy/buyer-webhook',{config:{rawBody:true}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const secret=process.env.LEMON_SQUEEZY_WEBHOOK_SECRET||'';
+ if(!verifyLemonSqueezyWebhook(req.rawBody,req.headers['x-signature'],secret))return reply.code(401).send({error:'Invalid Lemon Squeezy webhook signature'});
+ let body;try{body=JSON.parse(req.rawBody);}catch{return reply.code(400).send({error:'Invalid webhook JSON'});}
+ const eventName=body?.meta?.event_name,headerEvent=String(req.headers['x-event-name']||'');
+ if(typeof eventName!=='string'||!eventName||eventName.length>100||headerEvent!==eventName)return reply.code(400).send({error:'Webhook event header does not match the signed payload'});
+ const hash=providerWebhookPayloadHash(req.rawBody),eventId=settlementEventIdentity('lemon_squeezy',body,null,hash);
+ if(!eventId)return reply.code(400).send({error:'Missing Lemon Squeezy event identity'});
+ if(eventName!=='order_created'){
+  const refundEvents=['order_refunded','subscription_payment_refunded','dispute_created','dispute_resolved'];
+  const resourceId=String(body?.data?.id||''),resourceType=String(body?.data?.type||'');
+  const eventAttributes=body?.data?.attributes||{};
+  const linkedOrderId=resourceType==='orders'?resourceId:String(eventAttributes.order_id||eventAttributes.order?.data?.id||'');
+  const storeMatches=Boolean(process.env.LEMON_SQUEEZY_STORE_ID)&&String(eventAttributes.store_id||'')===String(process.env.LEMON_SQUEEZY_STORE_ID);
+  const modeMatches=typeof eventAttributes.test_mode==='boolean'&&eventAttributes.test_mode===(process.env.LEMON_SQUEEZY_TEST_MODE==='true');
+  const requiresPaymentReview=refundEvents.includes(eventName)&&/^[0-9]{1,24}$/.test(linkedOrderId)&&storeMatches&&modeMatches;
+  const client=await pool.connect();
+  try{
+   await client.query('BEGIN');
+   let linkedIntent=null;
+   const customIntentId=String(body?.meta?.custom_data?.wallet_topup_intent_id||'');
+   // Read only to discover the wallet lock key. Acquire the wallet lock before
+   // taking the intent row lock so a concurrent Buyer debit cannot slip
+   // between a refund event and its durable hold.
+   if(/^[0-9a-f-]{36}$/i.test(customIntentId))linkedIntent=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE id=$1 AND payment_method='lemon_squeezy'",[customIntentId])).rows[0];
+   if(!linkedIntent&&requiresPaymentReview)linkedIntent=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE payment_method='lemon_squeezy' AND transaction_reference=$1",[linkedOrderId])).rows[0];
+   let walletHoldCreated=false;
+   const canBindUnclaimedOrder=linkedIntent&&!linkedIntent.transaction_reference&&['pending','awaiting_payment','manual_review'].includes(linkedIntent.status);
+   if(linkedIntent&&requiresPaymentReview&&(String(linkedIntent.transaction_reference||'')===linkedOrderId||canBindUnclaimedOrder)){
+    await lockBuyerWalletForException(client,linkedIntent.customer_id,linkedIntent.wallet_currency||'USD');
+    linkedIntent=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE id=$1 AND payment_method='lemon_squeezy' FOR UPDATE",[linkedIntent.id])).rows[0];
+    const orderStillMatches=linkedIntent&&(String(linkedIntent.transaction_reference||'')===linkedOrderId||(!linkedIntent.transaction_reference&&['pending','awaiting_payment','manual_review'].includes(linkedIntent.status)));
+    if(orderStillMatches){
+     await client.query("UPDATE marketplace_alt_payment_intents SET status='manual_review',transaction_reference=COALESCE(transaction_reference,$2),updated_at=now() WHERE id=$1 AND status IN ('pending','paid','awaiting_payment','manual_review')",[linkedIntent.id,linkedOrderId]);
+     await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,'lemon_squeezy',$2,$3,'lemon_squeezy_webhook','pending') ON CONFLICT(provider,external_event_id) DO NOTHING",[linkedIntent.id,eventId,hash]);
+     const holdInsert=await client.query("INSERT INTO marketplace_wallet_payment_holds(customer_id,payment_intent_id,provider,external_event_id,currency,amount_minor,reason,status) VALUES($1,$2,'lemon_squeezy',$3,$4,$5,$6,'active') ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[linkedIntent.customer_id,linkedIntent.id,eventId,linkedIntent.wallet_currency||'USD',linkedIntent.amount_minor,eventName]);
+     walletHoldCreated=Boolean(holdInsert.rowCount);
+    }
+   }
+   const webhookInsert=await client.query("INSERT INTO marketplace_provider_webhook_events(provider,external_event_id,event_type,payload_hash,signature_scheme,signature_valid,processing_status,related_order_id) VALUES('lemon_squeezy',$1,$2,$3,'hmac_sha256',true,'manual_review',$4) ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[eventId,eventName,hash,requiresPaymentReview?linkedOrderId:null]);
+   if(!webhookInsert.rowCount){
+    const priorWebhook=(await client.query("SELECT payload_hash,event_type FROM marketplace_provider_webhook_events WHERE provider='lemon_squeezy' AND external_event_id=$1 FOR UPDATE",[eventId])).rows[0];
+    const incoming=Buffer.from(hash,'hex'),stored=Buffer.from(priorWebhook?.payload_hash||'','hex');
+    if(!priorWebhook||priorWebhook.event_type!==eventName||incoming.length!==stored.length||!timingSafeEqual(incoming,stored)){await client.query('ROLLBACK');return reply.code(409).send({error:'Lemon Squeezy event identity was reused with a different payload'});}
+   }
+   await client.query('COMMIT');return {accepted:true,processing:'manual_review',walletHoldCreated};
+  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+ }
+ const orderId=String(body?.data?.id||''),intentId=String(body?.meta?.custom_data?.wallet_topup_intent_id||'');
+ if(!/^[0-9]{1,24}$/.test(orderId)||!/^[0-9a-f-]{36}$/i.test(intentId))return reply.code(400).send({error:'Invalid Lemon Squeezy order or payment intent reference'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const intent=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE id=$1 FOR UPDATE",[intentId])).rows[0];
+  if(!intent||intent.payment_method!=='lemon_squeezy'){await client.query('ROLLBACK');return {accepted:true,processing:'manual_review',reason:'payment_intent_not_found'};}
+  const priorRefundEvents=(await client.query("SELECT external_event_id,event_type,payload_hash FROM marketplace_provider_webhook_events WHERE provider='lemon_squeezy' AND related_order_id=$1 AND event_type IN ('order_refunded','subscription_payment_refunded','dispute_created','dispute_resolved') ORDER BY external_event_id ASC FOR UPDATE",[orderId])).rows;
+  if(priorRefundEvents.length){
+   await lockBuyerWalletForException(client,intent.customer_id,intent.wallet_currency||'USD');
+   await client.query("UPDATE marketplace_alt_payment_intents SET status='manual_review',transaction_reference=COALESCE(transaction_reference,$2),updated_at=now() WHERE id=$1",[intent.id,orderId]);
+   let walletHoldCreated=false;
+   for(const priorEvent of priorRefundEvents){
+    await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,'lemon_squeezy',$2,$3,'lemon_squeezy_webhook','pending') ON CONFLICT(provider,external_event_id) DO NOTHING",[intent.id,priorEvent.external_event_id,priorEvent.payload_hash]);
+    const holdInsert=await client.query("INSERT INTO marketplace_wallet_payment_holds(customer_id,payment_intent_id,provider,external_event_id,currency,amount_minor,reason,status) VALUES($1,$2,'lemon_squeezy',$3,$4,$5,$6,'active') ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[intent.customer_id,intent.id,priorEvent.external_event_id,intent.wallet_currency||'USD',intent.amount_minor,priorEvent.event_type]);
+    walletHoldCreated=walletHoldCreated||Boolean(holdInsert.rowCount);
+   }
+   await client.query('COMMIT');return {accepted:true,processing:'manual_review',reason:'prior_refund_or_dispute_exception',walletHoldCreated};
+  }
+  const prior=(await client.query("SELECT payment_intent_id,payload_hash FROM marketplace_alt_payment_events WHERE provider='lemon_squeezy' AND external_event_id=$1 FOR UPDATE",[orderId])).rows[0];
+  if(prior){
+   if(String(prior.payment_intent_id)!==String(intent.id)||prior.payload_hash!==hash){await client.query('ROLLBACK');return reply.code(409).send({error:'Lemon Squeezy order identity was reused with a different payment intent or payload'});}
+   if(intent.status==='paid'&&String(intent.transaction_reference)===orderId){await client.query('COMMIT');return {accepted:true,duplicate:true,status:'paid'};}
+  }
+  const testMode=process.env.LEMON_SQUEEZY_TEST_MODE==='true';
+  const valid=validateLemonSqueezyWalletOrder(body,{storeId:process.env.LEMON_SQUEEZY_STORE_ID,variantId:process.env.LEMON_SQUEEZY_VARIANT_ID,amountMinor:Number(intent.amount_minor),intentId:intent.id,testMode});
+  if(!valid.ok||!['pending','awaiting_payment'].includes(intent.status)||new Date(intent.expires_at).getTime()<Date.now()){
+   if(['pending','awaiting_payment'].includes(intent.status))await client.query("UPDATE marketplace_alt_payment_intents SET status='manual_review',updated_at=now() WHERE id=$1",[intent.id]);
+   await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,'lemon_squeezy',$2,$3,'lemon_squeezy_webhook','pending') ON CONFLICT(provider,external_event_id) DO NOTHING",[intent.id,orderId,hash]);
+   await client.query('COMMIT');return {accepted:true,processing:'manual_review',reason:valid.reason||'intent_not_active'};
+  }
+  if(prior){await client.query('ROLLBACK');return reply.code(409).send({error:'Lemon Squeezy order was already associated with another processing attempt'});}
+  const walletId=await ensureBillingAccount(client,{type:'buyer_wallet',ownerRef:intent.customer_id,currency:'USD',normalBalance:'credit'});
+  const clearingId=await ensureBillingAccount(client,{type:'psp_clearing',ownerRef:providerClearingOwnerRef('lemon_squeezy'),currency:'USD',normalBalance:'debit'});
+  await postBalancedTransaction(client,{idempotencyKey:'alt-wallet-topup:'+intent.id,source:'wallet_topup',description:'Lemon Squeezy wallet top-up',metadata:{provider:'lemon_squeezy',orderId,checkoutId:intent.provider_reference},postings:[{accountId:clearingId,debit:intent.amount_minor},{accountId:walletId,credit:intent.amount_minor}]});
+  await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,'lemon_squeezy',$2,$3,'lemon_squeezy_webhook','verified')",[intent.id,orderId,hash]);
+  await client.query("UPDATE marketplace_alt_payment_intents SET status='paid',transaction_reference=$1,paid_at=now(),updated_at=now() WHERE id=$2",[orderId,intent.id]);
+  await client.query('COMMIT');return {accepted:true,status:'paid',walletCurrency:'USD',amountMinor:intent.amount_minor};
+ }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Lemon Squeezy order has already been claimed'});throw error;}finally{client.release();}
+});
+app.get('/api/v1/admin/wallet-payments',async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Admin role required'});
+ await pool.query("UPDATE marketplace_alt_payment_intents SET status='expired',updated_at=now() WHERE payment_method='payoneer_transfer' AND status='awaiting_payment' AND expires_at<=now()");
+ const {rows}=await pool.query("SELECT i.id,i.customer_id,c.email AS customer_email,i.wallet_currency,i.amount_minor,i.asset_code,i.asset_amount,i.provider_reference,i.status,i.expires_at,i.created_at,e.external_event_id AS late_transfer_reference,e.verification_status AS late_transfer_status FROM marketplace_alt_payment_intents i JOIN marketplace_customers c ON c.id=i.customer_id LEFT JOIN LATERAL (SELECT external_event_id,verification_status FROM marketplace_alt_payment_events WHERE payment_intent_id=i.id AND provider='payoneer_transfer' ORDER BY created_at DESC LIMIT 1) e ON true WHERE i.payment_method='payoneer_transfer' AND i.status IN ('awaiting_payment','expired','manual_review') ORDER BY i.created_at ASC LIMIT 100");
+ return {items:rows};
+});
+app.post('/api/v1/admin/wallet-payments/:id/confirm',{schema:{body:{type:'object',additionalProperties:false,required:['bankStatementReference','payerApprovalReference','note'],properties:{bankStatementReference:{type:'string',minLength:3,maxLength:200},payerApprovalReference:{type:'string',minLength:3,maxLength:200},note:{type:'string',minLength:8,maxLength:500}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin confirmation required'});
+ if(process.env.PAYONEER_RECEIVING_ACCOUNT_ENABLED!=='true')return reply.code(503).send({error:'Payoneer receiving-account credits are disabled pending provider eligibility confirmation'});
+ const bankReferenceRaw=String(req.body.bankStatementReference||'');
+ let bankReference;try{bankReference=normalizeExternalReference(bankReferenceRaw);}catch{return reply.code(400).send({error:'Invalid bank statement reference'});}
+ const payerApprovalReference=String(req.body.payerApprovalReference||'').normalize('NFKC').trim();
+ const note=String(req.body.note||'').normalize('NFKC').trim();
+ if(payerApprovalReference.length<3||note.length<8)return reply.code(400).send({error:'Independent payer approval reference and review note are required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const intent=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  if(!intent||intent.payment_method!=='payoneer_transfer'||intent.status!=='awaiting_payment'){await client.query('ROLLBACK');return reply.code(409).send({error:'Payoneer transfer intent is not awaiting confirmation'});}
+  if(new Date(intent.expires_at).getTime()<=Date.now()){
+   await client.query("UPDATE marketplace_alt_payment_intents SET status='expired',updated_at=now() WHERE id=$1",[intent.id]);
+   await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payoneer_late_transfer_required','wallet_payment_intent',$2,$3::jsonb)",[req.user.id,intent.id,JSON.stringify({reason:'expired_before_admin_confirmation',bankStatementReference:bankReference})]);
+   await client.query('COMMIT');return reply.code(409).send({error:'Payoneer transfer intent expired; use the late-transfer evidence review. No wallet credit was made.'});
+  }
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('payoneer-bank-statement-reference'),hashtext($1))",[bankReference]);
+  const reservedEvent=await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,'payoneer_transfer',$2,$3,'manual_bank_review','verified') ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING payment_intent_id",[intent.id,bankReference,createHash('sha256').update(bankReference).digest('hex')]);
+  if(!reservedEvent.rowCount){await client.query('ROLLBACK');return reply.code(409).send({error:'Payoneer bank statement reference has already been used'});}
+  const walletId=await ensureBillingAccount(client,{type:'buyer_wallet',ownerRef:intent.customer_id,currency:'IDR',normalBalance:'credit'});
+  const clearingId=await ensureBillingAccount(client,{type:'psp_clearing',ownerRef:providerClearingOwnerRef('payoneer_transfer'),currency:'IDR',normalBalance:'debit'});
+  await postBalancedTransaction(client,{idempotencyKey:'alt-wallet-topup:'+intent.id,source:'wallet_topup',description:'Payoneer bank transfer wallet top-up',metadata:{bankStatementReference:bankReference,payerApprovalReference,note},createdBy:req.user.id,postings:[{accountId:clearingId,debit:intent.amount_minor},{accountId:walletId,credit:intent.amount_minor}]});
+  await client.query("UPDATE marketplace_alt_payment_intents SET status='paid',transaction_reference=$1,paid_at=now(),updated_at=now() WHERE id=$2",[bankReference,intent.id]);
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payoneer_transfer_confirmed','wallet_payment_intent',$2,$3::jsonb)",[req.user.id,intent.id,JSON.stringify({bankStatementReference:bankReference,payerApprovalReference,note})]);
+  await client.query('COMMIT');return {id:intent.id,status:'paid'};
+ }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Bank statement reference has already been used'});throw error;}finally{client.release();}
+});
+app.post('/api/v1/admin/wallet-payments/:id/late-review',{schema:{body:{type:'object',additionalProperties:false,required:['bankStatementReference','payerApprovalReference','note'],properties:{bankStatementReference:{type:'string',minLength:3,maxLength:200},payerApprovalReference:{type:'string',minLength:3,maxLength:200},note:{type:'string',minLength:8,maxLength:500}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
+ if(process.env.PAYONEER_RECEIVING_ACCOUNT_ENABLED!=='true')return reply.code(503).send({error:'Payoneer receiving-account review is disabled'});
+ let bankReference;try{bankReference=normalizeExternalReference(req.body.bankStatementReference);}catch{return reply.code(400).send({error:'Invalid bank statement reference'});}
+ const payerApprovalReference=String(req.body.payerApprovalReference||'').normalize('NFKC').trim();
+ const note=String(req.body.note||'').normalize('NFKC').trim();
+ if(payerApprovalReference.length<3||note.length<8)return reply.code(400).send({error:'Independent payer approval reference and review note are required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const intent=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  if(!intent||intent.payment_method!=='payoneer_transfer'){await client.query('ROLLBACK');return reply.code(404).send({error:'Payoneer transfer intent not found'});}
+  if(intent.status==='awaiting_payment'&&new Date(intent.expires_at).getTime()<=Date.now()){
+   await client.query("UPDATE marketplace_alt_payment_intents SET status='expired',updated_at=now() WHERE id=$1",[intent.id]);intent.status='expired';
+  }
+  if(!['expired','manual_review'].includes(intent.status)){await client.query('ROLLBACK');return reply.code(409).send({error:'Late-transfer evidence can only be recorded for expired or manual-review intents'});}
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('payoneer-bank-statement-reference'),hashtext($1))",[bankReference]);
+  const inserted=await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,'payoneer_transfer',$2,$3,'manual_bank_review','pending') ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[intent.id,bankReference,createHash('sha256').update(bankReference).digest('hex')]);
+  if(!inserted.rowCount){
+   const prior=(await client.query("SELECT payment_intent_id,verification_status FROM marketplace_alt_payment_events WHERE provider='payoneer_transfer' AND external_event_id=$1 FOR UPDATE",[bankReference])).rows[0];
+   if(prior?.payment_intent_id===intent.id&&prior.verification_status==='pending'){await client.query('COMMIT');return {id:intent.id,status:'manual_review',credited:false,duplicate:true};}
+   await client.query('ROLLBACK');return reply.code(409).send({error:'Payoneer statement reference has already been recorded'});
+  }
+  await client.query("UPDATE marketplace_alt_payment_intents SET status='manual_review',updated_at=now() WHERE id=$1",[intent.id]);
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payoneer_late_transfer_recorded','wallet_payment_intent',$2,$3::jsonb)",[req.user.id,intent.id,JSON.stringify({bankStatementReference:bankReference,payerApprovalReference,note,credited:false})]);
+  await client.query('COMMIT');return {id:intent.id,status:'manual_review',credited:false};
+ }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Payoneer statement reference has already been recorded'});throw error;}finally{client.release();}
+});
+app.get('/api/v1/admin/wallet-payment-holds',async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Admin access required'});
+ const items=(await pool.query("SELECT h.id,h.customer_id,c.email,h.payment_intent_id,h.provider,h.external_event_id,h.currency,h.amount_minor,h.reason,h.status,h.created_at FROM marketplace_wallet_payment_holds h JOIN marketplace_customers c ON c.id=h.customer_id WHERE h.status='active' ORDER BY h.created_at ASC LIMIT 200")).rows;
+ const unlinkedEvents=(await pool.query("SELECT e.external_event_id,e.event_type,e.processing_status FROM marketplace_provider_webhook_events e WHERE e.provider='lemon_squeezy' AND e.processing_status='manual_review' AND e.event_type IN ('order_refunded','subscription_payment_refunded','dispute_created','dispute_resolved') AND NOT EXISTS(SELECT 1 FROM marketplace_wallet_payment_holds h WHERE h.provider=e.provider AND h.external_event_id=e.external_event_id) AND NOT EXISTS(SELECT 1 FROM marketplace_wallet_payment_exception_reviews r WHERE r.provider=e.provider AND r.external_event_id=e.external_event_id) ORDER BY e.external_event_id ASC LIMIT 100")).rows;
+ return {items,unlinkedEvents};
+});
+app.post('/api/v1/admin/wallet-payment-exceptions/:eventId/resolve',{schema:{params:{type:'object',additionalProperties:false,required:['eventId'],properties:{eventId:{type:'string',minLength:1,maxLength:255}}},body:{type:'object',additionalProperties:false,required:['resolutionReference','resolutionNote'],properties:{resolutionReference:{type:'string',minLength:3,maxLength:500,pattern:'.*\\S.*'},resolutionNote:{type:'string',minLength:8,maxLength:1000,pattern:'.*\\S.*'}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Admin access required'});
+ if(req.body.resolutionReference.trim().length<3||req.body.resolutionNote.trim().length<8)return reply.code(400).send({error:'Resolution reference must contain 3 characters and note must contain 8 characters after trimming'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const event=(await client.query("SELECT * FROM marketplace_provider_webhook_events WHERE provider='lemon_squeezy' AND external_event_id=$1 AND event_type IN ('order_refunded','subscription_payment_refunded','dispute_created','dispute_resolved') AND processing_status='manual_review' FOR UPDATE",[req.params.eventId])).rows[0];
+  if(!event){await client.query('ROLLBACK');return reply.code(404).send({error:'Unlinked provider exception not found or already resolved'});}
+  const hold=(await client.query("SELECT id FROM marketplace_wallet_payment_holds WHERE provider='lemon_squeezy' AND external_event_id=$1",[req.params.eventId])).rows[0];
+  if(hold){await client.query('ROLLBACK');return reply.code(409).send({error:'This provider event has a linked wallet hold; resolve the hold instead'});}
+  const inserted=await client.query("INSERT INTO marketplace_wallet_payment_exception_reviews(provider,external_event_id,event_type,resolution_reference,resolution_note,resolved_by) VALUES('lemon_squeezy',$1,$2,$3,$4,$5) ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[req.params.eventId,event.event_type,req.body.resolutionReference.trim(),req.body.resolutionNote.trim(),req.user.id]);
+  if(!inserted.rowCount){await client.query('ROLLBACK');return reply.code(409).send({error:'Provider exception has already been resolved'});}
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.wallet_payment_exception_resolved','provider_webhook_event',$2,$3::jsonb)",[req.user.id,req.params.eventId,JSON.stringify({provider:'lemon_squeezy',eventType:event.event_type,resolutionReference:req.body.resolutionReference.trim(),resolutionNote:req.body.resolutionNote.trim()})]);
+  await client.query('COMMIT');return {externalEventId:req.params.eventId,status:'resolved'};
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+});
+app.post('/api/v1/admin/wallet-payment-holds/:id/release',{schema:{params:{type:'object',additionalProperties:false,required:['id'],properties:{id:{type:'string',format:'uuid'}}},body:{type:'object',additionalProperties:false,required:['resolutionReference','resolutionNote'],properties:{resolutionReference:{type:'string',minLength:3,maxLength:500,pattern:'.*\\S.*'},resolutionNote:{type:'string',minLength:8,maxLength:1000,pattern:'.*\\S.*'}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Admin access required'});
+ if(req.body.resolutionReference.trim().length<3||req.body.resolutionNote.trim().length<8)return reply.code(400).send({error:'Resolution reference must contain 3 characters and note must contain 8 characters after trimming'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const hold=(await client.query("SELECT * FROM marketplace_wallet_payment_holds WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  if(!hold){await client.query('ROLLBACK');return reply.code(404).send({error:'Wallet payment hold not found'});}
+  if(hold.status==='released'){await client.query('COMMIT');return {id:hold.id,status:'released',duplicate:true};}
+  await client.query("UPDATE marketplace_wallet_payment_holds SET status='released',released_at=now(),released_by=$1,resolution_reference=$2,resolution_note=$3 WHERE id=$4",[req.user.id,req.body.resolutionReference.trim(),req.body.resolutionNote.trim(),hold.id]);
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.wallet_payment_hold_released','wallet_payment_hold',$2,$3::jsonb)",[req.user.id,hold.id,JSON.stringify({provider:hold.provider,externalEventId:hold.external_event_id,currency:hold.currency,amountMinor:hold.amount_minor,resolutionReference:req.body.resolutionReference.trim(),resolutionNote:req.body.resolutionNote.trim()})]);
+  await client.query('COMMIT');return {id:hold.id,status:'released'};
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+});
+app.post('/api/v1/integrations/settlements/lemon-squeezy/webhook',{config:{rawBody:true}},async(req,reply)=>{
+ const secret=process.env.LEMON_SQUEEZY_WEBHOOK_SECRET||'';
+ if(!verifyLemonSqueezyWebhook(req.rawBody,req.headers['x-signature'],secret))return reply.code(401).send({error:'Invalid Lemon Squeezy webhook signature'});
+ let body;try{body=JSON.parse(req.rawBody);}catch{return reply.code(400).send({error:'Invalid webhook JSON'});}
+ const hash=providerWebhookPayloadHash(req.rawBody),eventId=settlementEventIdentity('lemon_squeezy',body,null,hash);
+ if(!eventId)return reply.code(400).send({error:'Missing Lemon Squeezy event identity'});
+ const result=await pool.query("INSERT INTO marketplace_provider_webhook_events(provider,external_event_id,event_type,payload_hash,signature_scheme,signature_valid,processing_status) VALUES('lemon_squeezy',$1,$2,$3,'hmac_sha256',true,'manual_review') ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[eventId,body.meta.event_name,hash]);
+ if(!result.rowCount){
+  const prior=(await pool.query("SELECT payload_hash FROM marketplace_provider_webhook_events WHERE provider='lemon_squeezy' AND external_event_id=$1",[eventId])).rows[0];
+  if(!prior)return reply.code(409).send({error:'Settlement event conflict'});
+  const incoming=Buffer.from(hash,'hex'),stored=Buffer.from(prior.payload_hash,'hex');
+  if(incoming.length!==stored.length||!timingSafeEqual(incoming,stored))return reply.code(409).send({error:'Lemon Squeezy event identity was reused with a different payload'});
+ }
+ return {accepted:true,duplicate:!result.rowCount,processing:'manual_review'};
+});
+app.get('/api/v1/admin/marketplace-refunds',async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
+ const jobs=(await pool.query(
+  "SELECT u.id AS usage_id,COALESCE(j.entitlement_id,u.entitlement_id) AS entitlement_id,j.amount_minor,j.currency, " +
+  "CASE WHEN j.status='manual_review' THEN j.status ELSE 'manual_review' END AS status, " +
+  "COALESCE(j.attempts,0) AS attempts,COALESCE(j.last_error,'Upstream outcome unknown; manual reconciliation required') AS last_error, " +
+  "u.occurred_at AS created_at,COALESCE(j.updated_at,i.updated_at) AS updated_at,(j.usage_id IS NOT NULL) AS billable " +
+  "FROM marketplace_mcp_call_idempotency i JOIN marketplace_buyer_tool_usage u ON u.id=i.usage_id " +
+  "LEFT JOIN marketplace_call_refund_jobs j ON j.usage_id=u.id " +
+  "WHERE (i.status='unknown' AND u.outcome='pending' AND (j.usage_id IS NULL OR j.status='manual_review')) " +
+  "OR (j.status='manual_review' AND u.outcome='failure') " +
+  "ORDER BY COALESCE(j.updated_at,i.updated_at) ASC LIMIT 100"
+ )).rows;
+ return {jobs};
+});
+app.post('/api/v1/admin/marketplace-refunds/:usageId/resolve',{schema:{body:{type:'object',additionalProperties:false,required:['decision','note'],properties:{decision:{type:'string',enum:['refund','no_refund','failure','success']},note:{type:'string',minLength:8,maxLength:500}}}}},async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const usage=(await client.query(
+   "SELECT u.id,u.outcome,u.entitlement_id,i.id AS idempotency_id,i.status AS idempotency_status " +
+   "FROM marketplace_buyer_tool_usage u JOIN marketplace_mcp_call_idempotency i ON i.usage_id=u.id " +
+   "WHERE u.id=$1 FOR UPDATE OF u,i",[req.params.usageId]
+  )).rows[0];
+  if(!usage){await client.query('ROLLBACK');return reply.code(409).send({error:'Usage or idempotency record is missing; reconcile before resolving'});}
+  const job=(await client.query("SELECT usage_id,status,entitlement_id FROM marketplace_call_refund_jobs WHERE usage_id=$1 FOR UPDATE",[usage.id])).rows[0]||null;
+  const isUnknown=usage.idempotency_status==='unknown'&&usage.outcome==='pending';
+  if(isUnknown&&job&&job.status!=='manual_review'){await client.query('ROLLBACK');return reply.code(409).send({error:'Billable call has not entered manual review; refresh the queue before resolving'});}
+  const retryFailedRefund=Boolean(job&&job.status==='manual_review'&&usage.outcome==='failure');
+  if(!isUnknown&&!retryFailedRefund){await client.query('ROLLBACK');return reply.code(409).send({error:'Only unresolved calls or exhausted confirmed refunds can be resolved'});}
+  const billable=Boolean(job);
+  let status=job?.status||'not_required';
+  let outcome=usage.outcome;
+  if(isUnknown){
+   if(billable&& !['refund','no_refund'].includes(req.body.decision)){await client.query('ROLLBACK');return reply.code(400).send({error:'Billable calls require a refund or no_refund decision'});}
+   if(!billable&& !['failure','success'].includes(req.body.decision)){await client.query('ROLLBACK');return reply.code(400).send({error:'Unbilled calls require a failure or success decision'});}
+   const failedOutcome=billable?req.body.decision==='refund':req.body.decision==='failure';
+   outcome=failedOutcome?'failure':'success';
+   status=billable?(failedOutcome?'pending':'not_required'):'not_required';
+   if(outcome==='failure'){
+    const entitlementId=job?.entitlement_id||usage.entitlement_id;
+    if(!entitlementId){await client.query('ROLLBACK');return reply.code(409).send({error:'The consumed entitlement is missing; quota restoration is blocked pending ledger review'});}
+    const restored=await client.query("UPDATE api_purchase_entitlements SET calls_used=GREATEST(calls_used-1,0) WHERE id=$1 AND calls_used>0 RETURNING id",[entitlementId]);
+    if(!restored.rowCount){await client.query('ROLLBACK');return reply.code(409).send({error:'Entitlement quota was already restored or is inconsistent; manual accounting review required'});}
+   }
+   await client.query("UPDATE marketplace_buyer_tool_usage SET outcome=$1 WHERE id=$2 AND outcome='pending'",[outcome,usage.id]);
+   await client.query(
+    "UPDATE marketplace_mcp_call_idempotency SET status='completed',response=$1::jsonb,updated_at=now() WHERE id=$2 AND status='unknown'",
+    [JSON.stringify(outcome==='failure'
+      ?{jsonrpc:'2.0',id:null,error:{code:-32007,message:billable?'Administrator confirmed failure; refund processing has been initiated.':'Administrator confirmed failure; the included/free quota has been restored.'}}
+      :{jsonrpc:'2.0',id:null,result:{content:[{type:'text',text:'Administrator reconciled this call as successful. The original upstream response is unavailable.'}],reconciled:true}}),usage.idempotency_id]
+   );
+  }else{
+   if(req.body.decision!=='refund'){await client.query('ROLLBACK');return reply.code(409).send({error:'A confirmed failed billable call must be refunded; only retrying the refund is permitted'});}
+   status='pending';
+  }
+  if(job){
+   await client.query("UPDATE marketplace_call_refund_jobs SET status=$1,attempts=0,next_attempt_at=now(),last_error=$2,updated_at=now() WHERE usage_id=$3",[status,'Admin review: '+req.body.note,usage.id]);
+  }
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.marketplace_call_reconciled','marketplace_buyer_tool_usage',$2,$3::jsonb)",[req.user.id,usage.id,JSON.stringify({decision:req.body.decision,note:req.body.note,previousOutcome:usage.outcome,resolvedOutcome:outcome,billable})]);
+  await client.query('COMMIT');
+  if(status==='pending')processDueMarketplaceRefunds(pool,req.log,{limit:1}).catch(error=>req.log.error({err:error,usageId:usage.id},'Admin-approved refund attempt failed'));
+  return {usageId:usage.id,status,outcome,billable};
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+});
+app.setNotFoundHandler((req,reply)=>req.url.startsWith('/api/')?reply.code(404).send({error:'Not found'}):reply.code(404).type('text/plain').send('Not found'));
+app.addHook('onClose', async()=>{ if(refundWorkerTimer)clearInterval(refundWorkerTimer); await runtime.closeAll(); if(pool) await pool.end(); });
+try {
+  if (pool) {
+    await initDatabase();
+    await bootstrapOwner({
+      pool,
+      ownerEmail,
+      bootstrapEmail: process.env.BOOTSTRAP_ADMIN_EMAIL,
+      bootstrapPassword: process.env.BOOTSTRAP_ADMIN_PASSWORD,
+      hashPassword
+    });
+    const adminCount=Number((await pool.query("SELECT count(*)::int AS n FROM admin_users WHERE is_active=true AND role IN ('owner','admin')")).rows[0].n);
+    if(runtimeConfig.production&&adminCount===0)throw new Error('Production startup blocked: create an active owner/admin identity before release.');
+    if(runtimeConfig.production&&!Number((await pool.query("SELECT count(*)::int AS n FROM admin_users WHERE role='owner' AND is_active=true AND lower(email)=lower($1)",[ownerEmail])).rows[0].n))throw new Error('Production startup blocked: an active Owner account matching OWNER_EMAIL is required.');
+    const saved=(await pool.query("SELECT id,name,transport,endpoint,secret_ref AS \"secretEnv\",enabled,status,created_at AS \"createdAt\" FROM mcp_connections WHERE transport='streamable-http' AND endpoint IS NOT NULL")).rows;
+    for (const row of saved) { try { runtime.register({...row,secretEnv:row.secretEnv,enabled:false,status:'registered'}); } catch {} }
+  } else if(runtimeConfig.production) {
+    throw new Error('Production startup blocked: DATABASE_URL is required.');
+  }
+  await app.listen({ port, host });
+  if(pool){
+   refundWorkerTimer=setInterval(()=>processDueMarketplaceRefunds(pool,app.log).catch(error=>app.log.error({err:error},'Marketplace refund worker failed')),15000);
+   refundWorkerTimer.unref();
+   processDueMarketplaceRefunds(pool,app.log).catch(error=>app.log.error({err:error},'Initial marketplace refund recovery failed'));
+  }
+} catch (error) { app.log.error(error); process.exit(1); }
+
+for (const signal of ['SIGINT','SIGTERM']) {
+ process.once(signal, async () => {
+  app.log.info({signal},'Graceful shutdown requested');
+  try { await app.close(); process.exit(0); }
+  catch (error) { app.log.error({err:error},'Graceful shutdown failed'); process.exit(1); }
+ });
+}
++values.length);}
+ if(req.query.beneficiaryType){values.push(req.query.beneficiaryType);where.push('d.beneficiary_type=,{schema:{body:{type:'object',additionalProperties:false,required:['status','evidenceReference'],properties:{status:{type:'string',enum:['paid','failed']},providerReference:{type:'string',minLength:3,maxLength:200},transactionHash:{type:'string',minLength:32,maxLength:120},evidenceReference:{type:'string',minLength:8,maxLength:500},failureCode:{type:'string',minLength:3,maxLength:80}}}}},async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
+ if(req.body.evidenceReference.trim().length<8)return reply.code(400).send({error:'Settlement evidence reference must contain at least 8 non-space characters'});
+ if(req.body.status==='paid'&&req.body.providerReference!==undefined&&req.body.providerReference.trim().length<3)return reply.code(400).send({error:'Provider reference must contain at least 3 non-space characters'});
+ if(req.body.status==='failed'&&(!req.body.failureCode||req.body.failureCode.trim().length<3))return reply.code(400).send({error:'A specific failure code and independently reconciled provider/bank evidence are required before releasing reserved payout funds'});
+ if(req.body.status==='failed'&&req.body.failureCode.trim()!==req.body.failureCode)return reply.code(400).send({error:'Failure code must not contain surrounding whitespace'});
+ if(req.body.status==='paid'&&req.body.transactionHash!==undefined&&req.body.transactionHash.trim()!==req.body.transactionHash)return reply.code(400).send({error:'Blockchain transaction hash must not contain surrounding whitespace'});
+ let preverifiedCrypto=null;
+ if(req.body.status==='paid'&&req.body.transactionHash){const checked=await verifyOwnerCryptoPayoutOnChain(req.params.id,req.body.transactionHash,req.user.id);if(!checked.ok)return reply.code(checked.status).send({error:checked.error,reason:checked.reason});preverifiedCrypto=checked;}
+ let preverifiedPaypal=null;
+ if(req.body.status==='paid'&&req.body.providerReference){
+  const snapshot=(await pool.query("SELECT p.id,p.beneficiary_type,p.beneficiary_id,p.destination_id,p.amount_minor,p.currency,p.status,p.reviewed_by,p.execution_claimed_by,p.payout_provider,d.provider,d.destination_kind,d.payout_currency,d.payout_identifier_ciphertext,d.payout_identifier_fingerprint FROM marketplace_payout_requests p JOIN marketplace_payout_destinations d ON d.id=p.destination_id WHERE p.id=$1",[req.params.id])).rows[0];
+  if(snapshot?.beneficiary_type==='owner'&&snapshot.provider==='paypal_business'&&snapshot.destination_kind==='paypal'){
+   if(snapshot.status!=='processing'||snapshot.execution_claimed_by!==req.user.id||snapshot.reviewed_by===req.user.id)return reply.code(409).send({error:'A valid independent payout execution claim is required'});
+   if(snapshot.payout_provider!==snapshot.provider||snapshot.currency!=='USD'||snapshot.payout_currency!=='USD'||!snapshot.payout_identifier_ciphertext||!snapshot.payout_identifier_fingerprint)return reply.code(409).send({error:'PayPal payout rail or destination is invalid'});
+   let receiver;try{receiver=decryptPayoutIdentifier(snapshot.payout_identifier_ciphertext);}catch{return reply.code(503).send({error:'PayPal payout destination cannot be decrypted'});}
+   try{
+    const checked=await verifyPayPalPayoutBatch({batchId:req.body.providerReference,senderItemId:snapshot.id,receiver,amountMinor:Number(snapshot.amount_minor),currency:snapshot.currency});
+    if(!checked.verified)return reply.code(409).send({error:'PayPal has not confirmed the exact payout item for this payout request as successful',reason:checked.reason});
+    preverifiedPaypal={...checked,destinationId:snapshot.destination_id,beneficiaryId:snapshot.beneficiary_id,destinationFingerprint:snapshot.payout_identifier_fingerprint,amountMinor:String(snapshot.amount_minor),currency:snapshot.currency};
+   }catch(error){req.log.warn({err:error},'PayPal payout verification unavailable');return reply.code(503).send({error:'PayPal Payouts API verification is unavailable; payout remains reserved'});}
+  }
+ }
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const payout=(await client.query("SELECT * FROM marketplace_payout_requests WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  if(!payout||payout.status!=='processing'){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout must be claimed for execution before settlement'});}
+  if(payout.execution_claimed_by!==req.user.id){await client.query('ROLLBACK');return reply.code(403).send({error:'Only the administrator holding the execution claim can settle this payout'});}
+  if(preverifiedCrypto&&(payout.destination_id!==preverifiedCrypto.destinationId||String(payout.amount_minor)!==preverifiedCrypto.amountMinor||payout.currency!==preverifiedCrypto.currency||payout.payout_asset!==preverifiedCrypto.payoutAsset||payout.payout_network!==preverifiedCrypto.payoutNetwork||String(payout.payout_amount_units)!==preverifiedCrypto.payoutAmountUnits)){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout details changed after blockchain verification; verify a new transaction'});}
+  if(preverifiedPaypal&&(payout.destination_id!==preverifiedPaypal.destinationId||payout.beneficiary_id!==preverifiedPaypal.beneficiaryId||String(payout.amount_minor)!==preverifiedPaypal.amountMinor||payout.currency!==preverifiedPaypal.currency||payout.payout_provider!=='paypal_business')){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout details changed after PayPal verification; verify the exact payout item again'});}
+  if(payout.payout_provider==='wise_business'){await client.query('ROLLBACK');return reply.code(409).send({error:'Wise payouts are retired and cannot be newly settled; reconcile historical transfers separately'});}
+  if(!['owner','developer'].includes(payout.beneficiary_type)){await client.query('ROLLBACK');return reply.code(409).send({error:'Unsupported payout beneficiary type'});}
+  if(payout.reviewed_by===req.user.id){await client.query('ROLLBACK');return reply.code(403).send({error:'A different administrator must settle a payout approved by another administrator'});}
+  let settlementReference=req.body.providerReference||null,verifiedTxHash=null;
+  if(req.body.status==='paid'){
+   if(payout.beneficiary_type==='owner'){
+    const profile=(await client.query("SELECT entity_type,payout_kyc_status,merchant_verification_status FROM marketplace_owner_profiles WHERE owner_user_id=$1 FOR UPDATE",[payout.beneficiary_id])).rows[0];
+    if(!profile||profile.entity_type!=='perseroan_perorangan'||profile.payout_kyc_status!=='verified'||profile.merchant_verification_status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Owner merchant KYC must remain verified at payout settlement'});}
+    const destination=(await client.query("SELECT id,provider,destination_kind,payout_currency,payout_asset,payout_network,payout_identifier_ciphertext,payout_identifier_fingerprint,ownership_proof_method,ownership_proof_verified_at,status FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='owner' AND beneficiary_id=$2 FOR UPDATE",[payout.destination_id,payout.beneficiary_id])).rows[0];
+    if(!destination||destination.status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Owner payout destination is no longer verified'});}
+    if(preverifiedCrypto&&(destination.provider!==preverifiedCrypto.provider||destination.payout_identifier_fingerprint!==preverifiedCrypto.destinationFingerprint)){await client.query('ROLLBACK');return reply.code(409).send({error:'Crypto destination changed after on-chain verification; verify a new transaction'});}
+    if(payout.currency==='IDR'){
+     if(destination.provider!==payout.payout_provider||destination.destination_kind!=='bank'||destination.payout_currency!=='IDR'||!['bank_transfer'].includes(destination.provider)){await client.query('ROLLBACK');return reply.code(409).send({error:'Owner bank payout rail is no longer valid'});}
+     if(!req.body.providerReference){await client.query('ROLLBACK');return reply.code(400).send({error:'Bank transfer reference is required'});}
+     try{settlementReference=normalizeExternalReference(req.body.providerReference);}catch{await client.query('ROLLBACK');return reply.code(400).send({error:'Invalid bank transfer reference'});}
+    }else if(payout.currency==='USD'&&destination.destination_kind==='payoneer'){
+     if(process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true'||destination.provider!==payout.payout_provider||destination.provider!=='payoneer_business'||destination.payout_currency!=='USD'||destination.payout_asset||destination.payout_network||destination.ownership_proof_method!=='manual_payoneer_payee_review'||!destination.ownership_proof_verified_at||payout.payout_asset){await client.query('ROLLBACK');return reply.code(409).send({error:'Payoneer Mass Payout payee or program eligibility is no longer valid'});}
+     try{settlementReference=normalizeExternalReference(req.body.providerReference);}catch{await client.query('ROLLBACK');return reply.code(400).send({error:'Completed Payoneer payment/item reference is required; do not enter the shared batch ID'});}
+    }else if(payout.currency==='USD'&&destination.destination_kind==='paypal'){
+     if(destination.provider!==payout.payout_provider||destination.provider!=='paypal_business'||destination.payout_currency!=='USD'||destination.ownership_proof_method!=='manual_paypal_review'||!destination.ownership_proof_verified_at||payout.payout_asset){await client.query('ROLLBACK');return reply.code(409).send({error:'PayPal destination proof or payout currency is invalid'});}
+     if(!preverifiedPaypal||payout.destination_id!==preverifiedPaypal.destinationId||payout.beneficiary_id!==preverifiedPaypal.beneficiaryId||preverifiedPaypal.destinationFingerprint!==destination.payout_identifier_fingerprint||preverifiedPaypal.amountMinor!==String(payout.amount_minor)||preverifiedPaypal.currency!==payout.currency){await client.query('ROLLBACK');return reply.code(409).send({error:'PayPal Payouts API did not verify this exact payout request, destination and amount'});}
+     settlementReference=preverifiedPaypal.payoutItemId;
+    }else if(payout.currency==='USD'&&destination.destination_kind==='crypto'&&payout.payout_asset){
+     const rails={usdt_trc20:{asset:'USDT',network:'TRC20',decimals:6},usdt_bep20:{asset:'USDT',network:'BEP20',decimals:18},usdc_solana:{asset:'USDC',network:'SOLANA',decimals:6}};
+     const rail=rails[destination.provider];
+     if(!rail||destination.payout_asset!==rail.asset||destination.payout_network!==rail.network||payout.payout_asset!==rail.asset||payout.payout_network!==rail.network||destination.payout_currency!=='USD'||destination.ownership_proof_method!=='wallet_signature'||!destination.ownership_proof_verified_at||!payout.payout_amount_units||String(payout.payout_amount_units)!==amountMinorToTokenUnits(Number(payout.amount_minor),rail.decimals)){await client.query('ROLLBACK');return reply.code(409).send({error:'Crypto payout rail or wallet ownership proof is invalid'});}
+     if(!req.body.transactionHash||!preverifiedCrypto){await client.query('ROLLBACK');return reply.code(400).send({error:'A verified outgoing blockchain transaction hash / signature is required'});}
+     verifiedTxHash=preverifiedCrypto.transactionHash;settlementReference=preverifiedCrypto.transactionHash;
+    }else{await client.query('ROLLBACK');return reply.code(409).send({error:'Owner payout currency does not match the selected destination rail'});}
+   }else if(payout.beneficiary_type==='developer'){
+    const profile=(await client.query("SELECT id,verification_status FROM developer_profiles WHERE id=$1 FOR UPDATE",[payout.beneficiary_id])).rows[0];
+    if(!profile||profile.verification_status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Seller identity must remain verified at payout settlement'});}
+    const destination=(await client.query("SELECT id,provider FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='developer' AND beneficiary_id=$2 AND status='verified' FOR UPDATE",[payout.destination_id,payout.beneficiary_id])).rows[0];
+    if(!destination||destination.provider!==payout.payout_provider){await client.query('ROLLBACK');return reply.code(409).send({error:'Seller payout destination is no longer verified'});}
+    if(!req.body.providerReference){await client.query('ROLLBACK');return reply.code(400).send({error:'Seller payout provider reference is required'});}
+    try{settlementReference=normalizeExternalReference(req.body.providerReference);}catch{await client.query('ROLLBACK');return reply.code(400).send({error:'Invalid seller payout provider reference'});}
+   }
+  }
+  const clearingId=await ensureBillingAccount(client,{type:'payout_clearing',currency:payout.currency,normalBalance:'credit'});
+  if(req.body.status==='paid'){
+   const cashId=await ensureBillingAccount(client,{type:'psp_clearing',ownerRef:providerClearingOwnerRef(payout.payout_provider),currency:payout.currency,normalBalance:'debit'});
+   await postBalancedTransaction(client,{idempotencyKey:'payout-paid:'+payout.id,source:payout.beneficiary_type==='owner'?'owner_payout':'seller_payout',description:'Payout settled '+payout.id,metadata:{providerReference:settlementReference,payoutAsset:payout.payout_asset||null,payoutNetwork:payout.payout_network||null,transactionHash:verifiedTxHash},createdBy:req.user.id,postings:[{accountId:clearingId,debit:payout.amount_minor},{accountId:cashId,credit:payout.amount_minor}]});
+   await client.query("UPDATE marketplace_payout_requests SET status='paid',provider_reference=$1,payout_transaction_hash=$2,payout_transaction_verified_at=CASE WHEN $2 IS NOT NULL THEN now() ELSE NULL END,settlement_evidence_reference=$3,settled_by=$4,processed_at=now() WHERE id=$5",[settlementReference,verifiedTxHash,req.body.evidenceReference,req.user.id,payout.id]);
+  }else{
+   // A typed failure code and free-text reference do not prove that no transfer occurred.
+   // Keep reserved funds in payout_clearing until an independent provider/bank reconciliation resolves the outcome.
+   await client.query("UPDATE marketplace_payout_requests SET status='reconciliation_hold',failure_code=$1,settlement_evidence_reference=$2,settled_by=$3,processed_at=now(),execution_claimed_by=NULL,execution_claimed_at=NULL WHERE id=$4",[req.body.failureCode,req.body.evidenceReference,req.user.id,payout.id]);
+   await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_failure_held','payout_request',$2,$3::jsonb)",[req.user.id,payout.id,JSON.stringify({failureCode:req.body.failureCode,evidenceReference:req.body.evidenceReference,requiresIndependentReconciliation:true,reservedFundsRetained:true})]);
+   await client.query('COMMIT');
+   return reply.code(202).send({id:payout.id,status:'reconciliation_hold',reconciliationRequired:true,reservedFundsRetained:true});
+  }
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_settled','payout_request',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({status:req.body.status,providerReference:req.body.status==='paid'?settlementReference:null,providerBatchReference:preverifiedPaypal?.batchId||null,paypalTransactionId:preverifiedPaypal?.transactionId||null,paypalSenderItemId:preverifiedPaypal?.senderItemId||null,transactionHash:verifiedTxHash,evidenceReference:req.body.evidenceReference,failureCode:req.body.status==='failed'?(req.body.failureCode||'PAYOUT_FAILED'):null})]);
+  await client.query('COMMIT');return {id:payout.id,status:req.body.status,transactionVerified:Boolean(verifiedTxHash)};
+ }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Payout transaction hash or provider reference has already been used'});throw error;}finally{client.release();}
+});
+
+app.post('/api/v1/owner/settlement-accounts',{schema:{body:{type:'object',additionalProperties:false,required:['provider','payoutMethod','accountLabel','settlementCurrency'],properties:{provider:{type:'string',enum:['lemon_squeezy','payoneer_business']},payoutMethod:{type:'string',enum:['bank_transfer','paypal','receiving_account']},accountLabel:{type:'string',minLength:2,maxLength:120},externalAccountReference:{type:'string',maxLength:200},accountEmail:{type:'string',format:'email',maxLength:254},settlementCurrency:{type:'string',pattern:'^[A-Z]{3}$'}}}}},async(req,reply)=>{
+ if(req.user.role!=='owner')return reply.code(403).send({error:'Owner role required'});
+ if(req.body.provider==='payoneer_business'&&process.env.PAYONEER_RECEIVING_ACCOUNT_ENABLED!=='true')return reply.code(503).send({error:'Payoneer settlement account is disabled until receiving-account eligibility is confirmed'});
+ const profile=(await pool.query("SELECT entity_type,merchant_verification_status FROM marketplace_owner_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
+ if(!profile||profile.entity_type!=='perseroan_perorangan'||profile.merchant_verification_status!=='verified')return reply.code(409).send({error:'Verified PT Perorangan merchant profile required'});
+ if(req.body.provider==='lemon_squeezy'&&req.body.payoutMethod==='receiving_account')return reply.code(400).send({error:'Invalid Lemon Squeezy payout method'});
+ if(req.body.provider==='payoneer_business'&&(req.body.payoutMethod!=='receiving_account'||req.body.settlementCurrency!=='USD'||String(req.body.externalAccountReference||'').trim().length<8||!req.body.accountEmail))return reply.code(400).send({error:'Payoneer Business settlement requires a USD receiving account reference and verified account email'});
+ const {rows}=await pool.query("INSERT INTO marketplace_owner_settlement_accounts(owner_user_id,provider,payout_method,account_label,external_account_reference,account_email,settlement_currency) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(owner_user_id,provider,payout_method,settlement_currency) DO UPDATE SET account_label=EXCLUDED.account_label,external_account_reference=EXCLUDED.external_account_reference,account_email=EXCLUDED.account_email,eligibility_status='pending',verification_status='pending',updated_at=now() RETURNING id,provider,payout_method,account_label,external_account_reference,account_email,settlement_currency,eligibility_status,verification_status,created_at",[req.user.id,req.body.provider,req.body.payoutMethod,req.body.accountLabel.trim(),req.body.externalAccountReference||null,req.body.accountEmail||null,req.body.settlementCurrency]);
+ return reply.code(201).send(rows[0]);
+});
+app.get('/api/v1/owner/settlement-accounts',async(req,reply)=>{
+ if(req.user.role!=='owner')return reply.code(403).send({error:'Owner role required'});
+ const accounts=(await pool.query("SELECT id,provider,payout_method,account_label,external_account_reference,account_email,settlement_currency,eligibility_status,verification_status,verified_at,review_note,created_at FROM marketplace_owner_settlement_accounts WHERE owner_user_id=$1 ORDER BY created_at DESC",[req.user.id])).rows;
+ const settlements=(await pool.query("SELECT id,settlement_account_id,provider,external_payout_reference,gross_amount_minor,fee_amount_minor,net_amount_minor,currency,status,expected_arrival_at,settled_at,bank_statement_reference,evidence_reference,created_at FROM marketplace_owner_settlement_records WHERE owner_user_id=$1 ORDER BY created_at DESC LIMIT 100",[req.user.id])).rows;
+ return {accounts,settlements};
+});
+app.get('/api/v1/admin/settlement-accounts',async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Admin role required'});
+ const status=String(req.query.status||'pending');
+ const where=status==='all'?'':"WHERE a.eligibility_status='pending' OR a.verification_status='pending'";
+ const {rows}=await pool.query("SELECT a.id,a.owner_user_id,p.legal_name,p.company_name,a.provider,a.payout_method,a.settlement_currency,a.account_label,a.external_account_reference,a.account_email,a.eligibility_status,a.verification_status,a.review_note,a.created_at FROM marketplace_owner_settlement_accounts a LEFT JOIN marketplace_owner_profiles p ON p.owner_user_id=a.owner_user_id "+where+" ORDER BY a.created_at ASC LIMIT 200");
+ return {items:rows,payoneerReceivingAccountEnabled:process.env.PAYONEER_RECEIVING_ACCOUNT_ENABLED==='true'};
+});
+app.post('/api/v1/admin/settlement-accounts/:id/review',{schema:{body:{type:'object',additionalProperties:false,required:['eligibilityStatus','verificationStatus','note'],properties:{eligibilityStatus:{type:'string',enum:['eligible','ineligible','disabled']},verificationStatus:{type:'string',enum:['verified','rejected']},note:{type:'string',minLength:8,maxLength:500}}}}},async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
+ if(req.body.eligibilityStatus==='eligible'&&req.body.verificationStatus!=='verified')return reply.code(400).send({error:'Eligible accounts must be independently verified'});
+ const existingAccount=(await pool.query("SELECT provider FROM marketplace_owner_settlement_accounts WHERE id=$1",[req.params.id])).rows[0];
+ if(!existingAccount)return reply.code(404).send({error:'Settlement account not found'});
+ if(existingAccount.provider==='wise_business'&&(req.body.eligibilityStatus==='eligible'||req.body.verificationStatus==='verified'))return reply.code(409).send({error:'Wise settlement accounts are retired and cannot be reactivated'});
+ if(existingAccount.provider==='payoneer_business'&&req.body.eligibilityStatus==='eligible'&&process.env.PAYONEER_RECEIVING_ACCOUNT_ENABLED!=='true')return reply.code(503).send({error:'Payoneer receiving-account eligibility is not enabled'});
+ const result=await pool.query("UPDATE marketplace_owner_settlement_accounts SET eligibility_status=$1,verification_status=$2,verified_at=CASE WHEN $2='verified' THEN now() ELSE NULL END,review_note=$3,updated_at=now() WHERE id=$4 RETURNING id,provider,eligibility_status,verification_status,verified_at",[req.body.eligibilityStatus,req.body.verificationStatus,req.body.note||null,req.params.id]);
+ if(!result.rowCount)return reply.code(404).send({error:'Settlement account not found'});
+ await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.settlement_account_reviewed','owner_settlement_account',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({eligibilityStatus:req.body.eligibilityStatus,verificationStatus:req.body.verificationStatus,note:req.body.note||null})]);
+ return result.rows[0];
+});
+app.post('/api/v1/admin/settlement-records',{schema:{body:{type:'object',additionalProperties:false,required:['settlementAccountId','externalPayoutReference','grossAmountMinor','feeAmountMinor','netAmountMinor','currency','idempotencyKey'],properties:{settlementAccountId:{type:'string',format:'uuid'},externalPayoutReference:{type:'string',minLength:2,maxLength:200},grossAmountMinor:{type:'integer',minimum:1,maximum:9007199254740991},feeAmountMinor:{type:'integer',minimum:0,maximum:9007199254740991},netAmountMinor:{type:'integer',minimum:1,maximum:9007199254740991},currency:{type:'string',pattern:'^[A-Z]{3}$'},idempotencyKey:{type:'string',minLength:8,maxLength:200},expectedArrivalAt:{type:'string',format:'date-time'},evidenceReference:{type:'string',maxLength:500}}}}},async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Admin role required'});
+ if(req.body.grossAmountMinor-req.body.feeAmountMinor!==req.body.netAmountMinor)return reply.code(400).send({error:'Net settlement must equal gross less fees'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const account=(await client.query("SELECT id,owner_user_id,provider,settlement_currency,eligibility_status,verification_status FROM marketplace_owner_settlement_accounts WHERE id=$1 FOR UPDATE",[req.body.settlementAccountId])).rows[0];
+  if(!account){await client.query('ROLLBACK');return reply.code(404).send({error:'Settlement account not found'});}
+  if(account.provider==='wise_business'){await client.query('ROLLBACK');return reply.code(409).send({error:'Wise is retired; no new settlement records can be created for historical Wise accounts'});}
+  if(account.eligibility_status!=='eligible'||account.verification_status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Settlement account is not eligible and verified'});}
+  if(account.settlement_currency!==req.body.currency){await client.query('ROLLBACK');return reply.code(400).send({error:'Settlement currency mismatch'});}
+  const {rows}=await client.query("INSERT INTO marketplace_owner_settlement_records(owner_user_id,settlement_account_id,provider,external_payout_reference,gross_amount_minor,fee_amount_minor,net_amount_minor,currency,status,expected_arrival_at,evidence_reference,idempotency_key,recorded_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'reported',$9,$10,$11,$12) ON CONFLICT(idempotency_key) DO NOTHING RETURNING id,provider,external_payout_reference,gross_amount_minor,fee_amount_minor,net_amount_minor,currency,status,created_at",[account.owner_user_id,account.id,account.provider,req.body.externalPayoutReference,req.body.grossAmountMinor,req.body.feeAmountMinor,req.body.netAmountMinor,req.body.currency,req.body.expectedArrivalAt||null,req.body.evidenceReference||null,req.body.idempotencyKey,req.user.id]);
+  if(!rows[0]){await client.query('ROLLBACK');return reply.code(409).send({error:'Duplicate settlement record or idempotency key'});}
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.settlement_recorded','owner_settlement_record',$2,$3::jsonb)",[req.user.id,rows[0].id,JSON.stringify({provider:account.provider,externalPayoutReference:req.body.externalPayoutReference,netAmountMinor:req.body.netAmountMinor,currency:req.body.currency})]);
+  await client.query('COMMIT');return reply.code(201).send(rows[0]);
+ }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Settlement provider reference or idempotency key already exists'});throw error;}finally{client.release();}
+});
+app.post('/api/v1/admin/settlement-records/:id/reconcile',{schema:{body:{type:'object',additionalProperties:false,required:['bankStatementReference'],properties:{bankStatementReference:{type:'string',minLength:3,maxLength:200},settledAt:{type:'string',format:'date-time'}}}}},async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin reconciliation required'});
+ const bankReference=String(req.body.bankStatementReference||'').trim();
+ if(bankReference.length<3)return reply.code(400).send({error:'A non-empty bank statement line reference is required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const record=(await client.query("SELECT * FROM marketplace_owner_settlement_records WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  if(!record||!['reported','in_transit'].includes(record.status)){await client.query('ROLLBACK');return reply.code(409).send({error:'Settlement record is not reconcilable'});}
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('owner-settlement'),hashtext($1))",[record.owner_user_id]);
+  const account=(await client.query("SELECT id,owner_user_id,provider,settlement_currency,eligibility_status,verification_status FROM marketplace_owner_settlement_accounts WHERE id=$1 FOR UPDATE",[record.settlement_account_id])).rows[0];
+  if(!account||account.owner_user_id!==record.owner_user_id||account.provider!==record.provider||account.settlement_currency!==record.currency||account.eligibility_status!=='eligible'||account.verification_status!=='verified'){
+   await client.query('ROLLBACK');return reply.code(409).send({error:'Provider settlement account must remain eligible, verified and currency-matched'});
+  }
+  const gross=BigInt(record.gross_amount_minor),fee=BigInt(record.fee_amount_minor),net=BigInt(record.net_amount_minor);
+  if(gross<=0n||fee<0n||gross-fee!==net||net<=0n){await client.query('ROLLBACK');return reply.code(409).send({error:'Settlement gross, fee and net amounts are inconsistent'});}
+  const providerRef=providerClearingOwnerRef(record.provider);
+  const clearingId=await ensureBillingAccount(client,{type:'psp_clearing',ownerRef:providerRef,currency:record.currency,normalBalance:'debit'});
+  const bankId=await ensureBillingAccount(client,{type:'bank_cash',ownerRef:record.owner_user_id,currency:record.currency,normalBalance:'debit'});
+  const clearingBalance=BigInt(await getBillingBalance(client,{type:'psp_clearing',ownerRef:providerRef,currency:record.currency}));
+  if(clearingBalance<gross){await client.query('ROLLBACK');return reply.code(409).send({error:'Insufficient verified provider clearing balance; do not reconcile funds that have not been received'});}
+  const postings=[{accountId:bankId,debit:net},{accountId:clearingId,credit:gross}];
+  if(fee>0n){
+   const feeId=await ensureBillingAccount(client,{type:'provider_fee_expense',ownerRef:providerRef,currency:record.currency,normalBalance:'debit'});
+   postings.splice(1,0,{accountId:feeId,debit:fee});
+  }
+  await postBalancedTransaction(client,{idempotencyKey:'settlement-reconciled:'+record.id,source:'provider_settlement',description:'Provider settlement reconciled to PT bank account',metadata:{provider:record.provider,externalPayoutReference:record.external_payout_reference,grossAmountMinor:String(gross),feeAmountMinor:String(fee),netAmountMinor:String(net),bankStatementReference:bankReference},createdBy:req.user.id,postings});
+  await client.query("UPDATE marketplace_owner_settlement_records SET status='reconciled',bank_statement_reference=$1,settled_at=$2,updated_at=now() WHERE id=$3",[bankReference,req.body.settledAt||new Date().toISOString(),record.id]);
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.settlement_reconciled','owner_settlement_record',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({provider:record.provider,grossAmountMinor:String(gross),feeAmountMinor:String(fee),netAmountMinor:String(net),bankStatementReference:bankReference})]);
+  await client.query('COMMIT');return {id:record.id,status:'reconciled',grossAmountMinor:String(gross),feeAmountMinor:String(fee),netAmountMinor:String(net)};
+ }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Bank statement reference has already been used for another settlement'});throw error;}finally{client.release();}
+});
+app.post('/api/v1/integrations/lemon-squeezy/buyer-webhook',{config:{rawBody:true}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const secret=process.env.LEMON_SQUEEZY_WEBHOOK_SECRET||'';
+ if(!verifyLemonSqueezyWebhook(req.rawBody,req.headers['x-signature'],secret))return reply.code(401).send({error:'Invalid Lemon Squeezy webhook signature'});
+ let body;try{body=JSON.parse(req.rawBody);}catch{return reply.code(400).send({error:'Invalid webhook JSON'});}
+ const eventName=body?.meta?.event_name,headerEvent=String(req.headers['x-event-name']||'');
+ if(typeof eventName!=='string'||!eventName||eventName.length>100||headerEvent!==eventName)return reply.code(400).send({error:'Webhook event header does not match the signed payload'});
+ const hash=providerWebhookPayloadHash(req.rawBody),eventId=settlementEventIdentity('lemon_squeezy',body,null,hash);
+ if(!eventId)return reply.code(400).send({error:'Missing Lemon Squeezy event identity'});
+ if(eventName!=='order_created'){
+  const refundEvents=['order_refunded','subscription_payment_refunded','dispute_created','dispute_resolved'];
+  const resourceId=String(body?.data?.id||''),resourceType=String(body?.data?.type||'');
+  const eventAttributes=body?.data?.attributes||{};
+  const linkedOrderId=resourceType==='orders'?resourceId:String(eventAttributes.order_id||eventAttributes.order?.data?.id||'');
+  const storeMatches=Boolean(process.env.LEMON_SQUEEZY_STORE_ID)&&String(eventAttributes.store_id||'')===String(process.env.LEMON_SQUEEZY_STORE_ID);
+  const modeMatches=typeof eventAttributes.test_mode==='boolean'&&eventAttributes.test_mode===(process.env.LEMON_SQUEEZY_TEST_MODE==='true');
+  const requiresPaymentReview=refundEvents.includes(eventName)&&/^[0-9]{1,24}$/.test(linkedOrderId)&&storeMatches&&modeMatches;
+  const client=await pool.connect();
+  try{
+   await client.query('BEGIN');
+   let linkedIntent=null;
+   const customIntentId=String(body?.meta?.custom_data?.wallet_topup_intent_id||'');
+   // Read only to discover the wallet lock key. Acquire the wallet lock before
+   // taking the intent row lock so a concurrent Buyer debit cannot slip
+   // between a refund event and its durable hold.
+   if(/^[0-9a-f-]{36}$/i.test(customIntentId))linkedIntent=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE id=$1 AND payment_method='lemon_squeezy'",[customIntentId])).rows[0];
+   if(!linkedIntent&&requiresPaymentReview)linkedIntent=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE payment_method='lemon_squeezy' AND transaction_reference=$1",[linkedOrderId])).rows[0];
+   let walletHoldCreated=false;
+   const canBindUnclaimedOrder=linkedIntent&&!linkedIntent.transaction_reference&&['pending','awaiting_payment','manual_review'].includes(linkedIntent.status);
+   if(linkedIntent&&requiresPaymentReview&&(String(linkedIntent.transaction_reference||'')===linkedOrderId||canBindUnclaimedOrder)){
+    await lockBuyerWalletForException(client,linkedIntent.customer_id,linkedIntent.wallet_currency||'USD');
+    linkedIntent=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE id=$1 AND payment_method='lemon_squeezy' FOR UPDATE",[linkedIntent.id])).rows[0];
+    const orderStillMatches=linkedIntent&&(String(linkedIntent.transaction_reference||'')===linkedOrderId||(!linkedIntent.transaction_reference&&['pending','awaiting_payment','manual_review'].includes(linkedIntent.status)));
+    if(orderStillMatches){
+     await client.query("UPDATE marketplace_alt_payment_intents SET status='manual_review',transaction_reference=COALESCE(transaction_reference,$2),updated_at=now() WHERE id=$1 AND status IN ('pending','paid','awaiting_payment','manual_review')",[linkedIntent.id,linkedOrderId]);
+     await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,'lemon_squeezy',$2,$3,'lemon_squeezy_webhook','pending') ON CONFLICT(provider,external_event_id) DO NOTHING",[linkedIntent.id,eventId,hash]);
+     const holdInsert=await client.query("INSERT INTO marketplace_wallet_payment_holds(customer_id,payment_intent_id,provider,external_event_id,currency,amount_minor,reason,status) VALUES($1,$2,'lemon_squeezy',$3,$4,$5,$6,'active') ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[linkedIntent.customer_id,linkedIntent.id,eventId,linkedIntent.wallet_currency||'USD',linkedIntent.amount_minor,eventName]);
+     walletHoldCreated=Boolean(holdInsert.rowCount);
+    }
+   }
+   const webhookInsert=await client.query("INSERT INTO marketplace_provider_webhook_events(provider,external_event_id,event_type,payload_hash,signature_scheme,signature_valid,processing_status,related_order_id) VALUES('lemon_squeezy',$1,$2,$3,'hmac_sha256',true,'manual_review',$4) ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[eventId,eventName,hash,requiresPaymentReview?linkedOrderId:null]);
+   if(!webhookInsert.rowCount){
+    const priorWebhook=(await client.query("SELECT payload_hash,event_type FROM marketplace_provider_webhook_events WHERE provider='lemon_squeezy' AND external_event_id=$1 FOR UPDATE",[eventId])).rows[0];
+    const incoming=Buffer.from(hash,'hex'),stored=Buffer.from(priorWebhook?.payload_hash||'','hex');
+    if(!priorWebhook||priorWebhook.event_type!==eventName||incoming.length!==stored.length||!timingSafeEqual(incoming,stored)){await client.query('ROLLBACK');return reply.code(409).send({error:'Lemon Squeezy event identity was reused with a different payload'});}
+   }
+   await client.query('COMMIT');return {accepted:true,processing:'manual_review',walletHoldCreated};
+  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+ }
+ const orderId=String(body?.data?.id||''),intentId=String(body?.meta?.custom_data?.wallet_topup_intent_id||'');
+ if(!/^[0-9]{1,24}$/.test(orderId)||!/^[0-9a-f-]{36}$/i.test(intentId))return reply.code(400).send({error:'Invalid Lemon Squeezy order or payment intent reference'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const intent=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE id=$1 FOR UPDATE",[intentId])).rows[0];
+  if(!intent||intent.payment_method!=='lemon_squeezy'){await client.query('ROLLBACK');return {accepted:true,processing:'manual_review',reason:'payment_intent_not_found'};}
+  const priorRefundEvents=(await client.query("SELECT external_event_id,event_type,payload_hash FROM marketplace_provider_webhook_events WHERE provider='lemon_squeezy' AND related_order_id=$1 AND event_type IN ('order_refunded','subscription_payment_refunded','dispute_created','dispute_resolved') ORDER BY external_event_id ASC FOR UPDATE",[orderId])).rows;
+  if(priorRefundEvents.length){
+   await lockBuyerWalletForException(client,intent.customer_id,intent.wallet_currency||'USD');
+   await client.query("UPDATE marketplace_alt_payment_intents SET status='manual_review',transaction_reference=COALESCE(transaction_reference,$2),updated_at=now() WHERE id=$1",[intent.id,orderId]);
+   let walletHoldCreated=false;
+   for(const priorEvent of priorRefundEvents){
+    await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,'lemon_squeezy',$2,$3,'lemon_squeezy_webhook','pending') ON CONFLICT(provider,external_event_id) DO NOTHING",[intent.id,priorEvent.external_event_id,priorEvent.payload_hash]);
+    const holdInsert=await client.query("INSERT INTO marketplace_wallet_payment_holds(customer_id,payment_intent_id,provider,external_event_id,currency,amount_minor,reason,status) VALUES($1,$2,'lemon_squeezy',$3,$4,$5,$6,'active') ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[intent.customer_id,intent.id,priorEvent.external_event_id,intent.wallet_currency||'USD',intent.amount_minor,priorEvent.event_type]);
+    walletHoldCreated=walletHoldCreated||Boolean(holdInsert.rowCount);
+   }
+   await client.query('COMMIT');return {accepted:true,processing:'manual_review',reason:'prior_refund_or_dispute_exception',walletHoldCreated};
+  }
+  const prior=(await client.query("SELECT payment_intent_id,payload_hash FROM marketplace_alt_payment_events WHERE provider='lemon_squeezy' AND external_event_id=$1 FOR UPDATE",[orderId])).rows[0];
+  if(prior){
+   if(String(prior.payment_intent_id)!==String(intent.id)||prior.payload_hash!==hash){await client.query('ROLLBACK');return reply.code(409).send({error:'Lemon Squeezy order identity was reused with a different payment intent or payload'});}
+   if(intent.status==='paid'&&String(intent.transaction_reference)===orderId){await client.query('COMMIT');return {accepted:true,duplicate:true,status:'paid'};}
+  }
+  const testMode=process.env.LEMON_SQUEEZY_TEST_MODE==='true';
+  const valid=validateLemonSqueezyWalletOrder(body,{storeId:process.env.LEMON_SQUEEZY_STORE_ID,variantId:process.env.LEMON_SQUEEZY_VARIANT_ID,amountMinor:Number(intent.amount_minor),intentId:intent.id,testMode});
+  if(!valid.ok||!['pending','awaiting_payment'].includes(intent.status)||new Date(intent.expires_at).getTime()<Date.now()){
+   if(['pending','awaiting_payment'].includes(intent.status))await client.query("UPDATE marketplace_alt_payment_intents SET status='manual_review',updated_at=now() WHERE id=$1",[intent.id]);
+   await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,'lemon_squeezy',$2,$3,'lemon_squeezy_webhook','pending') ON CONFLICT(provider,external_event_id) DO NOTHING",[intent.id,orderId,hash]);
+   await client.query('COMMIT');return {accepted:true,processing:'manual_review',reason:valid.reason||'intent_not_active'};
+  }
+  if(prior){await client.query('ROLLBACK');return reply.code(409).send({error:'Lemon Squeezy order was already associated with another processing attempt'});}
+  const walletId=await ensureBillingAccount(client,{type:'buyer_wallet',ownerRef:intent.customer_id,currency:'USD',normalBalance:'credit'});
+  const clearingId=await ensureBillingAccount(client,{type:'psp_clearing',ownerRef:providerClearingOwnerRef('lemon_squeezy'),currency:'USD',normalBalance:'debit'});
+  await postBalancedTransaction(client,{idempotencyKey:'alt-wallet-topup:'+intent.id,source:'wallet_topup',description:'Lemon Squeezy wallet top-up',metadata:{provider:'lemon_squeezy',orderId,checkoutId:intent.provider_reference},postings:[{accountId:clearingId,debit:intent.amount_minor},{accountId:walletId,credit:intent.amount_minor}]});
+  await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,'lemon_squeezy',$2,$3,'lemon_squeezy_webhook','verified')",[intent.id,orderId,hash]);
+  await client.query("UPDATE marketplace_alt_payment_intents SET status='paid',transaction_reference=$1,paid_at=now(),updated_at=now() WHERE id=$2",[orderId,intent.id]);
+  await client.query('COMMIT');return {accepted:true,status:'paid',walletCurrency:'USD',amountMinor:intent.amount_minor};
+ }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Lemon Squeezy order has already been claimed'});throw error;}finally{client.release();}
+});
+app.get('/api/v1/admin/wallet-payments',async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Admin role required'});
+ await pool.query("UPDATE marketplace_alt_payment_intents SET status='expired',updated_at=now() WHERE payment_method='payoneer_transfer' AND status='awaiting_payment' AND expires_at<=now()");
+ const {rows}=await pool.query("SELECT i.id,i.customer_id,c.email AS customer_email,i.wallet_currency,i.amount_minor,i.asset_code,i.asset_amount,i.provider_reference,i.status,i.expires_at,i.created_at,e.external_event_id AS late_transfer_reference,e.verification_status AS late_transfer_status FROM marketplace_alt_payment_intents i JOIN marketplace_customers c ON c.id=i.customer_id LEFT JOIN LATERAL (SELECT external_event_id,verification_status FROM marketplace_alt_payment_events WHERE payment_intent_id=i.id AND provider='payoneer_transfer' ORDER BY created_at DESC LIMIT 1) e ON true WHERE i.payment_method='payoneer_transfer' AND i.status IN ('awaiting_payment','expired','manual_review') ORDER BY i.created_at ASC LIMIT 100");
+ return {items:rows};
+});
+app.post('/api/v1/admin/wallet-payments/:id/confirm',{schema:{body:{type:'object',additionalProperties:false,required:['bankStatementReference','payerApprovalReference','note'],properties:{bankStatementReference:{type:'string',minLength:3,maxLength:200},payerApprovalReference:{type:'string',minLength:3,maxLength:200},note:{type:'string',minLength:8,maxLength:500}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin confirmation required'});
+ if(process.env.PAYONEER_RECEIVING_ACCOUNT_ENABLED!=='true')return reply.code(503).send({error:'Payoneer receiving-account credits are disabled pending provider eligibility confirmation'});
+ const bankReferenceRaw=String(req.body.bankStatementReference||'');
+ let bankReference;try{bankReference=normalizeExternalReference(bankReferenceRaw);}catch{return reply.code(400).send({error:'Invalid bank statement reference'});}
+ const payerApprovalReference=String(req.body.payerApprovalReference||'').normalize('NFKC').trim();
+ const note=String(req.body.note||'').normalize('NFKC').trim();
+ if(payerApprovalReference.length<3||note.length<8)return reply.code(400).send({error:'Independent payer approval reference and review note are required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const intent=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  if(!intent||intent.payment_method!=='payoneer_transfer'||intent.status!=='awaiting_payment'){await client.query('ROLLBACK');return reply.code(409).send({error:'Payoneer transfer intent is not awaiting confirmation'});}
+  if(new Date(intent.expires_at).getTime()<=Date.now()){
+   await client.query("UPDATE marketplace_alt_payment_intents SET status='expired',updated_at=now() WHERE id=$1",[intent.id]);
+   await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payoneer_late_transfer_required','wallet_payment_intent',$2,$3::jsonb)",[req.user.id,intent.id,JSON.stringify({reason:'expired_before_admin_confirmation',bankStatementReference:bankReference})]);
+   await client.query('COMMIT');return reply.code(409).send({error:'Payoneer transfer intent expired; use the late-transfer evidence review. No wallet credit was made.'});
+  }
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('payoneer-bank-statement-reference'),hashtext($1))",[bankReference]);
+  const reservedEvent=await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,'payoneer_transfer',$2,$3,'manual_bank_review','verified') ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING payment_intent_id",[intent.id,bankReference,createHash('sha256').update(bankReference).digest('hex')]);
+  if(!reservedEvent.rowCount){await client.query('ROLLBACK');return reply.code(409).send({error:'Payoneer bank statement reference has already been used'});}
+  const walletId=await ensureBillingAccount(client,{type:'buyer_wallet',ownerRef:intent.customer_id,currency:'IDR',normalBalance:'credit'});
+  const clearingId=await ensureBillingAccount(client,{type:'psp_clearing',ownerRef:providerClearingOwnerRef('payoneer_transfer'),currency:'IDR',normalBalance:'debit'});
+  await postBalancedTransaction(client,{idempotencyKey:'alt-wallet-topup:'+intent.id,source:'wallet_topup',description:'Payoneer bank transfer wallet top-up',metadata:{bankStatementReference:bankReference,payerApprovalReference,note},createdBy:req.user.id,postings:[{accountId:clearingId,debit:intent.amount_minor},{accountId:walletId,credit:intent.amount_minor}]});
+  await client.query("UPDATE marketplace_alt_payment_intents SET status='paid',transaction_reference=$1,paid_at=now(),updated_at=now() WHERE id=$2",[bankReference,intent.id]);
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payoneer_transfer_confirmed','wallet_payment_intent',$2,$3::jsonb)",[req.user.id,intent.id,JSON.stringify({bankStatementReference:bankReference,payerApprovalReference,note})]);
+  await client.query('COMMIT');return {id:intent.id,status:'paid'};
+ }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Bank statement reference has already been used'});throw error;}finally{client.release();}
+});
+app.post('/api/v1/admin/wallet-payments/:id/late-review',{schema:{body:{type:'object',additionalProperties:false,required:['bankStatementReference','payerApprovalReference','note'],properties:{bankStatementReference:{type:'string',minLength:3,maxLength:200},payerApprovalReference:{type:'string',minLength:3,maxLength:200},note:{type:'string',minLength:8,maxLength:500}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
+ if(process.env.PAYONEER_RECEIVING_ACCOUNT_ENABLED!=='true')return reply.code(503).send({error:'Payoneer receiving-account review is disabled'});
+ let bankReference;try{bankReference=normalizeExternalReference(req.body.bankStatementReference);}catch{return reply.code(400).send({error:'Invalid bank statement reference'});}
+ const payerApprovalReference=String(req.body.payerApprovalReference||'').normalize('NFKC').trim();
+ const note=String(req.body.note||'').normalize('NFKC').trim();
+ if(payerApprovalReference.length<3||note.length<8)return reply.code(400).send({error:'Independent payer approval reference and review note are required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const intent=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  if(!intent||intent.payment_method!=='payoneer_transfer'){await client.query('ROLLBACK');return reply.code(404).send({error:'Payoneer transfer intent not found'});}
+  if(intent.status==='awaiting_payment'&&new Date(intent.expires_at).getTime()<=Date.now()){
+   await client.query("UPDATE marketplace_alt_payment_intents SET status='expired',updated_at=now() WHERE id=$1",[intent.id]);intent.status='expired';
+  }
+  if(!['expired','manual_review'].includes(intent.status)){await client.query('ROLLBACK');return reply.code(409).send({error:'Late-transfer evidence can only be recorded for expired or manual-review intents'});}
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('payoneer-bank-statement-reference'),hashtext($1))",[bankReference]);
+  const inserted=await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,'payoneer_transfer',$2,$3,'manual_bank_review','pending') ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[intent.id,bankReference,createHash('sha256').update(bankReference).digest('hex')]);
+  if(!inserted.rowCount){
+   const prior=(await client.query("SELECT payment_intent_id,verification_status FROM marketplace_alt_payment_events WHERE provider='payoneer_transfer' AND external_event_id=$1 FOR UPDATE",[bankReference])).rows[0];
+   if(prior?.payment_intent_id===intent.id&&prior.verification_status==='pending'){await client.query('COMMIT');return {id:intent.id,status:'manual_review',credited:false,duplicate:true};}
+   await client.query('ROLLBACK');return reply.code(409).send({error:'Payoneer statement reference has already been recorded'});
+  }
+  await client.query("UPDATE marketplace_alt_payment_intents SET status='manual_review',updated_at=now() WHERE id=$1",[intent.id]);
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payoneer_late_transfer_recorded','wallet_payment_intent',$2,$3::jsonb)",[req.user.id,intent.id,JSON.stringify({bankStatementReference:bankReference,payerApprovalReference,note,credited:false})]);
+  await client.query('COMMIT');return {id:intent.id,status:'manual_review',credited:false};
+ }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Payoneer statement reference has already been recorded'});throw error;}finally{client.release();}
+});
+app.get('/api/v1/admin/wallet-payment-holds',async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Admin access required'});
+ const items=(await pool.query("SELECT h.id,h.customer_id,c.email,h.payment_intent_id,h.provider,h.external_event_id,h.currency,h.amount_minor,h.reason,h.status,h.created_at FROM marketplace_wallet_payment_holds h JOIN marketplace_customers c ON c.id=h.customer_id WHERE h.status='active' ORDER BY h.created_at ASC LIMIT 200")).rows;
+ const unlinkedEvents=(await pool.query("SELECT e.external_event_id,e.event_type,e.processing_status FROM marketplace_provider_webhook_events e WHERE e.provider='lemon_squeezy' AND e.processing_status='manual_review' AND e.event_type IN ('order_refunded','subscription_payment_refunded','dispute_created','dispute_resolved') AND NOT EXISTS(SELECT 1 FROM marketplace_wallet_payment_holds h WHERE h.provider=e.provider AND h.external_event_id=e.external_event_id) AND NOT EXISTS(SELECT 1 FROM marketplace_wallet_payment_exception_reviews r WHERE r.provider=e.provider AND r.external_event_id=e.external_event_id) ORDER BY e.external_event_id ASC LIMIT 100")).rows;
+ return {items,unlinkedEvents};
+});
+app.post('/api/v1/admin/wallet-payment-exceptions/:eventId/resolve',{schema:{params:{type:'object',additionalProperties:false,required:['eventId'],properties:{eventId:{type:'string',minLength:1,maxLength:255}}},body:{type:'object',additionalProperties:false,required:['resolutionReference','resolutionNote'],properties:{resolutionReference:{type:'string',minLength:3,maxLength:500,pattern:'.*\\S.*'},resolutionNote:{type:'string',minLength:8,maxLength:1000,pattern:'.*\\S.*'}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Admin access required'});
+ if(req.body.resolutionReference.trim().length<3||req.body.resolutionNote.trim().length<8)return reply.code(400).send({error:'Resolution reference must contain 3 characters and note must contain 8 characters after trimming'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const event=(await client.query("SELECT * FROM marketplace_provider_webhook_events WHERE provider='lemon_squeezy' AND external_event_id=$1 AND event_type IN ('order_refunded','subscription_payment_refunded','dispute_created','dispute_resolved') AND processing_status='manual_review' FOR UPDATE",[req.params.eventId])).rows[0];
+  if(!event){await client.query('ROLLBACK');return reply.code(404).send({error:'Unlinked provider exception not found or already resolved'});}
+  const hold=(await client.query("SELECT id FROM marketplace_wallet_payment_holds WHERE provider='lemon_squeezy' AND external_event_id=$1",[req.params.eventId])).rows[0];
+  if(hold){await client.query('ROLLBACK');return reply.code(409).send({error:'This provider event has a linked wallet hold; resolve the hold instead'});}
+  const inserted=await client.query("INSERT INTO marketplace_wallet_payment_exception_reviews(provider,external_event_id,event_type,resolution_reference,resolution_note,resolved_by) VALUES('lemon_squeezy',$1,$2,$3,$4,$5) ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[req.params.eventId,event.event_type,req.body.resolutionReference.trim(),req.body.resolutionNote.trim(),req.user.id]);
+  if(!inserted.rowCount){await client.query('ROLLBACK');return reply.code(409).send({error:'Provider exception has already been resolved'});}
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.wallet_payment_exception_resolved','provider_webhook_event',$2,$3::jsonb)",[req.user.id,req.params.eventId,JSON.stringify({provider:'lemon_squeezy',eventType:event.event_type,resolutionReference:req.body.resolutionReference.trim(),resolutionNote:req.body.resolutionNote.trim()})]);
+  await client.query('COMMIT');return {externalEventId:req.params.eventId,status:'resolved'};
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+});
+app.post('/api/v1/admin/wallet-payment-holds/:id/release',{schema:{params:{type:'object',additionalProperties:false,required:['id'],properties:{id:{type:'string',format:'uuid'}}},body:{type:'object',additionalProperties:false,required:['resolutionReference','resolutionNote'],properties:{resolutionReference:{type:'string',minLength:3,maxLength:500,pattern:'.*\\S.*'},resolutionNote:{type:'string',minLength:8,maxLength:1000,pattern:'.*\\S.*'}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Admin access required'});
+ if(req.body.resolutionReference.trim().length<3||req.body.resolutionNote.trim().length<8)return reply.code(400).send({error:'Resolution reference must contain 3 characters and note must contain 8 characters after trimming'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const hold=(await client.query("SELECT * FROM marketplace_wallet_payment_holds WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  if(!hold){await client.query('ROLLBACK');return reply.code(404).send({error:'Wallet payment hold not found'});}
+  if(hold.status==='released'){await client.query('COMMIT');return {id:hold.id,status:'released',duplicate:true};}
+  await client.query("UPDATE marketplace_wallet_payment_holds SET status='released',released_at=now(),released_by=$1,resolution_reference=$2,resolution_note=$3 WHERE id=$4",[req.user.id,req.body.resolutionReference.trim(),req.body.resolutionNote.trim(),hold.id]);
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.wallet_payment_hold_released','wallet_payment_hold',$2,$3::jsonb)",[req.user.id,hold.id,JSON.stringify({provider:hold.provider,externalEventId:hold.external_event_id,currency:hold.currency,amountMinor:hold.amount_minor,resolutionReference:req.body.resolutionReference.trim(),resolutionNote:req.body.resolutionNote.trim()})]);
+  await client.query('COMMIT');return {id:hold.id,status:'released'};
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+});
+app.post('/api/v1/integrations/settlements/lemon-squeezy/webhook',{config:{rawBody:true}},async(req,reply)=>{
+ const secret=process.env.LEMON_SQUEEZY_WEBHOOK_SECRET||'';
+ if(!verifyLemonSqueezyWebhook(req.rawBody,req.headers['x-signature'],secret))return reply.code(401).send({error:'Invalid Lemon Squeezy webhook signature'});
+ let body;try{body=JSON.parse(req.rawBody);}catch{return reply.code(400).send({error:'Invalid webhook JSON'});}
+ const hash=providerWebhookPayloadHash(req.rawBody),eventId=settlementEventIdentity('lemon_squeezy',body,null,hash);
+ if(!eventId)return reply.code(400).send({error:'Missing Lemon Squeezy event identity'});
+ const result=await pool.query("INSERT INTO marketplace_provider_webhook_events(provider,external_event_id,event_type,payload_hash,signature_scheme,signature_valid,processing_status) VALUES('lemon_squeezy',$1,$2,$3,'hmac_sha256',true,'manual_review') ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[eventId,body.meta.event_name,hash]);
+ if(!result.rowCount){
+  const prior=(await pool.query("SELECT payload_hash FROM marketplace_provider_webhook_events WHERE provider='lemon_squeezy' AND external_event_id=$1",[eventId])).rows[0];
+  if(!prior)return reply.code(409).send({error:'Settlement event conflict'});
+  const incoming=Buffer.from(hash,'hex'),stored=Buffer.from(prior.payload_hash,'hex');
+  if(incoming.length!==stored.length||!timingSafeEqual(incoming,stored))return reply.code(409).send({error:'Lemon Squeezy event identity was reused with a different payload'});
+ }
+ return {accepted:true,duplicate:!result.rowCount,processing:'manual_review'};
+});
+app.get('/api/v1/admin/marketplace-refunds',async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
+ const jobs=(await pool.query(
+  "SELECT u.id AS usage_id,COALESCE(j.entitlement_id,u.entitlement_id) AS entitlement_id,j.amount_minor,j.currency, " +
+  "CASE WHEN j.status='manual_review' THEN j.status ELSE 'manual_review' END AS status, " +
+  "COALESCE(j.attempts,0) AS attempts,COALESCE(j.last_error,'Upstream outcome unknown; manual reconciliation required') AS last_error, " +
+  "u.occurred_at AS created_at,COALESCE(j.updated_at,i.updated_at) AS updated_at,(j.usage_id IS NOT NULL) AS billable " +
+  "FROM marketplace_mcp_call_idempotency i JOIN marketplace_buyer_tool_usage u ON u.id=i.usage_id " +
+  "LEFT JOIN marketplace_call_refund_jobs j ON j.usage_id=u.id " +
+  "WHERE (i.status='unknown' AND u.outcome='pending' AND (j.usage_id IS NULL OR j.status='manual_review')) " +
+  "OR (j.status='manual_review' AND u.outcome='failure') " +
+  "ORDER BY COALESCE(j.updated_at,i.updated_at) ASC LIMIT 100"
+ )).rows;
+ return {jobs};
+});
+app.post('/api/v1/admin/marketplace-refunds/:usageId/resolve',{schema:{body:{type:'object',additionalProperties:false,required:['decision','note'],properties:{decision:{type:'string',enum:['refund','no_refund','failure','success']},note:{type:'string',minLength:8,maxLength:500}}}}},async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const usage=(await client.query(
+   "SELECT u.id,u.outcome,u.entitlement_id,i.id AS idempotency_id,i.status AS idempotency_status " +
+   "FROM marketplace_buyer_tool_usage u JOIN marketplace_mcp_call_idempotency i ON i.usage_id=u.id " +
+   "WHERE u.id=$1 FOR UPDATE OF u,i",[req.params.usageId]
+  )).rows[0];
+  if(!usage){await client.query('ROLLBACK');return reply.code(409).send({error:'Usage or idempotency record is missing; reconcile before resolving'});}
+  const job=(await client.query("SELECT usage_id,status,entitlement_id FROM marketplace_call_refund_jobs WHERE usage_id=$1 FOR UPDATE",[usage.id])).rows[0]||null;
+  const isUnknown=usage.idempotency_status==='unknown'&&usage.outcome==='pending';
+  if(isUnknown&&job&&job.status!=='manual_review'){await client.query('ROLLBACK');return reply.code(409).send({error:'Billable call has not entered manual review; refresh the queue before resolving'});}
+  const retryFailedRefund=Boolean(job&&job.status==='manual_review'&&usage.outcome==='failure');
+  if(!isUnknown&&!retryFailedRefund){await client.query('ROLLBACK');return reply.code(409).send({error:'Only unresolved calls or exhausted confirmed refunds can be resolved'});}
+  const billable=Boolean(job);
+  let status=job?.status||'not_required';
+  let outcome=usage.outcome;
+  if(isUnknown){
+   if(billable&& !['refund','no_refund'].includes(req.body.decision)){await client.query('ROLLBACK');return reply.code(400).send({error:'Billable calls require a refund or no_refund decision'});}
+   if(!billable&& !['failure','success'].includes(req.body.decision)){await client.query('ROLLBACK');return reply.code(400).send({error:'Unbilled calls require a failure or success decision'});}
+   const failedOutcome=billable?req.body.decision==='refund':req.body.decision==='failure';
+   outcome=failedOutcome?'failure':'success';
+   status=billable?(failedOutcome?'pending':'not_required'):'not_required';
+   if(outcome==='failure'){
+    const entitlementId=job?.entitlement_id||usage.entitlement_id;
+    if(!entitlementId){await client.query('ROLLBACK');return reply.code(409).send({error:'The consumed entitlement is missing; quota restoration is blocked pending ledger review'});}
+    const restored=await client.query("UPDATE api_purchase_entitlements SET calls_used=GREATEST(calls_used-1,0) WHERE id=$1 AND calls_used>0 RETURNING id",[entitlementId]);
+    if(!restored.rowCount){await client.query('ROLLBACK');return reply.code(409).send({error:'Entitlement quota was already restored or is inconsistent; manual accounting review required'});}
+   }
+   await client.query("UPDATE marketplace_buyer_tool_usage SET outcome=$1 WHERE id=$2 AND outcome='pending'",[outcome,usage.id]);
+   await client.query(
+    "UPDATE marketplace_mcp_call_idempotency SET status='completed',response=$1::jsonb,updated_at=now() WHERE id=$2 AND status='unknown'",
+    [JSON.stringify(outcome==='failure'
+      ?{jsonrpc:'2.0',id:null,error:{code:-32007,message:billable?'Administrator confirmed failure; refund processing has been initiated.':'Administrator confirmed failure; the included/free quota has been restored.'}}
+      :{jsonrpc:'2.0',id:null,result:{content:[{type:'text',text:'Administrator reconciled this call as successful. The original upstream response is unavailable.'}],reconciled:true}}),usage.idempotency_id]
+   );
+  }else{
+   if(req.body.decision!=='refund'){await client.query('ROLLBACK');return reply.code(409).send({error:'A confirmed failed billable call must be refunded; only retrying the refund is permitted'});}
+   status='pending';
+  }
+  if(job){
+   await client.query("UPDATE marketplace_call_refund_jobs SET status=$1,attempts=0,next_attempt_at=now(),last_error=$2,updated_at=now() WHERE usage_id=$3",[status,'Admin review: '+req.body.note,usage.id]);
+  }
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.marketplace_call_reconciled','marketplace_buyer_tool_usage',$2,$3::jsonb)",[req.user.id,usage.id,JSON.stringify({decision:req.body.decision,note:req.body.note,previousOutcome:usage.outcome,resolvedOutcome:outcome,billable})]);
+  await client.query('COMMIT');
+  if(status==='pending')processDueMarketplaceRefunds(pool,req.log,{limit:1}).catch(error=>req.log.error({err:error,usageId:usage.id},'Admin-approved refund attempt failed'));
+  return {usageId:usage.id,status,outcome,billable};
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+});
+app.setNotFoundHandler((req,reply)=>req.url.startsWith('/api/')?reply.code(404).send({error:'Not found'}):reply.code(404).type('text/plain').send('Not found'));
+app.addHook('onClose', async()=>{ if(refundWorkerTimer)clearInterval(refundWorkerTimer); await runtime.closeAll(); if(pool) await pool.end(); });
+try {
+  if (pool) {
+    await initDatabase();
+    await bootstrapOwner({
+      pool,
+      ownerEmail,
+      bootstrapEmail: process.env.BOOTSTRAP_ADMIN_EMAIL,
+      bootstrapPassword: process.env.BOOTSTRAP_ADMIN_PASSWORD,
+      hashPassword
+    });
+    const adminCount=Number((await pool.query("SELECT count(*)::int AS n FROM admin_users WHERE is_active=true AND role IN ('owner','admin')")).rows[0].n);
+    if(runtimeConfig.production&&adminCount===0)throw new Error('Production startup blocked: create an active owner/admin identity before release.');
+    if(runtimeConfig.production&&!Number((await pool.query("SELECT count(*)::int AS n FROM admin_users WHERE role='owner' AND is_active=true AND lower(email)=lower($1)",[ownerEmail])).rows[0].n))throw new Error('Production startup blocked: an active Owner account matching OWNER_EMAIL is required.');
+    const saved=(await pool.query("SELECT id,name,transport,endpoint,secret_ref AS \"secretEnv\",enabled,status,created_at AS \"createdAt\" FROM mcp_connections WHERE transport='streamable-http' AND endpoint IS NOT NULL")).rows;
+    for (const row of saved) { try { runtime.register({...row,secretEnv:row.secretEnv,enabled:false,status:'registered'}); } catch {} }
+  } else if(runtimeConfig.production) {
+    throw new Error('Production startup blocked: DATABASE_URL is required.');
+  }
+  await app.listen({ port, host });
+  if(pool){
+   refundWorkerTimer=setInterval(()=>processDueMarketplaceRefunds(pool,app.log).catch(error=>app.log.error({err:error},'Marketplace refund worker failed')),15000);
+   refundWorkerTimer.unref();
+   processDueMarketplaceRefunds(pool,app.log).catch(error=>app.log.error({err:error},'Initial marketplace refund recovery failed'));
+  }
+} catch (error) { app.log.error(error); process.exit(1); }
+
+for (const signal of ['SIGINT','SIGTERM']) {
+ process.once(signal, async () => {
+  app.log.info({signal},'Graceful shutdown requested');
+  try { await app.close(); process.exit(0); }
+  catch (error) { app.log.error({err:error},'Graceful shutdown failed'); process.exit(1); }
+ });
+}
++values.length);}
+ values.push(req.query.limit||50);
+ const filter=where.length?'WHERE '+where.join(' AND '):'';
+ const {rows}=await pool.query("SELECT d.id,d.beneficiary_type,d.beneficiary_id,d.provider,d.destination_kind,d.payout_currency,d.payout_asset,d.payout_network,d.payout_identifier_masked,d.ownership_proof_method,d.ownership_proof_verified_at,d.ownership_proof_reference,d.bank_code,d.account_name,d.account_last4,d.status,d.is_default,d.created_at,CASE WHEN d.beneficiary_type='owner' THEN COALESCE(op.company_name,op.legal_name) ELSE dp.display_name END AS beneficiary_name,CASE WHEN d.beneficiary_type='owner' THEN op.legal_name ELSE dp.legal_name END AS beneficiary_legal_name FROM marketplace_payout_destinations d LEFT JOIN marketplace_owner_profiles op ON d.beneficiary_type='owner' AND op.owner_user_id=d.beneficiary_id LEFT JOIN developer_profiles dp ON d.beneficiary_type='developer' AND dp.id=d.beneficiary_id "+filter+" ORDER BY d.created_at DESC LIMIT $"+values.length,values);
+ return {items:rows,payoneerOutgoingPayoutEnabled:process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED==='true'};
+});
+app.post('/api/v1/admin/payout-destinations/:id/reveal-payee',{config:{rateLimit:{max:10,timeWindow:'15 minutes'}}},async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Admin role required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const destination=(await client.query("SELECT id,beneficiary_type,beneficiary_id,provider,destination_kind,payout_identifier_ciphertext,status FROM marketplace_payout_destinations WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  if(!destination||destination.beneficiary_type!=='owner'||destination.provider!=='payoneer_business'||destination.destination_kind!=='payoneer'||destination.status!=='pending'||!destination.payout_identifier_ciphertext){await client.query('ROLLBACK');return reply.code(404).send({error:'Pending Payoneer Mass Payout payee destination not found'});}
+  const payeeId=decryptPayoutIdentifier(destination.payout_identifier_ciphertext);
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payoneer_payee_id_revealed','payout_destination',$2,$3::jsonb)",[req.user.id,destination.id,JSON.stringify({beneficiaryId:destination.beneficiary_id,provider:destination.provider})]);
+  await client.query('COMMIT');
+  reply.header('Cache-Control','no-store, private');
+  return {destinationId:destination.id,payeeId,warning:'Sensitive operational identifier. Use only to verify this registered payee in the Payoneer Mass Payout console.'};
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+});
+app.post('/api/v1/admin/payout-destinations/:id/review',{schema:{body:{type:'object',additionalProperties:false,required:['decision'],properties:{decision:{type:'string',enum:['verified','disabled']},note:{type:'string',maxLength:500},proofReference:{type:'string',minLength:8,maxLength:500}}}}},async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const destination=(await client.query("SELECT id,beneficiary_type,beneficiary_id,provider,destination_kind,status,ownership_proof_method,ownership_proof_verified_at FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type IN ('owner','developer') FOR UPDATE",[req.params.id])).rows[0];
+  if(!destination){await client.query('ROLLBACK');return reply.code(404).send({error:'Payout destination not found'});}
+  if(req.body.decision==='verified'&&destination.status!=='pending'){await client.query('ROLLBACK');return reply.code(409).send({error:'Only pending payout destinations can be verified'});}
+  if(req.body.decision==='disabled'){
+   const activePayout=(await client.query("SELECT id,status FROM marketplace_payout_requests WHERE destination_id=$1 AND status IN ('requested','approved','processing','reconciliation_hold') ORDER BY requested_at LIMIT 1",[destination.id])).rows[0];
+   if(activePayout){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout destination cannot be disabled while an associated payout is active; cancel or settle the payout first',payoutId:activePayout.id,payoutStatus:activePayout.status});}
+  }
+  let proofMethod=destination.ownership_proof_method,proofVerifiedAt=destination.ownership_proof_verified_at,proofReference=null;
+  if(req.body.decision==='verified'&&destination.destination_kind==='paypal'){
+   if(destination.beneficiary_type!=='owner'||destination.provider!=='paypal_business'||!req.body.proofReference){await client.query('ROLLBACK');return reply.code(400).send({error:'PayPal requires an independently checked PayPal account ownership proof reference'});}
+   proofReference=req.body.proofReference.trim();if(proofReference.length<8){await client.query('ROLLBACK');return reply.code(400).send({error:'PayPal ownership evidence reference must contain at least 8 non-space characters'});}proofMethod='manual_paypal_review';proofVerifiedAt=new Date().toISOString();
+  }else if(req.body.decision==='verified'&&destination.destination_kind==='payoneer'){
+   const note=String(req.body.note||'').trim(),proof=String(req.body.proofReference||'').trim();
+   if(destination.beneficiary_type!=='owner'||destination.provider!=='payoneer_business'||process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true'||proof.length<8||note.length<8){await client.query('ROLLBACK');return reply.code(400).send({error:'Payoneer payee must be active in the approved Mass Payout program; provide independent Payoneer status evidence and review notes'});}
+   proofMethod='manual_payoneer_payee_review';proofVerifiedAt=new Date().toISOString();proofReference=proof;
+  }else if(req.body.decision==='verified'&&destination.destination_kind==='bank'&&destination.beneficiary_type==='developer'){
+   const note=String(req.body.note||'').trim(),evidence=String(req.body.proofReference||'').trim();
+   if(note.length<8||evidence.length<8){await client.query('ROLLBACK');return reply.code(400).send({error:'Seller bank verification requires an independent review note and bank/provider evidence reference (minimum 8 characters each)'});}
+   proofMethod='manual_bank_review';proofVerifiedAt=new Date().toISOString();proofReference=evidence;
+  }else if(req.body.decision==='verified'&&destination.destination_kind==='crypto'){
+   if(destination.beneficiary_type!=='owner'||destination.ownership_proof_method!=='wallet_signature'||!destination.ownership_proof_verified_at){await client.query('ROLLBACK');return reply.code(409).send({error:'A valid signed wallet ownership challenge is required before admin review'});}
+  }
+  const result=await client.query("UPDATE marketplace_payout_destinations SET status=$1,ownership_proof_method=COALESCE($2,ownership_proof_method),ownership_proof_reference=COALESCE($3,ownership_proof_reference),ownership_proof_verified_at=COALESCE($4,ownership_proof_verified_at),ownership_verified_by=CASE WHEN $2 IS NOT NULL THEN $5 ELSE ownership_verified_by END,updated_at=now() WHERE id=$6 RETURNING id,beneficiary_type,status,destination_kind,ownership_proof_method,ownership_proof_verified_at",[req.body.decision,['manual_paypal_review','manual_bank_review','manual_payoneer_payee_review'].includes(proofMethod)?proofMethod:null,proofReference,['manual_paypal_review','manual_bank_review','manual_payoneer_payee_review'].includes(proofMethod)?proofVerifiedAt:null,req.user.id,req.params.id]);
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_destination_reviewed','payout_destination',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({decision:req.body.decision,note:req.body.note||null,proofMethod:proofMethod||null,proofReference})]);
+  await client.query('COMMIT');return result.rows[0];
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+});
+app.post('/api/v1/admin/payouts/:id/review',{schema:{body:{type:'object',additionalProperties:false,required:['decision'],properties:{decision:{type:'string',enum:['approve','cancel']},note:{type:'string',maxLength:500}}}}},async(req,reply)=>{
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const payout=(await client.query("SELECT * FROM marketplace_payout_requests WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  if(!payout||payout.status!=='requested'){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout request is unavailable'});}
+  if(req.body.decision==='cancel'){
+   await client.query("UPDATE marketplace_payout_requests SET status='cancelled',reviewed_by=$1,review_note=$2,processed_at=now() WHERE id=$3",[req.user.id,req.body.note||null,payout.id]);
+  } else {
+   if(payout.beneficiary_type==='owner'){
+    const profile=(await client.query("SELECT payout_kyc_status,merchant_verification_status,entity_type FROM marketplace_owner_profiles WHERE owner_user_id=$1 FOR UPDATE",[payout.beneficiary_id])).rows[0];
+    if(!profile||profile.entity_type!=='perseroan_perorangan'||profile.payout_kyc_status!=='verified'||profile.merchant_verification_status!=='verified'){
+     await client.query('ROLLBACK');return reply.code(409).send({error:'Owner merchant KYC must remain verified at payout approval'});
+    }
+    const destination=(await client.query("SELECT id,provider,destination_kind,payout_currency,payout_asset,payout_network,ownership_proof_method,ownership_proof_verified_at FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='owner' AND beneficiary_id=$2 AND status='verified' FOR UPDATE",[payout.destination_id,payout.beneficiary_id])).rows[0];
+    const bankOk=destination&&payout.payout_provider===destination.provider&&payout.currency==='IDR'&&destination.destination_kind==='bank'&&destination.payout_currency==='IDR'&&destination.provider==='bank_transfer';
+    const paypalOk=destination&&payout.payout_provider===destination.provider&&payout.currency==='USD'&&destination.destination_kind==='paypal'&&destination.provider==='paypal_business'&&destination.payout_currency==='USD'&&destination.ownership_proof_method==='manual_paypal_review'&&destination.ownership_proof_verified_at;
+    const payoneerOk=destination&&process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED==='true'&&payout.payout_provider===destination.provider&&payout.currency==='USD'&&destination.destination_kind==='payoneer'&&destination.provider==='payoneer_business'&&destination.payout_currency==='USD'&&destination.ownership_proof_method==='manual_payoneer_payee_review'&&destination.ownership_proof_verified_at;
+    const cryptoRails={usdt_trc20:['USDT','TRC20',6],usdt_bep20:['USDT','BEP20',18],usdc_solana:['USDC','SOLANA',6]};
+    const cryptoExpected=destination&&cryptoRails[destination.provider];
+    const cryptoOk=destination&&payout.payout_provider===destination.provider&&cryptoPayoutRailConfigReady(destination.provider)&&payout.currency==='USD'&&destination.destination_kind==='crypto'&&destination.payout_currency==='USD'&&cryptoExpected&&destination.payout_asset===cryptoExpected[0]&&destination.payout_network===cryptoExpected[1]&&payout.payout_asset===cryptoExpected[0]&&payout.payout_network===cryptoExpected[1]&&destination.ownership_proof_method==='wallet_signature'&&destination.ownership_proof_verified_at&&payout.payout_amount_units&&String(payout.payout_amount_units)===amountMinorToTokenUnits(Number(payout.amount_minor),cryptoExpected[2]);
+    if(!bankOk&&!paypalOk&&!payoneerOk&&!cryptoOk){
+     await client.query('ROLLBACK');return reply.code(409).send({error:'Payout destination rail, currency or ownership proof is no longer valid'});
+    }
+   } else if(payout.beneficiary_type==='developer'){
+    const profile=(await client.query("SELECT id,verification_status FROM developer_profiles WHERE id=$1 FOR UPDATE",[payout.beneficiary_id])).rows[0];
+    if(!profile||profile.verification_status!=='verified'){
+     await client.query('ROLLBACK');return reply.code(409).send({error:'Seller identity must remain verified at payout approval'});
+    }
+    const destination=(await client.query("SELECT id,provider FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='developer' AND beneficiary_id=$2 AND status='verified' FOR UPDATE",[payout.destination_id,payout.beneficiary_id])).rows[0];
+    if(!destination||destination.provider!==payout.payout_provider){
+     await client.query('ROLLBACK');return reply.code(409).send({error:'Seller payout destination is no longer verified'});
+    }
+   } else {
+    await client.query('ROLLBACK');return reply.code(409).send({error:'Unsupported payout beneficiary type'});
+   }
+   await client.query("SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))",[payout.beneficiary_type,payout.beneficiary_id]);
+   const accountId=await ensureBillingAccount(client,{type:payout.beneficiary_type==='owner'?'owner_payable':'seller_payable',ownerRef:payout.beneficiary_id,currency:payout.currency,normalBalance:'credit'});
+  const clearingId=await ensureBillingAccount(client,{type:'payout_clearing',currency:payout.currency,normalBalance:'credit'});
+   await lockBillingAccounts(client,[accountId,clearingId]);
+   const balance=BigInt(await getBillingBalance(client,{type:payout.beneficiary_type==='owner'?'owner_payable':'seller_payable',ownerRef:payout.beneficiary_id,currency:payout.currency}));
+   if(balance<BigInt(payout.amount_minor)){await client.query('ROLLBACK');return reply.code(409).send({error:'Insufficient available balance at approval time'});}
+   await postBalancedTransaction(client,{idempotencyKey:'payout-reserve:'+payout.id,source:payout.beneficiary_type==='owner'?'owner_payout':'seller_payout',description:'Reserve payout '+payout.id,createdBy:req.user.id,postings:[{accountId,debit:payout.amount_minor},{accountId:clearingId,credit:payout.amount_minor}]});
+   await client.query("UPDATE marketplace_payout_requests SET status='approved',reviewed_by=$1,review_note=$2 WHERE id=$3",[req.user.id,req.body.note||null,payout.id]);
+  }
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_reviewed','payout_request',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({decision:req.body.decision,note:req.body.note||null})]);
+  await client.query('COMMIT');return {id:payout.id,status:req.body.decision==='approve'?'approved':'cancelled'};
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+});
+async function verifyOwnerCryptoPayoutOnChain(payoutId,transactionHash,adminId){
+ const payout=(await pool.query("SELECT p.id,p.beneficiary_type,p.beneficiary_id,p.destination_id,p.amount_minor,p.currency,p.payout_asset,p.payout_network,p.payout_amount_units,p.status,p.reviewed_by,p.execution_claimed_by,p.payout_provider,d.provider,d.destination_kind,d.payout_currency,d.payout_asset AS destination_asset,d.payout_network AS destination_network,d.payout_identifier_ciphertext,d.payout_identifier_fingerprint,d.status AS destination_status,d.ownership_proof_method,d.ownership_proof_verified_at,op.entity_type,op.payout_kyc_status,op.merchant_verification_status FROM marketplace_payout_requests p JOIN marketplace_payout_destinations d ON d.id=p.destination_id LEFT JOIN marketplace_owner_profiles op ON p.beneficiary_type='owner' AND op.owner_user_id=p.beneficiary_id WHERE p.id=$1",[payoutId])).rows[0];
+ if(!payout)return {ok:false,status:404,error:'Payout request not found'};
+ if(!payout.payout_asset)return {ok:false,status:400,error:'Blockchain transaction hashes are accepted only for crypto payouts'};
+ // EVM and TRON transaction identifiers are hexadecimal and case-insensitive; canonicalize before verification and persistence.
+ if(['BEP20','TRC20'].includes(payout.payout_network))transactionHash=transactionHash.toLowerCase();
+ if(payout.status!=='processing'||payout.execution_claimed_by!==adminId||payout.beneficiary_type!=='owner'||payout.currency!=='USD'||payout.destination_kind!=='crypto'||payout.destination_status!=='verified')return {ok:false,status:409,error:'Claimed owner crypto payout and verified destination are required'};
+ if(payout.reviewed_by===adminId)return {ok:false,status:403,error:'A different administrator must settle a payout approved by another administrator'};
+ if(payout.entity_type!=='perseroan_perorangan'||payout.payout_kyc_status!=='verified'||payout.merchant_verification_status!=='verified')return {ok:false,status:409,error:'Owner merchant KYC must remain verified at payout settlement'};
+ const rails={usdt_trc20:{asset:'USDT',network:'TRC20',decimals:6},usdt_bep20:{asset:'USDT',network:'BEP20',decimals:18},usdc_solana:{asset:'USDC',network:'SOLANA',decimals:6}};
+ const rail=rails[payout.provider];
+ if(!rail||payout.payout_provider!==payout.provider||payout.payout_currency!=='USD'||payout.destination_asset!==rail.asset||payout.destination_network!==rail.network||payout.payout_asset!==rail.asset||payout.payout_network!==rail.network||payout.ownership_proof_method!=='wallet_signature'||!payout.ownership_proof_verified_at||!payout.payout_amount_units||String(payout.payout_amount_units)!==amountMinorToTokenUnits(Number(payout.amount_minor),rail.decimals))return {ok:false,status:409,error:'Crypto payout rail, token amount or wallet ownership proof is invalid'};
+ let recipient,verification;const expectedUnits=String(payout.payout_amount_units);
+ try{
+  recipient=decryptPayoutIdentifier(payout.payout_identifier_ciphertext);
+  if(payout.provider==='usdt_bep20'){
+   if(!/^0x[0-9a-f]{40}$/i.test(process.env.BEP20_PAYOUT_TREASURY_ADDRESS||''))throw new Error('BEP20 payout treasury address is not configured');
+   verification=await verifyBep20Payment(transactionHash,{rpcUrl:process.env.BEP20_RPC_URL||process.env.USDT_BEP20_RPC_URL,contractAddress:'0x55d398326f99059fF775485246999027B3197955',recipientAddress:recipient,senderAddress:process.env.BEP20_PAYOUT_TREASURY_ADDRESS,expectedUnits});
+  }else if(payout.provider==='usdt_trc20'){
+   if(!process.env.TRON_PAYOUT_TREASURY_ADDRESS||!/^https:\/\//i.test(process.env.TRON_SOLIDITY_API_URL||''))throw new Error('TRON mainnet payout treasury and solidified API must be configured');
+   verification=await verifyTrc20Payment(transactionHash,{apiUrl:process.env.TRON_SOLIDITY_API_URL,contractAddress:'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',recipientAddress:recipient,senderAddress:process.env.TRON_PAYOUT_TREASURY_ADDRESS,expectedUnits});
+  }else{
+   if(!process.env.SOLANA_PAYOUT_TREASURY_OWNER||!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(process.env.SOLANA_PAYOUT_TREASURY_OWNER))throw new Error('Solana mainnet payout treasury owner is not configured');
+   verification=await verifySolanaPayment(transactionHash,{rpcUrl:process.env.SOLANA_RPC_URL||process.env.USDC_SOLANA_RPC_URL,mintAddress:'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',recipientOwner:recipient,senderOwner:process.env.SOLANA_PAYOUT_TREASURY_OWNER,expectedUnits});
+  }
+ }catch(error){return {ok:false,status:503,error:'Blockchain payout verification is unavailable; configure the correct mainnet RPC and treasury addresses'};}
+ if(!verification?.verified)return {ok:false,status:409,error:'Blockchain transaction does not prove the exact outgoing payout',reason:verification?.reason||'verification_failed'};
+ return {ok:true,transactionHash,destinationId:payout.destination_id,destinationFingerprint:payout.payout_identifier_fingerprint,provider:payout.provider,amountMinor:String(payout.amount_minor),currency:payout.currency,payoutAsset:payout.payout_asset,payoutNetwork:payout.payout_network,payoutAmountUnits:String(payout.payout_amount_units)};
+}
 app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additionalProperties:false,required:['status','evidenceReference'],properties:{status:{type:'string',enum:['paid','failed']},providerReference:{type:'string',minLength:3,maxLength:200},transactionHash:{type:'string',minLength:32,maxLength:120},evidenceReference:{type:'string',minLength:8,maxLength:500},failureCode:{type:'string',minLength:3,maxLength:80}}}}},async(req,reply)=>{
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
  if(req.body.evidenceReference.trim().length<8)return reply.code(400).send({error:'Settlement evidence reference must contain at least 8 non-space characters'});
