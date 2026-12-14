@@ -53,6 +53,7 @@ test('Owner UI exposes Payoneer Business as a manual payout rail and submits the
   assert.match(ownerJs,/syncSettlementPayoutMethod/);
   assert.match(ownerJs,/d\.payoneerReceivingAccountEnabled/);
   assert.match(server,/Payoneer payout is disabled until outgoing payer eligibility is confirmed/);
+  assert.match(server,/Payoneer settlement account is disabled until receiving-account eligibility is confirmed/);
   assert.match(ownerJs,/isPayoneer\?'receiving_account':'bank_transfer'/);
 });
 
