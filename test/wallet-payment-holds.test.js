@@ -25,6 +25,7 @@ test('signed Lemon Squeezy refund/dispute events are store and mode scoped and c
  const end=server.indexOf("app.post('/api/v1/integrations/settlements/lemon-squeezy/webhook'",start);
  const route=server.slice(start,end);
  assert.match(route,/verifyLemonSqueezyWebhook/);
+ assert.match(route,/eventName.length>100/);
  assert.match(route,/refundEvents=\['order_refunded','subscription_payment_refunded','dispute_created','dispute_resolved'\]/);
  assert.match(route,/storeMatches=Boolean\(process\.env\.LEMON_SQUEEZY_STORE_ID\)/);
  assert.match(route,/modeMatches=typeof eventAttributes\.test_mode==='boolean'/);
