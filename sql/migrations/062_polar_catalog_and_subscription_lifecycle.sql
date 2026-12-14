@@ -116,7 +116,7 @@ CREATE INDEX marketplace_polar_subscriptions_catalog_idx
 
 CREATE UNIQUE INDEX marketplace_polar_subscriptions_one_current_per_sku_idx
   ON marketplace_polar_subscriptions(customer_id,catalog_key)
-  WHERE status IN ('trialing','active','past_due');
+  WHERE status IN ('trialing','active','past_due','paused');
 
 CREATE TABLE marketplace_polar_subscription_events (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
