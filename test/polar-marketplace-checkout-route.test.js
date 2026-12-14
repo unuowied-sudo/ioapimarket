@@ -57,3 +57,10 @@ test('Buyer UI offers direct Polar only for eligible USD per-skill plans and per
  assert.match(marketplaceHtml,/id="purchase-method-wrap"/);
  assert.match(marketplaceHtml,/value="polar">Polar\.sh direct checkout/);
 });
+
+test('all Fastify routes are registered before the server starts listening',()=>{
+ const listenIndex=server.indexOf('await app.listen');
+ assert.ok(listenIndex>0);
+ const afterListen=[...server.matchAll(/app\.(?:get|post|put|patch|delete)\('/g)].filter(match=>match.index>listenIndex);
+ assert.deepEqual(afterListen,[]);
+});
