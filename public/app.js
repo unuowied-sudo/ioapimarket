@@ -387,18 +387,7 @@
         try{
           const details=await api('/api/v1/admin/payouts/'+encodeURIComponent(id)+'/reveal-destination',{method:'POST',body:JSON.stringify({})});
           const panel=$('payout-review-items').querySelector('[data-payout-details="'+CSS.escape(id)+'"]');
-          if(panel){panel.textContent='Provider: '+details.provider+'
-Destination type: '+details.destinationKind+'
-Bank / routing code: '+(details.bankCode||'—')+'
-Account holder: '+(details.accountName||'—')+'
-Account number: '+(details.accountNumber||'—')+'
-PayPal / wallet destination: '+(details.payoutIdentifier||'—')+'
-Asset / network: '+(details.payoutAsset||'—')+' / '+(details.payoutNetwork||'—')+'
-Exact send amount: '+(details.payoutAmountUnits?formatTokenUnits(details.payoutAmountUnits,details.payoutNetwork)+' '+details.payoutAsset:'—')+'
-Exact token amount (raw units): '+(details.payoutAmountUnits||'—')+'
-Amount: '+details.amountMinor+' '+details.currency+'
-
-Sensitive details. Use only for this approved transfer.';panel.hidden=false;}
+          if(panel){panel.textContent='Provider: '+details.provider+'\nDestination type: '+details.destinationKind+'\nBank / routing code: '+(details.bankCode||'—')+'\nAccount holder: '+(details.accountName||'—')+'\nAccount number: '+(details.accountNumber||'—')+'\nPayPal / wallet destination: '+(details.payoutIdentifier||'—')+'\nAsset / network: '+(details.payoutAsset||'—')+' / '+(details.payoutNetwork||'—')+'\nExact send amount: '+(details.payoutAmountUnits?formatTokenUnits(details.payoutAmountUnits,details.payoutNetwork)+' '+details.payoutAsset:'—')+'\nExact token amount (raw units): '+(details.payoutAmountUnits||'—')+'\nAmount: '+details.amountMinor+' '+details.currency+'\n\nSensitive details. Use only for this approved transfer.';panel.hidden=false;}
           $('message').textContent='Destination details revealed and audit-logged. Complete the transfer in the provider portal, then record its reference and evidence.';
         }catch(error){$('message').textContent=error.message;button.disabled=false;}
         return;
@@ -491,8 +480,7 @@ Sensitive details. Use only for this approved transfer.';panel.hidden=false;}
     });
     $('content-form').addEventListener('submit', async event => {
       event.preventDefault();
-      const facts = $('ai-facts').value.split('
-').map(x => x.trim()).filter(Boolean);
+      const facts = $('ai-facts').value.split('\n').map(x => x.trim()).filter(Boolean);
       try {
         await api('/api/v1/content/generate',{method:'POST',body:JSON.stringify({productName:$('ai-product').value,objective:$('ai-objective').value,platform:$('ai-platform').value,audience:$('ai-audience').value,language:$('ai-language').value,format:$('ai-format').value,facts})});
         await loadWorkspace(); $('message').textContent = 'AI draft generated and saved. Review all factual claims before use.';
