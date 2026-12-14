@@ -37,7 +37,7 @@ import { lockBuyerWalletForException, lockBuyerWalletForSpending } from './marke
 import { normalizeExternalReference } from './marketplace/provider-references.js';
 import { verifyPayPalPayoutBatch } from './marketplace/provider-payouts.js';
 import { getPayoneerMassPayoutConfig } from './integrations/payoneer.js';
-import { createPolarCheckout, ensurePolarCustomer, fetchPolarOrder, verifyPolarPaidOrder, verifyPolarWebhook, polarWebhookEventIdentity, polarWebhookPayloadHash } from './integrations/polar.js';
+import { createPolarCheckout, ensurePolarCustomer, createPolarCustomerPortalSession, fetchPolarOrder, verifyPolarPaidOrder, verifyPolarWebhook, polarWebhookEventIdentity, polarWebhookPayloadHash } from './integrations/polar.js';
 const POLAR_UUID_PATTERN=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const OFFICIAL_USDT_BEP20_CONTRACT='0x55d398326f99059ff775485246999027b3197955';
 const OFFICIAL_USDC_SOLANA_MINT='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
@@ -79,7 +79,7 @@ await app.register(cors, { origin(origin, cb) { if (!origin || origins.includes(
 await app.register(rateLimit, { max: 120, timeWindow: '1 minute' });
 await app.register(fastifyStatic, { root: path.resolve(here, '../public'), prefix: '/' });
 
-const publicApiPaths = new Set(['/api/v1/customers/me','/api/v1/auth/google/buyer/start','/api/v1/auth/google/buyer/callback','/api/v1/auth/google/seller/start','/api/v1/auth/google/seller/callback','/api/v1/auth/login','/api/v1/integrations/telegram/events','/api/v1/integrations/telegram/campaigns/claim','/api/v1/integrations/telegram/campaigns/result','/api/v1/storefront/categories','/api/v1/storefront/apis','/api/v1/storefront/apis/popular','/api/v1/customers/register','/api/v1/customers/login','/api/v1/customers/logout','/api/v1/customers/api-keys','/api/v1/customers/api-keys/revoke','/api/v1/customers/orders','/api/v1/customers/entitlements','/api/v1/customers/wallet','/api/v1/customers/wallet/topups','/api/v1/customers/wallet/payment-methods','/api/v1/customers/wallet/alternative-topups','/api/v1/customers/wallet/alternative-topups/tx','/api/v1/customers/wallet/paypal/capture','/api/v1/integrations/gateway/usage','/api/v1/integrations/settlements/lemon-squeezy/webhook','/api/v1/integrations/lemon-squeezy/buyer-webhook','/api/v1/integrations/polar/webhook','/mcp/v1']);
+const publicApiPaths = new Set(['/api/v1/customers/me','/api/v1/auth/google/buyer/start','/api/v1/auth/google/buyer/callback','/api/v1/auth/google/seller/start','/api/v1/auth/google/seller/callback','/api/v1/auth/login','/api/v1/integrations/telegram/events','/api/v1/integrations/telegram/campaigns/claim','/api/v1/integrations/telegram/campaigns/result','/api/v1/storefront/categories','/api/v1/storefront/apis','/api/v1/storefront/apis/popular','/api/v1/customers/register','/api/v1/customers/login','/api/v1/customers/logout','/api/v1/customers/api-keys','/api/v1/customers/api-keys/revoke','/api/v1/customers/orders','/api/v1/customers/entitlements','/api/v1/customers/wallet','/api/v1/customers/wallet/topups','/api/v1/customers/wallet/payment-methods','/api/v1/customers/polar/portal','/api/v1/customers/wallet/alternative-topups','/api/v1/customers/wallet/alternative-topups/tx','/api/v1/customers/wallet/paypal/capture','/api/v1/integrations/gateway/usage','/api/v1/integrations/settlements/lemon-squeezy/webhook','/api/v1/integrations/lemon-squeezy/buyer-webhook','/api/v1/integrations/polar/webhook','/mcp/v1']);
 app.decorateRequest('user', null);
 app.addHook('onRequest', async (req,reply)=>{
  if(req.url==='/health'||!req.url.startsWith('/api/')||publicApiPaths.has(req.url.split('?')[0])||(req.method==='POST'&&/^\/api\/v1\/storefront\/apis\/[^/]+\/reviews$/.test(req.url.split('?')[0]))||(req.method==='GET'&&req.url.split('?')[0].startsWith('/api/v1/storefront/')))return;
@@ -359,6 +359,18 @@ app.get('/api/v1/customers/wallet',async(req,reply)=>{
  const alternativeTopups=(await pool.query("SELECT id,payment_method,amount_minor,wallet_currency AS currency,asset_code,asset_amount,deposit_address,network,transaction_reference,status,provider_reference,checkout_url,expires_at,paid_at,created_at FROM marketplace_alt_payment_intents WHERE customer_id=$1 ORDER BY created_at DESC LIMIT 50",[customer.id])).rows;
  const topups=[...legacyTopups,...alternativeTopups].sort((a,b)=>new Date(b.created_at)-new Date(a.created_at)).slice(0,50);
  return {availableBalanceMinor:balance,currency:'IDR',balances:{IDR:balance,USD:usdBalance},topups};
+});
+app.post('/api/v1/customers/polar/portal',async(req,reply)=>{
+ const customer=await getMarketplaceCustomer(req);if(!customer)return reply.code(401).send({error:'Customer authentication required'});
+ if(!process.env.POLAR_ACCESS_TOKEN||!/^https:\/\//i.test(publicUrl))return reply.code(503).send({error:'Polar customer portal is not configured'});
+ try{
+  const polarCustomer=await ensurePolarCustomer({accessToken:process.env.POLAR_ACCESS_TOKEN,externalId:String(customer.id),email:customer.email});
+  const session=await createPolarCustomerPortalSession({accessToken:process.env.POLAR_ACCESS_TOKEN,customerId:polarCustomer.customerId,returnUrl:publicUrl.replace(/\/$/,'')+'/marketplace'});
+  return {portalUrl:session.portalUrl,expiresAt:session.expiresAt};
+ }catch(error){
+  req.log.warn({err:error},'Polar customer portal session could not be created');
+  return reply.code(502).send({error:'Could not open the Polar customer portal. Your other payment methods remain available.'});
+ }
 });
 app.get('/api/v1/customers/wallet/payment-methods',async(req,reply)=>{
  const customer=await getMarketplaceCustomer(req);if(!customer)return reply.code(401).send({error:'Customer authentication required'});
