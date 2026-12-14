@@ -33,6 +33,7 @@ import { calculateRevenueSplit, subscriptionExpiry, decideUsageCharge } from './
 import { processDueMarketplaceRefunds } from './marketplace/refunds.js';
 import { verifyLemonSqueezyWebhook, providerWebhookPayloadHash, settlementEventIdentity } from './integrations/settlement-webhooks.js';
 import { createLemonSqueezyCheckout, validateLemonSqueezyWalletOrder } from './integrations/lemon-squeezy.js';
+import { lockBuyerWalletForException, lockBuyerWalletForSpending } from './marketplace/wallet-holds.js';
 const OFFICIAL_USDT_BEP20_CONTRACT='0x55d398326f99059ff775485246999027b3197955';
 const OFFICIAL_USDC_SOLANA_MINT='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const SOLANA_ADDRESS_PATTERN=/^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -280,8 +281,7 @@ app.post('/api/v1/customers/orders',{schema:{body:{type:'object',additionalPrope
   const existing=(await client.query("SELECT e.id,e.plan_tier,e.charge_model,e.expires_at,o.id AS order_id FROM api_purchase_entitlements e JOIN marketplace_orders o ON o.id=(SELECT oi.order_id FROM marketplace_order_items oi WHERE oi.id=e.order_item_id) WHERE e.customer_id=$1 AND e.listing_id=$2 AND e.status='active' AND o.status='paid' AND (e.expires_at IS NULL OR e.expires_at>now()) ORDER BY e.granted_at DESC LIMIT 1 FOR UPDATE OF e",[customer.id,listing.id])).rows[0];
   if(existing){await client.query('ROLLBACK');return reply.code(409).send({error:'An active package already exists for this API. Tier changes and renewals are available after the current term expires.',entitlementId:existing.id,activeTier:existing.plan_tier,chargeModel:existing.charge_model,expiresAt:existing.expires_at,orderId:existing.order_id});}
   if(amount>0){
-   await client.query("SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))",[customer.id,pricing.currency]);
-   const walletHold=(await client.query("SELECT id FROM marketplace_wallet_payment_holds WHERE customer_id=$1 AND currency=$2 AND status='active' ORDER BY created_at ASC LIMIT 1 FOR UPDATE",[customer.id,pricing.currency])).rows[0];
+   const walletHold=await lockBuyerWalletForSpending(client,customer.id,pricing.currency);
    if(walletHold){await client.query('ROLLBACK');return reply.code(423).send({error:'Wallet spending is temporarily locked pending payment-provider review'});}
    const balance=BigInt(await getBillingBalance(client,{type:'buyer_wallet',ownerRef:customer.id,currency:pricing.currency}));
    if(balance<BigInt(amount)){await client.query('ROLLBACK');return reply.code(409).send({error:'Insufficient wallet balance',requiredMinor:amount.toString(),availableMinor:balance.toString(),currency:pricing.currency});}
@@ -538,8 +538,7 @@ app.post('/mcp/v1',async(req,reply)=>{
     const walletId=await ensureBillingAccount(reservation,{type:'buyer_wallet',ownerRef:key.customer_id,currency,normalBalance:'credit'});
     const sellerId=await ensureBillingAccount(reservation,{type:'seller_payable',ownerRef:ent.developer_id,currency,normalBalance:'credit'});
     const platformId=await ensureBillingAccount(reservation,{type:'platform_revenue',currency,normalBalance:'credit'});
-    await reservation.query('SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))',[key.customer_id,currency]);
-    const walletHold=(await reservation.query("SELECT id FROM marketplace_wallet_payment_holds WHERE customer_id=$1 AND currency=$2 AND status='active' ORDER BY created_at ASC LIMIT 1 FOR UPDATE",[key.customer_id,currency])).rows[0];
+    const walletHold=await lockBuyerWalletForSpending(reservation,key.customer_id,currency);
     if(walletHold){await reservation.query('ROLLBACK');return {jsonrpc:'2.0',id,error:{code:-32007,message:'Wallet spending is temporarily locked pending payment-provider review'}};}
     const balance=BigInt(await getBillingBalance(reservation,{type:'buyer_wallet',ownerRef:key.customer_id,currency}));
     if(balance<charge){await reservation.query('ROLLBACK');return {jsonrpc:'2.0',id,error:{code:-32004,message:'Insufficient wallet balance for this paid call',requiredMinor:charge.toString(),currency}};}
@@ -2059,7 +2058,7 @@ app.post('/api/v1/integrations/lemon-squeezy/buyer-webhook',{config:{rawBody:tru
    if(!linkedIntent&&requiresPaymentReview)linkedIntent=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE payment_method='lemon_squeezy' AND transaction_reference=$1 FOR UPDATE",[linkedOrderId])).rows[0];
    let walletHoldCreated=false;
    if(linkedIntent&&requiresPaymentReview&&String(linkedIntent.transaction_reference||'')===linkedOrderId){
-    await client.query("SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))",[linkedIntent.customer_id,linkedIntent.wallet_currency||'USD']);
+    await lockBuyerWalletForException(client,linkedIntent.customer_id,linkedIntent.wallet_currency||'USD');
     await client.query("UPDATE marketplace_alt_payment_intents SET status='manual_review',updated_at=now() WHERE id=$1 AND status IN ('pending','paid','awaiting_payment')",[linkedIntent.id]);
     await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,'lemon_squeezy',$2,$3,'lemon_squeezy_webhook','pending') ON CONFLICT(provider,external_event_id) DO NOTHING",[linkedIntent.id,eventId,hash]);
     const holdInsert=await client.query("INSERT INTO marketplace_wallet_payment_holds(customer_id,payment_intent_id,provider,external_event_id,currency,amount_minor,reason,status) VALUES($1,$2,'lemon_squeezy',$3,$4,$5,$6,'active') ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[linkedIntent.customer_id,linkedIntent.id,eventId,linkedIntent.wallet_currency||'USD',linkedIntent.amount_minor,eventName]);
