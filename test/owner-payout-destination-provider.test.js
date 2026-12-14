@@ -47,7 +47,7 @@ test('Owner finance and admin payout queue return the payout rail without exposi
 test('Owner UI exposes Payoneer Business as a manual payout rail and submits the selected provider', () => {
   assert.match(ownerHtml, /id="payout-provider"/);
   assert.match(ownerHtml, /value="payoneer_business">Payoneer Business/);
-  assert.match(ownerHtml, /Payoneer Business uses a manual transfer to your registered Payoneer receiving account/);
+  assert.match(ownerHtml, /Payoneer Business is manual-review only. Use a Payoneer receiving account only after Payoneer confirms the PT is eligible to send to it/);
   assert.match(ownerJs, /provider:\$\('payout-provider'\)\.value/);
   assert.match(ownerJs, /x\.provider\.replaceAll\('_',' '\)/);
   assert.match(ownerJs,/syncSettlementPayoutMethod/);
