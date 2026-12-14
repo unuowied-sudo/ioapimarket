@@ -31,6 +31,11 @@ test('signed Lemon Squeezy refund/dispute events are store and mode scoped and c
  assert.match(route,/modeMatches=typeof eventAttributes\.test_mode==='boolean'/);
  assert.match(route,/BEGIN/);
  assert.match(route,/lockBuyerWalletForException\(client,linkedIntent\.customer_id/);
+ assert.match(route,/canBindUnclaimedOrder=linkedIntent&&!linkedIntent\.transaction_reference/);
+ assert.match(route,/transaction_reference=COALESCE\(transaction_reference,\$2\)/);
+ const lockIndex=route.indexOf('lockBuyerWalletForException(client,linkedIntent.customer_id');
+ const intentLockIndex=route.indexOf('FOR UPDATE',lockIndex);
+ assert.ok(lockIndex>=0&&intentLockIndex>lockIndex,'wallet advisory lock must precede intent row lock');
  assert.match(route,/INSERT INTO marketplace_wallet_payment_holds/);
  assert.match(route,/ON CONFLICT\(provider,external_event_id\) DO NOTHING/);
  assert.match(route,/timingSafeEqual/);
