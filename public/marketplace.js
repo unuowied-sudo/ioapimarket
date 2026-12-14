@@ -112,7 +112,7 @@ function updateWalletTopupHint(){
  const amount=$('wallet-topup-amount'),hint=$('wallet-topup-hint');
  if(!method){hint.textContent='No payment method is currently configured.';$('wallet-topup-submit').disabled=true;return;}
  const idr=method.currency==='IDR';amount.min=idr?'10000':'10';amount.step=idr?'1':'0.01';amount.placeholder=idr?'10000':'10.00';
- hint.textContent=(idr?'Minimum IDR 10,000. ':'Minimum USD 10.00. ')+(method.network?'Network: '+method.network+'. ':'')+(method.id==='wise_transfer'?'Requires independent bank-statement review.':method.id==='lemon_squeezy'?'Wallet credit waits for the signed Lemon Squeezy webhook.':method.id==='paypal'?'You will approve payment on PayPal and return here for capture.':method.id.startsWith('usdt_')||method.id==='usdc_solana'?'Send the exact network and token amount shown; transaction verification is required.':'');
+ hint.textContent=(idr?'Minimum IDR 10,000. ':'Minimum USD 10.00. ')+(method.network?'Network: '+method.network+'. ':'')+method.id==='lemon_squeezy'?'Wallet credit waits for the signed Lemon Squeezy webhook.':method.id==='paypal'?'You will approve payment on PayPal and return here for capture.':method.id.startsWith('usdt_')||method.id==='usdc_solana'?'Send the exact network and token amount shown; transaction verification is required.':'');
  $('wallet-topup-submit').disabled=!method.enabled;
 }
 function renderWalletTopups(items){
@@ -187,13 +187,8 @@ $('wallet-topup-form').addEventListener('submit',async e=>{
    if(url.protocol!=='https:'||!allowed)throw new Error('Provider returned an untrusted checkout URL.');
    location.assign(url.toString());return;
   }
-  if(method.id==='wise_transfer'){
-   const bank=result.bankTransfer||{};
-   showTopupInstructions('<strong>Wise bank transfer instructions</strong><p>Bank: '+escapeHtml(bank.bankName||'—')+'<br>Account name: '+escapeHtml(bank.accountName||'—')+'<br>Account number: '+escapeHtml(bank.accountNumber||'—')+'</p><p>Transfer exactly '+money(amountMinor,'IDR')+' and include this reference: <code>'+escapeHtml(result.reference||'')+'</code>.</p><p class="muted small">Wallet credit is pending until an independent admin confirms the bank statement.</p>');
-  }else{
-   showTopupInstructions('<strong>Send exact token amount</strong><p>Network: '+escapeHtml(result.network||'')+'<br>Asset amount: <code>'+escapeHtml(result.assetAmount||'')+' '+escapeHtml(result.assetCode||'')+'</code><br>Deposit address: <code>'+escapeHtml(result.depositAddress||'')+'</code></p><p class="muted small">'+escapeHtml(result.instructions||'')+'</p>',{transactionForm:true});
+  showTopupInstructions('<strong>Send exact token amount</strong><p>Network: '+escapeHtml(result.network||'')+'<br>Asset amount: <code>'+escapeHtml(result.assetAmount||'')+' '+escapeHtml(result.assetCode||'')+'</code><br>Deposit address: <code>'+escapeHtml(result.depositAddress||'')+'</code></p><p class="muted small">'+escapeHtml(result.instructions||'')+'</p>',{transactionForm:true});
    $('wallet-tx-reference').placeholder=method.id==='usdc_solana'?'Solana transaction signature':'Blockchain transaction hash';
-  }
   await loadBuyer();notice('Payment intent created. Follow the instructions below.');
  }catch(error){notice(error.message);}finally{button.disabled=false;}
 });
