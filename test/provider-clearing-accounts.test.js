@@ -8,7 +8,7 @@ const retirement=await readFile(new URL('../sql/migrations/049_retire_xendit_and
 const server=await readFile(new URL('../src/server.js',import.meta.url),'utf8');
 
 test('each approved Buyer payment rail has a stable and unique provider clearing identity',()=>{
- const providers=['paypal','lemon_squeezy','usdt_trc20','usdt_bep20','usdc_solana'];
+ const providers=['polar','paypal','lemon_squeezy','usdt_trc20','usdt_bep20','usdc_solana'];
  const refs=providers.map(provider=>providerClearingOwnerRef(provider));
  assert.equal(new Set(refs).size,providers.length);
  assert.ok(refs.every(ref=>/^[0-9a-f-]{36}$/i.test(ref)));
@@ -17,7 +17,7 @@ test('each approved Buyer payment rail has a stable and unique provider clearing
  assert.throws(()=>providerClearingOwnerRef('xendit'));
  assert.throws(()=>providerClearingOwnerRef('wise_transfer'));
  assert.throws(()=>providerClearingOwnerRef('wise_business'));
- assert.deepEqual(Object.keys(PROVIDER_CLEARING_OWNER_REFS).sort(),['paypal','lemon_squeezy','usdt_trc20','usdt_bep20','usdc_solana','paypal_business','bank_transfer','payoneer_transfer','payoneer_business'].sort());
+ assert.deepEqual(Object.keys(PROVIDER_CLEARING_OWNER_REFS).sort(),['polar','paypal','lemon_squeezy','usdt_trc20','usdt_bep20','usdc_solana','paypal_business','bank_transfer','payoneer_transfer','payoneer_business'].sort());
 });
 
 test('provider clearing migration creates distinct accounts and moves historical Buyer top-ups plus payout cash credits',()=>{
