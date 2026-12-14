@@ -57,7 +57,7 @@ test('Polar subscription webhooks fetch authoritative state and persist only ver
  assert.match(route,/subscription\.created/);
  assert.match(route,/subscription\.active/);
  assert.match(route,/subscription\.past_due/);
- assert.match(route,/verifyPolarSubscriptionSnapshot/);
+ assert.match(route,/persistPolarSubscriptionSnapshot/);
  assert.match(route,/processing_status/);
  assert.doesNotMatch(route,/UPDATE marketplace_ledger/);
  assert.doesNotMatch(route,/grant.*entitlement/i);
