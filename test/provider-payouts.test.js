@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { verifyPayPalPayoutBatch } from '../src/marketplace/provider-payouts.js';
+import { verifyPayPalPayoutBatch, verifyWiseTransfer } from '../src/marketplace/provider-payouts.js';
 
 const originalFetch=globalThis.fetch;
 const originalEnv={id:process.env.PAYPAL_CLIENT_ID,secret:process.env.PAYPAL_CLIENT_SECRET,env:process.env.PAYPAL_ENV};
@@ -99,10 +99,10 @@ test('admin PayPal settlement requires provider API proof for the exact batch, r
 });
 
 test('Wise and ordinary bank payout references remain explicitly manual-evidence flows, not falsely labelled API verified',()=>{
- assert.match(adminUi,/Wise transfer ID \(manual verification\)/);
+ assert.match(adminUi,/Wise transfer ID \(API verified\)/);
  assert.match(adminUi,/Bank transfer reference \(manual verification\)/);
  assert.match(server,/Independent settlement evidence/);
- assert.doesNotMatch(server,/verifyWiseTransfer/);
+ assert.match(server,/verifyWiseTransfer\(\{transferId:req\.body\.providerReference/);
 });
 
 test('PayPal payout rejects Venmo wallet items even when receiver and amount match',async()=>{
@@ -112,4 +112,49 @@ test('PayPal payout rejects Venmo wallet items even when receiver and amount mat
  };
  const result=await verifyPayPalPayoutBatch({batchId:'BATCH-123456',receiver:'owner@example.com',amountMinor:2500});
  assert.deepEqual(result,{verified:false,reason:'matching_batch_item_not_found'});
+});
+
+const wiseEnv={WISE_API_TOKEN:'wise-test-token',WISE_API_BASE_URL:'https://api.wise.com/2026Q4'};
+const wiseTransfer={id:12345,status:'outgoing_payment_sent',hasActiveIssues:false,targetCurrency:'IDR',targetValue:250000,targetAccount:9001};
+const wiseRecipient={id:9001,active:true,currency:'IDR',name:{fullName:'PT EXAMPLE INDONESIA'},commonFieldMap:{accountNumberField:'accountNumber',bankCodeField:'bankCode'},details:{accountNumber:'1234567890',bankCode:'BCA'}};
+
+test('Wise payout requires a sent transfer and exact active recipient bank account, code, name, currency and amount',async()=>{
+ const calls=[];
+ const fetchImpl=async url=>{
+  calls.push(url);
+  return new Response(JSON.stringify(url.includes('/transfers/')?wiseTransfer:wiseRecipient),{status:200});
+ };
+ const result=await verifyWiseTransfer({transferId:'12345',amountMinor:250000,currency:'IDR',bankCode:'BCA',accountName:'PT EXAMPLE INDONESIA',accountNumber:'1234567890',fetchImpl,env:wiseEnv});
+ assert.equal(result.verified,true);
+ assert.equal(result.recipientAccountId,'9001');
+ assert.deepEqual(calls,['https://api.wise.com/2026Q4/transfers/12345','https://api.wise.com/2026Q4/accounts/9001']);
+});
+
+test('Wise payout rejects pending or issue-flagged transfers before looking up the recipient',async()=>{
+ let calls=0;
+ const fetchImpl=async()=>{
+  calls++;
+  return new Response(JSON.stringify({...wiseTransfer,status:'processing'}),{status:200});
+ };
+ const result=await verifyWiseTransfer({transferId:'12345',amountMinor:250000,bankCode:'BCA',accountName:'PT EXAMPLE INDONESIA',accountNumber:'1234567890',fetchImpl,env:wiseEnv});
+ assert.equal(result.verified,false);
+ assert.equal(result.reason,'transfer_not_sent_or_has_active_issues');
+ assert.equal(calls,1);
+});
+
+test('Wise payout rejects recipient bank account, bank code or legal name mismatches',async()=>{
+ const fetchImpl=async url=>new Response(JSON.stringify(url.includes('/transfers/')?wiseTransfer:{...wiseRecipient,details:{accountNumber:'9999999999',bankCode:'BCA'}}),{status:200});
+ const result=await verifyWiseTransfer({transferId:'12345',amountMinor:250000,bankCode:'BCA',accountName:'PT EXAMPLE INDONESIA',accountNumber:'1234567890',fetchImpl,env:wiseEnv});
+ assert.deepEqual(result,{verified:false,reason:'recipient_bank_details_mismatch'});
+});
+
+test('Wise payout rejects transfer amount/currency mismatch, malformed IDs and untrusted API hosts',async()=>{
+ let called=false;
+ const fetchImpl=async()=>{called=true;return new Response(JSON.stringify({...wiseTransfer,targetValue:250001}),{status:200});};
+ const amount=await verifyWiseTransfer({transferId:'12345',amountMinor:250000,bankCode:'BCA',accountName:'PT EXAMPLE INDONESIA',accountNumber:'1234567890',fetchImpl,env:wiseEnv});
+ const id=await verifyWiseTransfer({transferId:'../12345',amountMinor:250000,bankCode:'BCA',accountName:'PT EXAMPLE INDONESIA',accountNumber:'1234567890',fetchImpl,env:wiseEnv});
+ assert.equal(amount.reason,'transfer_amount_or_currency_mismatch');
+ assert.equal(id.reason,'invalid_transfer_reference');
+ await assert.rejects(()=>verifyWiseTransfer({transferId:'12345',amountMinor:250000,bankCode:'BCA',accountName:'PT EXAMPLE INDONESIA',accountNumber:'1234567890',fetchImpl,env:{...wiseEnv,WISE_API_BASE_URL:'https://evil.example/api'}}));
+ assert.equal(called,true);
 });
