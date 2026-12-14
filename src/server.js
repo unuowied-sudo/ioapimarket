@@ -1812,6 +1812,17 @@ app.get('/api/v1/admin/payout-destinations',{schema:{querystring:{type:'object',
  const {rows}=await pool.query("SELECT d.id,d.beneficiary_type,d.beneficiary_id,d.provider,d.destination_kind,d.payout_currency,d.payout_asset,d.payout_network,d.payout_identifier_masked,d.ownership_proof_method,d.ownership_proof_verified_at,d.ownership_proof_reference,d.bank_code,d.account_name,d.account_last4,d.status,d.is_default,d.created_at,CASE WHEN d.beneficiary_type='owner' THEN COALESCE(op.company_name,op.legal_name) ELSE dp.display_name END AS beneficiary_name,CASE WHEN d.beneficiary_type='owner' THEN op.legal_name ELSE dp.legal_name END AS beneficiary_legal_name FROM marketplace_payout_destinations d LEFT JOIN marketplace_owner_profiles op ON d.beneficiary_type='owner' AND op.owner_user_id=d.beneficiary_id LEFT JOIN developer_profiles dp ON d.beneficiary_type='developer' AND dp.id=d.beneficiary_id "+filter+" ORDER BY d.created_at DESC LIMIT $"+values.length,values);
  return {items:rows,payoneerOutgoingPayoutEnabled:process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED==='true'&&getPayoneerMassPayoutConfig().enabled};
 });
+app.post('/api/v1/admin/payout-destinations/:id/reveal',{config:{rateLimit:{max:5,timeWindow:'15 minutes'}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Admin role required'});
+ const destination=(await pool.query("SELECT id,beneficiary_type,provider,destination_kind,status,payout_identifier_ciphertext,payout_identifier_masked FROM marketplace_payout_destinations WHERE id=$1",[req.params.id])).rows[0];
+ if(!destination||destination.beneficiary_type!=='owner'||!['pending','verified'].includes(destination.status)||!['payoneer','paypal','crypto'].includes(destination.destination_kind)||!destination.payout_identifier_ciphertext)return reply.code(404).send({error:'Owner payout destination is not eligible for reveal'});
+ if(destination.destination_kind==='payoneer'&&(process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true'||!getPayoneerMassPayoutConfig().enabled))return reply.code(503).send({error:'Payoneer Mass Payout program access is disabled'});
+ let identifier;try{identifier=decryptPayoutIdentifier(destination.payout_identifier_ciphertext);}catch{return reply.code(503).send({error:'Payout destination cannot be decrypted'});}
+ await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_destination_identifier_revealed','payout_destination',$2,$3::jsonb)",[req.user.id,destination.id,JSON.stringify({provider:destination.provider,destinationKind:destination.destination_kind,masked:destination.payout_identifier_masked,purpose:'independent_ownership_verification'})]);
+ reply.header('Cache-Control','no-store, private').header('Pragma','no-cache');
+ return {id:destination.id,provider:destination.provider,destinationKind:destination.destination_kind,identifier,masked:destination.payout_identifier_masked};
+});
 app.post('/api/v1/admin/payout-destinations/:id/review',{schema:{body:{type:'object',additionalProperties:false,required:['decision'],properties:{decision:{type:'string',enum:['verified','disabled']},note:{type:'string',maxLength:500},proofReference:{type:'string',minLength:8,maxLength:500}}}}},async(req,reply)=>{
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
  const client=await pool.connect();
