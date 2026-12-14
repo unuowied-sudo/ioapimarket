@@ -114,7 +114,7 @@ test('PayPal payout rejects Venmo wallet items even when receiver and amount mat
  assert.deepEqual(result,{verified:false,reason:'matching_batch_item_not_found'});
 });
 
-const wiseEnv={WISE_API_TOKEN:'wise-test-token',WISE_API_BASE_URL:'https://api.wise.com/2026Q4'};
+const wiseEnv={WISE_USER_ACCESS_TOKEN:'wise-test-token',WISE_API_BASE_URL:'https://api.wise.com/2026Q4'};
 const wiseTransfer={id:12345,status:'outgoing_payment_sent',hasActiveIssues:false,targetCurrency:'IDR',targetValue:250000,targetAccount:9001};
 const wiseRecipient={id:9001,active:true,currency:'IDR',country:'ID',legalEntityType:'BUSINESS',name:{fullName:'PT EXAMPLE INDONESIA'},commonFieldMap:{accountNumberField:'accountNumber',bankCodeField:'bankCode'},details:{accountNumber:'1234567890',bankCode:'BCA'}};
 
