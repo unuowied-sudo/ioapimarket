@@ -40,3 +40,8 @@ test('Polar subscription order verification binds the monthly or annual recurrin
  assert.equal(verifyPolarPaidOrder(monthly,{...expected,expectedRecurringInterval:'year'}),false);
  assert.equal(verifyPolarPaidOrder({...monthly,subscription:{recurring_interval:'month',recurring_interval_count:12}},{...expected,expectedRecurringInterval:'month'}),false);
 });
+
+test('Polar direct subscriptions can use low prices while wallet checkout keeps its higher minimum',()=>{
+ assert.equal(verifyPolarPaidOrder({...paidOrder,subtotal_amount:1,subscription:{recurring_interval:'month',recurring_interval_count:1}},{...expected,amountMinor:1,minimumAmountMinor:1,expectedRecurringInterval:'month'}),true);
+ assert.equal(verifyPolarPaidOrder({...paidOrder,subtotal_amount:1,subscription:{recurring_interval:'month',recurring_interval_count:1}},{...expected,amountMinor:1,expectedRecurringInterval:'month'}),false);
+});
