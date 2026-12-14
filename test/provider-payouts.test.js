@@ -98,7 +98,7 @@ test('admin PayPal settlement requires provider API proof for the exact batch, r
  assert.match(adminUi,/PayPal payout batch ID \(API verified\)/);
 });
 
-test('Wise and ordinary bank payout references remain explicitly manual-evidence flows, not falsely labelled API verified',()=>{
+test('Wise payout uses provider API verification while ordinary bank transfers remain manual-evidence flows',()=>{
  assert.match(adminUi,/Wise transfer ID \(API verified\)/);
  assert.match(adminUi,/Bank transfer reference \(manual verification\)/);
  assert.match(server,/Independent settlement evidence/);
