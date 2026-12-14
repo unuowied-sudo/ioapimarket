@@ -2553,6 +2553,12 @@ app.post('/api/v1/admin/polar/catalog/:catalogKey/:version/publish',{schema:{par
   await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',['ioapimarket:polar-catalog:'+req.params.catalogKey]);
   const catalog=(await client.query("SELECT id,catalog_key,version,charge_model,recurring_interval,recurring_interval_count,currency,price_amount_minor::text AS price_amount_minor,polar_product_id,polar_price_id,status,visibility FROM marketplace_polar_catalog_versions WHERE catalog_key=$1 AND version=$2 FOR UPDATE",[req.params.catalogKey,req.params.version])).rows[0];
   if(!catalog){await client.query('ROLLBACK');return reply.code(404).send({error:'Polar catalog version not found'});}
+  if(catalog.status==='active'&&catalog.visibility==='public'){
+   const activeArgs={accessToken:process.env.POLAR_ACCESS_TOKEN,productId:catalog.polar_product_id,catalogKey:catalog.catalog_key,priceId:catalog.polar_price_id,priceAmountMinor:Number(catalog.price_amount_minor),recurringInterval:catalog.recurring_interval,recurringIntervalCount:catalog.recurring_interval_count};
+   await publishPolarCatalogProduct(activeArgs);
+   await client.query('COMMIT');
+   return {item:catalog,provider:'polar',providerPublished:true,alreadyPublished:true};
+  }
   if(catalog.status!=='draft'||catalog.visibility!=='draft'){await client.query('ROLLBACK');return reply.code(409).send({error:'Only an unpublished Polar catalog draft can be activated'});}
   const active=(await client.query("SELECT version FROM marketplace_polar_catalog_versions WHERE catalog_key=$1 AND status='active' FOR UPDATE",[catalog.catalog_key])).rows[0];
   if(active){await client.query('ROLLBACK');return reply.code(409).send({error:'Retire the current active catalog version before publishing a replacement',activeVersion:active.version});}
