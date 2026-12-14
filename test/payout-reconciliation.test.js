@@ -72,7 +72,7 @@ test('paid resolution verifies exact PayPal item or on-chain transfer and posts 
 });
 
 test('reconciliation execution remains separated from reviewer, previous executor and resolver',()=>{
- assert.match(claim,/payout\.reviewed_by===req\.user\.id/);
+ assert.match(claim,/payout\.reviewed_by,payout\.settled_by,payout\.reconciliation_hold_created_by/);
  assert.match(claim,/payout\.reconciliation_hold_created_by===req\.user\.id/);
  assert.match(claim,/payout\.reconciliation_hold_previous_executor===req\.user\.id/);
  assert.match(claim,/payout\.reconciliation_resolved_by===req\.user\.id/);
