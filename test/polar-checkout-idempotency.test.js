@@ -26,7 +26,7 @@ test('A replay returns the existing checkout or reconciliation state instead of 
  assert.match(topup,/if\(!rows\[0\]&&isPolar\)/);
  assert.match(topup,/if\(prior\.checkout_url\)return reply\.code\(200\)/);
  assert.match(topup,/return reply\.code\(202\)\.send\(\{id:prior\.id/);
- assert.match(topup,/status='manual_review'/);
+ assert.match(topup,/definiteRejection\\?'failed':'manual_review'/);
  assert.match(topup,/Polar checkout outcome is uncertain/);
 });
 
