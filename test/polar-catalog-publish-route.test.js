@@ -9,8 +9,8 @@ const route=server.slice(start,end);
 
 test('Polar catalog publication requires explicit admin confirmation and a locked draft',()=>{
  assert.ok(start>=0&&end>start);
- assert.match(route,/required:\['confirm'\]/);
- assert.match(route,/confirm:\{type:'boolean',const:true\}/);
+ assert.match(route,/req\.body\?\.confirm!==true/);
+ assert.match(route,/A valid catalog key, version and explicit confirmation are required/);
  assert.match(route,/req\.user\.role!=='admin'/);
  assert.match(route,/pg_advisory_xact_lock/);
  assert.match(route,/FOR UPDATE/);
