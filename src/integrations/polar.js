@@ -44,9 +44,10 @@ export function polarWebhookPayloadHash(rawBody) {
  return createHash('sha256').update(rawBody,'utf8').digest('hex');
 }
 
-export function buildPolarCheckoutPayload({productId,amountMinor,intentId,customerId,email,successUrl,returnUrl}) {
+export function buildPolarCheckoutPayload({productId,amountMinor,intentId,customerId,email,successUrl,returnUrl,priceId=null}) {
  if(typeof productId!=='string'||!UUID_ANY.test(productId))throw new Error('A valid Polar product UUID is required');
  if(!Number.isSafeInteger(amountMinor)||amountMinor<1000||amountMinor>99999999)throw new Error('Polar checkout amount is outside the permitted range');
+ if(priceId!==null&&!UUID_ANY.test(String(priceId)))throw new Error('A valid fixed Polar product price UUID is required');
  if(typeof intentId!=='string'||!UUID.test(intentId)||typeof customerId!=='string'||!UUID_ANY.test(customerId))throw new Error('Valid internal payment and customer IDs are required');
  if(typeof email!=='string'||email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))throw new Error('A valid customer email is required');
  const safeUrl=value=>{
@@ -58,7 +59,7 @@ export function buildPolarCheckoutPayload({productId,amountMinor,intentId,custom
  if(!success||!back)throw new Error('Polar redirect URLs must be credential-free HTTPS URLs without fragments');
  return {
   products:[productId],
-  amount:amountMinor,
+  ...(priceId===null?{amount:amountMinor}:{}),
   currency:'usd',
   allow_discount_codes:false,
   require_billing_address:false,
@@ -71,11 +72,11 @@ export function buildPolarCheckoutPayload({productId,amountMinor,intentId,custom
  };
 }
 
-export async function createPolarCheckout({accessToken,productId,amountMinor,intentId,customerId,email,successUrl,returnUrl,apiBaseUrl='https://api.polar.sh',fetchImpl=fetch}) {
+export async function createPolarCheckout({accessToken,productId,priceId=null,amountMinor,intentId,customerId,email,successUrl,returnUrl,apiBaseUrl='https://api.polar.sh',fetchImpl=fetch}) {
  if(typeof accessToken!=='string'||accessToken.length<20)throw new Error('Polar access token is not configured');
  const base=new URL(apiBaseUrl);
  if(base.protocol!=='https:'||base.hostname!=='api.polar.sh'||base.pathname!=='/'||base.search||base.hash)throw new Error('Polar API base URL must be the official production API origin');
- const payload=buildPolarCheckoutPayload({productId,amountMinor,intentId,customerId,email,successUrl,returnUrl});
+ const payload=buildPolarCheckoutPayload({productId,priceId,amountMinor,intentId,customerId,email,successUrl,returnUrl});
  const response=await fetchImpl('https://api.polar.sh/v1/checkouts',{
   method:'POST',
   headers:{authorization:'Bearer '+accessToken,'content-type':'application/json',accept:'application/json'},
@@ -87,7 +88,7 @@ export async function createPolarCheckout({accessToken,productId,amountMinor,int
  if(typeof body?.id!=='string'||!UUID_ANY.test(body.id)||typeof body?.url!=='string')throw new Error('Polar returned an invalid checkout response');
  let checkoutUrl;try{checkoutUrl=new URL(body.url);}catch{throw new Error('Polar returned an invalid checkout URL');}
  if(checkoutUrl.protocol!=='https:'||!/(^|\.)polar\.sh$/i.test(checkoutUrl.hostname)||checkoutUrl.username||checkoutUrl.password)throw new Error('Polar returned an untrusted checkout URL');
- if(body.status!=='open'||body.currency!=='usd'||body.amount!==amountMinor||body.product_id!==productId)throw new Error('Polar checkout response does not match the requested payment intent');
+ if(body.status!=='open'||body.currency!=='usd'||body.amount!==amountMinor||body.product_id!==productId||(priceId!==null&&body.product_price_id!==priceId))throw new Error('Polar checkout response does not match the requested product, fixed price and payment intent');
  return {checkoutId:body.id,checkoutUrl:checkoutUrl.toString(),expiresAt:body.expires_at||null};
 }
 
@@ -109,7 +110,7 @@ export async function fetchPolarOrder({accessToken,orderId,apiBaseUrl='https://a
  return order;
 }
 
-export function verifyPolarPaidOrder(order,{orderId,intentId,customerId,productId,checkoutId,amountMinor}) {
+export function verifyPolarPaidOrder(order,{orderId,intentId,customerId,productId,priceId=null,checkoutId,amountMinor}) {
  if(!order||typeof order!=='object'||Array.isArray(order))return false;
  if(!UUID_ANY.test(String(orderId||''))||!UUID.test(String(intentId||''))||!UUID_ANY.test(String(customerId||''))||!UUID_ANY.test(String(productId||''))||!UUID_ANY.test(String(checkoutId||'')))return false;
  if(!Number.isSafeInteger(amountMinor)||amountMinor<1000||amountMinor>99999999)return false;
@@ -119,6 +120,7 @@ export function verifyPolarPaidOrder(order,{orderId,intentId,customerId,productI
   &&String(order.currency||'').toLowerCase()==='usd'
   &&order.subtotal_amount===amountMinor
   &&order.product_id===productId
+  &&(priceId===null||order.product_price_id===priceId)
   &&order.checkout_id===checkoutId
   &&order.metadata?.iom_payment_provider==='polar'
   &&order.metadata?.iom_payment_intent_id===intentId
