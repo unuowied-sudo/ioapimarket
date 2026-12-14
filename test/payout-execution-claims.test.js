@@ -69,3 +69,11 @@ test('failed payout settlement requires a specific failure code and reconciliati
  assert.match(adminJs,/specific failure code/);
  assert.doesNotMatch(adminJs,/\|\|'PAYOUT_FAILED'/);
 });
+
+test('failed payout evidence cannot release reserved funds without independent reconciliation',()=>{
+ const settle=server.slice(server.indexOf("app.post('/api/v1/admin/payouts/:id/settle'"));
+ assert.match(settle,/status='reconciliation_hold',failure_code=\$1/);
+ assert.match(settle,/reservedFundsRetained:true/);
+ assert.match(settle,/billing\.payout_failure_held/);
+ assert.doesNotMatch(settle,/idempotencyKey:'payout-failed:'/);
+});
