@@ -1766,9 +1766,9 @@ app.post('/api/v1/admin/payouts/:id/release-claim',{schema:{body:{type:'object',
   const claimedAt=Date.parse(payout.execution_claimed_at);
   if(!Number.isFinite(claimedAt)||Date.now()-claimedAt<30*60*1000){await client.query('ROLLBACK');return reply.code(409).send({error:'Execution claim cannot be released until it is at least 30 minutes old and independently reconciled'});}
   if(payout.execution_claimed_by===req.user.id){await client.query('ROLLBACK');return reply.code(403).send({error:'A different administrator must release an execution claim'});}
-  await client.query("UPDATE marketplace_payout_requests SET status='approved',execution_claimed_by=NULL,execution_claimed_at=NULL WHERE id=$1",[payout.id]);
+  await client.query("UPDATE marketplace_payout_requests SET status='reconciliation_hold',execution_claimed_by=NULL,execution_claimed_at=NULL WHERE id=$1",[payout.id]);
   await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_execution_claim_released','payout_request',$2,$3::jsonb)",[req.user.id,payout.id,JSON.stringify({previousExecutor:payout.execution_claimed_by,reason:req.body.reason.trim(),reconciliationReference:req.body.reconciliationReference.trim(),claimAgeMs:Date.now()-claimedAt})]);
-  await client.query('COMMIT');return {id:payout.id,status:'approved',executionClaimReleased:true};
+  await client.query('COMMIT');return {id:payout.id,status:'reconciliation_hold',executionClaimReleased:true,reconciliationRequired:true};
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
 app.post('/api/v1/admin/payouts/:id/reveal-destination',{config:{rateLimit:{max:10,timeWindow:'15 minutes'}}},async(req,reply)=>{
