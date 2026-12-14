@@ -9,7 +9,7 @@ function paypalAmountMatches(value,amountMinor){
  return BigInt(whole)*100n+BigInt(fraction.padEnd(2,'0'))===BigInt(amountMinor);
 }
 export async function verifyPayPalPayoutBatch({batchId,receiver,amountMinor,currency='USD',fetchImpl=fetch,env=process.env}){
- if(typeof batchId!=='string'||!/^[A-Z0-9-]{8,64}$/i.test(batchId)||typeof receiver!=='string'||!/^\S+@\S+\.\S+$/.test(receiver)||currency!=='USD')return {verified:false,reason:'invalid_payout_reference'};
+ if(typeof batchId!=='string'||!/^[A-Z0-9-]{8,64}$/i.test(batchId)||typeof receiver!=='string'||!/^\S+@\S+\.\S+$/.test(receiver)||currency!=='USD'||!Number.isSafeInteger(amountMinor)||amountMinor<1)return {verified:false,reason:'invalid_payout_reference'};
  const token=await getPayPalAccessToken({fetchImpl});
  const base=paypalApiBase(env),items=[];
  let totalPages=1;
