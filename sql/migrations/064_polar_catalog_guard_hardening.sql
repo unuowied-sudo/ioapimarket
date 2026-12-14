@@ -46,6 +46,10 @@ BEGIN
   RAISE EXCEPTION 'Polar catalog visibility cannot return to draft';
  END IF;
 
+ IF NEW.status IN ('retired','blocked') AND NEW.visibility='public' THEN
+  RAISE EXCEPTION 'Retired or blocked Polar catalog versions must be private before status transition';
+ END IF;
+
  IF OLD.status='draft' AND NEW.status='active' THEN
   IF NEW.activated_by IS NULL OR NEW.activated_at IS NULL OR NEW.visibility NOT IN ('private','public') THEN
    RAISE EXCEPTION 'Polar catalog activation requires an approving admin, timestamp and reviewed visibility';
