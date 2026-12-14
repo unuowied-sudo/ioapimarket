@@ -37,7 +37,7 @@ import { lockBuyerWalletForException, lockBuyerWalletForSpending } from './marke
 import { normalizeExternalReference } from './marketplace/provider-references.js';
 import { verifyPayPalPayoutBatch } from './marketplace/provider-payouts.js';
 import { getPayoneerMassPayoutConfig } from './integrations/payoneer.js';
-import { createPolarCheckout, ensurePolarCustomer, createPolarCustomerPortalSession, fetchPolarOrder, verifyPolarPaidOrder, verifyPolarWebhook, polarWebhookEventIdentity, polarWebhookPayloadHash } from './integrations/polar.js';
+import { createPolarCheckout, ensurePolarCustomer, createPolarCustomerPortalSession, fetchPolarOrder, fetchPolarSubscription, verifyPolarPaidOrder, verifyPolarSubscriptionSnapshot, persistPolarSubscriptionSnapshot, verifyPolarWebhook, polarWebhookEventIdentity, polarWebhookPayloadHash } from './integrations/polar.js';
 const POLAR_UUID_PATTERN=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const OFFICIAL_USDT_BEP20_CONTRACT='0x55d398326f99059ff775485246999027b3197955';
 const OFFICIAL_USDC_SOLANA_MINT='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
@@ -2600,6 +2600,27 @@ app.post('/api/v1/integrations/polar/webhook',{config:{rawBody:true}},async(req,
       }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
      }
     }catch(error){retryWebhook=true;req.log.warn({err:error,polarOrderId:data.id},'Polar paid-order authoritative verification deferred to manual review');}
+   }
+  }
+ }else if(['subscription.created','subscription.updated','subscription.active','subscription.canceled','subscription.uncanceled','subscription.revoked','subscription.past_due'].includes(body.type)){
+  const subscriptionId=String(body.data.id||'');
+  if(!POLAR_UUID_PATTERN.test(subscriptionId)||!process.env.POLAR_ACCESS_TOKEN){
+   processing='manual_review';
+   await pool.query("UPDATE marketplace_provider_webhook_events SET processing_status='manual_review' WHERE provider='polar' AND external_event_id=$1",[eventId]);
+  }else{
+   try{
+    const subscription=await fetchPolarSubscription({accessToken:process.env.POLAR_ACCESS_TOKEN,subscriptionId});
+    const result=await persistPolarSubscriptionSnapshot({dbPool:pool,providerEventId:eventId,eventType:body.type,payloadSha256:hash,subscription});
+    processing=result.processing;
+    await pool.query("UPDATE marketplace_provider_webhook_events SET processing_status=$1,processed_at=CASE WHEN $1='processed' THEN now() ELSE processed_at END WHERE provider='polar' AND external_event_id=$2",[processing,eventId]);
+   }catch(error){
+    if(error.providerStatus===404){
+     processing='manual_review';
+     await pool.query("UPDATE marketplace_provider_webhook_events SET processing_status='manual_review' WHERE provider='polar' AND external_event_id=$1",[eventId]);
+    }else{
+     retryWebhook=true;
+     req.log.warn({err:error,polarSubscriptionId:subscriptionId},'Polar subscription snapshot verification deferred for retry');
+    }
    }
   }
  }
