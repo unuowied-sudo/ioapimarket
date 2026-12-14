@@ -44,9 +44,9 @@ export function polarWebhookPayloadHash(rawBody) {
  return createHash('sha256').update(rawBody,'utf8').digest('hex');
 }
 
-export function buildPolarCheckoutPayload({productId,amountMinor,intentId,customerId,email,successUrl,returnUrl}) {
+export function buildPolarCheckoutPayload({productId,amountMinor,intentId,customerId,email,successUrl,returnUrl,minimumAmountMinor=1000}) {
  if(typeof productId!=='string'||!UUID_ANY.test(productId))throw new Error('A valid Polar product UUID is required');
- if(!Number.isSafeInteger(amountMinor)||amountMinor<1000||amountMinor>99999999)throw new Error('Polar checkout amount is outside the permitted range');
+ if(!Number.isSafeInteger(minimumAmountMinor)||minimumAmountMinor<1||minimumAmountMinor>99999999||!Number.isSafeInteger(amountMinor)||amountMinor<minimumAmountMinor||amountMinor>99999999)throw new Error('Polar checkout amount is outside the permitted range');
  if(typeof intentId!=='string'||!UUID.test(intentId)||typeof customerId!=='string'||!UUID_ANY.test(customerId))throw new Error('Valid internal payment and customer IDs are required');
  if(typeof email!=='string'||email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))throw new Error('A valid customer email is required');
  const safeUrl=value=>{
@@ -71,11 +71,11 @@ export function buildPolarCheckoutPayload({productId,amountMinor,intentId,custom
  };
 }
 
-export async function createPolarCheckout({accessToken,productId,amountMinor,intentId,customerId,email,successUrl,returnUrl,apiBaseUrl='https://api.polar.sh',fetchImpl=fetch}) {
+export async function createPolarCheckout({accessToken,productId,amountMinor,intentId,customerId,email,successUrl,returnUrl,minimumAmountMinor=1000,apiBaseUrl='https://api.polar.sh',fetchImpl=fetch}) {
  if(typeof accessToken!=='string'||accessToken.length<20)throw new Error('Polar access token is not configured');
  const base=new URL(apiBaseUrl);
  if(base.protocol!=='https:'||base.hostname!=='api.polar.sh'||base.pathname!=='/'||base.search||base.hash)throw new Error('Polar API base URL must be the official production API origin');
- const payload=buildPolarCheckoutPayload({productId,amountMinor,intentId,customerId,email,successUrl,returnUrl});
+ const payload=buildPolarCheckoutPayload({productId,amountMinor,intentId,customerId,email,successUrl,returnUrl,minimumAmountMinor});
  const response=await fetchImpl('https://api.polar.sh/v1/checkouts',{
   method:'POST',
   headers:{authorization:'Bearer '+accessToken,'content-type':'application/json',accept:'application/json'},
@@ -109,10 +109,10 @@ export async function fetchPolarOrder({accessToken,orderId,apiBaseUrl='https://a
  return order;
 }
 
-export function verifyPolarPaidOrder(order,{orderId,intentId,customerId,productId,checkoutId,amountMinor,expectedRecurringInterval=null}) {
+export function verifyPolarPaidOrder(order,{orderId,intentId,customerId,productId,checkoutId,amountMinor,minimumAmountMinor=1000,expectedRecurringInterval=null}) {
  if(!order||typeof order!=='object'||Array.isArray(order))return false;
  if(!UUID_ANY.test(String(orderId||''))||!UUID.test(String(intentId||''))||!UUID_ANY.test(String(customerId||''))||!UUID_ANY.test(String(productId||''))||!UUID_ANY.test(String(checkoutId||'')))return false;
- if(!Number.isSafeInteger(amountMinor)||amountMinor<1000||amountMinor>99999999)return false;
+ if(!Number.isSafeInteger(minimumAmountMinor)||minimumAmountMinor<1||minimumAmountMinor>99999999||!Number.isSafeInteger(amountMinor)||amountMinor<minimumAmountMinor||amountMinor>99999999)return false;
  return order.id===orderId
   &&order.status==='paid'
   &&order.paid===true
