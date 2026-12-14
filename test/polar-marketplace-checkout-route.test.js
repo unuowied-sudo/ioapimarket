@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 
 const server=await readFile(new URL('../src/server.js',import.meta.url),'utf8');
-const polar=await readFile(new URL('../src/integrations/polar.js',import.meta.url),'utf8');\nconst marketplace=await readFile(new URL('../public/marketplace.js',import.meta.url),'utf8');\nconst marketplaceHtml=await readFile(new URL('../public/marketplace.html',import.meta.url),'utf8');
+const polar=await readFile(new URL('../src/integrations/polar.js',import.meta.url),'utf8');
+const marketplace=await readFile(new URL('../public/marketplace.js',import.meta.url),'utf8');
+const marketplaceHtml=await readFile(new URL('../public/marketplace.html',import.meta.url),'utf8');
 const start=server.indexOf("app.post('/api/v1/customers/orders/polar-checkout'");
 const end=server.indexOf("app.post('/api/v1/customers/orders'",start);
 const route=server.slice(start,end);
