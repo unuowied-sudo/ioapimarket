@@ -339,3 +339,26 @@ test('Polar subscription lifecycle cannot overwrite a newer authoritative snapsh
  assert.equal(result.stale,true);
  assert.equal(calls.some(sql=>sql.startsWith('UPDATE marketplace_polar_subscriptions')||sql.startsWith('INSERT INTO marketplace_polar_subscriptions')),false);
 });
+
+test('Polar subscription lifecycle refuses new purchases from blocked or post-retirement catalog versions',async()=>{
+ const subscription=polarSubscriptionFixture();
+ const run=async(status,retiredAt=null)=>{
+  const catalogRow={catalog_key:polarSubscriptionCatalog.catalogKey,version:1,tier:'basic',charge_model:'subscription',recurring_interval:'month',recurring_interval_count:1,currency:'USD',price_amount_minor:'1900',polar_product_id:polarSubscriptionCatalog.productId,polar_price_id:polarSubscriptionCatalog.priceId,status,retired_at:retiredAt};
+  const pool={connect:async()=>({query:async(sql,args=[])=>{
+   if(['BEGIN','COMMIT','ROLLBACK'].includes(sql)||sql.includes('pg_advisory_xact_lock'))return {rows:[]};
+   if(sql.startsWith('INSERT INTO marketplace_polar_subscription_events'))return {rowCount:1,rows:[{id:'event'}]};
+   if(sql.startsWith('SELECT catalog_key'))return {rows:[catalogRow]};
+   if(sql.startsWith('SELECT id FROM marketplace_customers'))return {rows:[{id:args[0]}]};
+   if(sql.startsWith('SELECT * FROM marketplace_polar_subscriptions'))return {rows:[]};
+   if(sql.startsWith('UPDATE marketplace_polar_subscription_events'))return {rowCount:1,rows:[]};
+   throw new Error('Unexpected SQL: '+sql);
+  },release:()=>{}})};
+  return persistPolarSubscriptionSnapshot({dbPool:pool,providerEventId:'blocked-'+status+'-'+String(retiredAt||'none'),eventType:'subscription.created',payloadSha256:'e'.repeat(64),subscription});
+ };
+ const blocked=await run('blocked');
+ assert.equal(blocked.processing,'manual_review');
+ assert.equal(blocked.reason,'blocked_catalog_new_subscription');
+ const retired=await run('retired','2026-12-10T00:00:00.000Z');
+ assert.equal(retired.processing,'manual_review');
+ assert.equal(retired.reason,'retired_catalog_new_subscription');
+});
