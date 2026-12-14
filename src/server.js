@@ -1855,10 +1855,11 @@ app.post('/api/v1/admin/payouts/:id/review',{schema:{body:{type:'object',additio
     const destination=(await client.query("SELECT id,provider,destination_kind,payout_currency,payout_asset,payout_network,ownership_proof_method,ownership_proof_verified_at FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='owner' AND beneficiary_id=$2 AND status='verified' FOR UPDATE",[payout.destination_id,payout.beneficiary_id])).rows[0];
     const bankOk=destination&&payout.payout_provider===destination.provider&&payout.currency==='IDR'&&destination.destination_kind==='bank'&&destination.payout_currency==='IDR'&&['bank_transfer'].includes(destination.provider);
     const paypalOk=destination&&payout.payout_provider===destination.provider&&payout.currency==='USD'&&destination.destination_kind==='paypal'&&destination.provider==='paypal_business'&&destination.payout_currency==='USD'&&destination.ownership_proof_method==='manual_paypal_review'&&destination.ownership_proof_verified_at;
+    const payoneerOk=destination&&process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED==='true'&&payout.payout_provider===destination.provider&&payout.currency==='USD'&&destination.destination_kind==='payoneer'&&destination.provider==='payoneer_business'&&destination.payout_currency==='USD'&&destination.ownership_proof_method==='manual_payoneer_payee_review'&&destination.ownership_proof_verified_at;
     const cryptoRails={usdt_trc20:['USDT','TRC20',6],usdt_bep20:['USDT','BEP20',18],usdc_solana:['USDC','SOLANA',6]};
     const cryptoExpected=destination&&cryptoRails[destination.provider];
     const cryptoOk=destination&&payout.payout_provider===destination.provider&&cryptoPayoutRailConfigReady(destination.provider)&&payout.currency==='USD'&&destination.destination_kind==='crypto'&&destination.payout_currency==='USD'&&cryptoExpected&&destination.payout_asset===cryptoExpected[0]&&destination.payout_network===cryptoExpected[1]&&payout.payout_asset===cryptoExpected[0]&&payout.payout_network===cryptoExpected[1]&&destination.ownership_proof_method==='wallet_signature'&&destination.ownership_proof_verified_at&&payout.payout_amount_units&&String(payout.payout_amount_units)===amountMinorToTokenUnits(Number(payout.amount_minor),cryptoExpected[2]);
-    if(!bankOk&&!paypalOk&&!cryptoOk){
+    if(!bankOk&&!paypalOk&&!payoneerOk&&!cryptoOk){
      await client.query('ROLLBACK');return reply.code(409).send({error:'Payout destination rail, currency or ownership proof is no longer valid'});
     }
    } else if(payout.beneficiary_type==='developer'){
