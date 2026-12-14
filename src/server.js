@@ -37,7 +37,7 @@ import { lockBuyerWalletForException, lockBuyerWalletForSpending } from './marke
 import { normalizeExternalReference } from './marketplace/provider-references.js';
 import { verifyPayPalPayoutBatch } from './marketplace/provider-payouts.js';
 import { getPayoneerMassPayoutConfig } from './integrations/payoneer.js';
-import { createPolarCheckout, ensurePolarCustomer, createPolarCustomerPortalSession, fetchPolarOrder, fetchPolarSubscription, verifyPolarPaidOrder, verifyPolarSubscriptionSnapshot, persistPolarSubscriptionSnapshot, verifyPolarWebhook, polarWebhookEventIdentity, polarWebhookPayloadHash } from './integrations/polar.js';
+import { createPolarCheckout, ensurePolarCustomer, createPolarCustomerPortalSession, fetchPolarOrder, fetchPolarSubscription, verifyPolarPaidOrder, persistPolarSubscriptionSnapshot, verifyPolarWebhook, polarWebhookEventIdentity, polarWebhookPayloadHash } from './integrations/polar.js';
 const POLAR_UUID_PATTERN=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const OFFICIAL_USDT_BEP20_CONTRACT='0x55d398326f99059ff775485246999027b3197955';
 const OFFICIAL_USDC_SOLANA_MINT='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
