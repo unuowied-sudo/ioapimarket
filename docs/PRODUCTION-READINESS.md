@@ -42,7 +42,7 @@ Keep `MCP_ALLOWED_HOSTS` empty until a controlled egress proxy/firewall blocks l
 ## Provider and money movement gates
 
 - Xendit hosted wallet top-ups use the native callback-token validation path. Test payment creation, callback authentication, amount/currency/reference binding, duplicate callbacks, expired sessions and ledger balancing in Xendit test mode.
-- Lemon Squeezy webhooks verify signatures and persist events as `manual_review`. Payoneer Buyer receiving-account transfers and Owner payouts are manual-review flows; a Payoneer webhook/API integration is not enabled until the PT has approved partner access and provider-specific signature/status documentation.
+- Lemon Squeezy webhooks verify signatures and persist events as `manual_review`. Payoneer Buyer receiving-account transfers and Owner payouts are manual-review flows. The Payoneer receiving-account feature is disabled by default and requires explicit approval/configuration; only Payoneer-approved payers may send to a receiving account. No Payoneer webhook/API integration is enabled until the PT has the appropriate partner access and provider-specific signature/status documentation.
 - Owner payout requests are requests, not provider transfers. Keep payouts manual until provider sandbox onboarding, destination verification, independent reviewer controls, failure/return handling and statement reconciliation have been tested end-to-end.
 - Do not use production funds for tests. Do not mark settlement accounts eligible/verified based only on user-entered details.
 - The separate timestamped payment HMAC adapter in PR #26 remains unmerged and is not active in this branch. Do not configure it as an active callback until its code and migration are reviewed, integrated and tested.
