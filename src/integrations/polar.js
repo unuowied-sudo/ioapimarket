@@ -178,3 +178,75 @@ export async function createPolarCustomerPortalSession({accessToken,customerId,r
  if(body.customer_id!==customerId||typeof body.token!=='string'||!body.token||!Number.isFinite(Date.parse(body.expires_at)))throw new Error('Polar customer portal session does not match the requested customer');
  return {portalUrl:portalUrl.toString(),expiresAt:body.expires_at};
 }
+
+
+function polarApiOrigin(apiBaseUrl) {
+ let base;try{base=new URL(apiBaseUrl);}catch{throw new Error('Polar API base URL is invalid');}
+ if(base.protocol!=='https:'||base.hostname!=='api.polar.sh'||base.pathname!=='/'||base.search||base.hash)throw new Error('Polar API base URL must be the official production API origin');
+ return 'https://api.polar.sh';
+}
+
+function validatePolarCatalogPrice(price,{recurring}) {
+ if(!price||typeof price!=='object'||Array.isArray(price)||price.amount_type!=='fixed')throw new Error('Only explicit fixed Polar catalog prices are currently supported');
+ if(!Number.isSafeInteger(price.price_amount)||price.price_amount<1||price.price_amount>999999999)throw new Error('Polar price must be a positive integer in USD minor units');
+ if(String(price.price_currency||'usd').toLowerCase()!=='usd')throw new Error('Polar catalog currency must be USD for this billing rail');
+ if(price.recurring_interval!==undefined)throw new Error('Set recurrence on the Polar product, not on a legacy price');
+ if(price.type!==undefined)throw new Error('Do not pass provider response fields in a Polar price create request');
+ return {amount_type:'fixed',price_currency:'usd',price_amount:price.price_amount};
+}
+
+export function buildPolarProductPayload({catalogKey,name,description=null,prices,recurringInterval=null,recurringIntervalCount=1,visibility='draft',metadata={}}) {
+ if(typeof catalogKey!=='string'||!/^[a-z0-9][a-z0-9._-]{2,79}$/.test(catalogKey))throw new Error('A stable internal Polar catalog key is required');
+ if(typeof name!=='string'||name.trim().length<3||name.trim().length>64)throw new Error('Polar product name must be 3–64 characters');
+ if(description!==null&&(typeof description!=='string'||description.length>2000))throw new Error('Polar product description is invalid');
+ if(!Array.isArray(prices)||prices.length!==1)throw new Error('Exactly one fixed price is required for this catalog version');
+ const recurring=recurringInterval!==null;
+ if(recurring&&!['month','year'].includes(recurringInterval))throw new Error('Only monthly or yearly subscription products are supported');
+ if(!Number.isInteger(recurringIntervalCount)||recurringIntervalCount<1||recurringIntervalCount>999)throw new Error('Invalid Polar recurring interval count');
+ if(!['draft','private'].includes(visibility))throw new Error('New Polar catalog products must remain draft or private until reviewed');
+ if(!metadata||typeof metadata!=='object'||Array.isArray(metadata))throw new Error('Polar product metadata must be an object');
+ const entries=Object.entries(metadata);
+ if(entries.length>49)throw new Error('Polar product metadata exceeds the safe key limit');
+ for(const [key,value] of entries)if(key.length>40||!(typeof value==='string'&&value.length<=500||typeof value==='boolean'||typeof value==='number'&&Number.isFinite(value)))throw new Error('Polar product metadata contains an invalid value');
+ return {
+  name:name.trim(),description,visibility,prices:prices.map(price=>validatePolarCatalogPrice(price,{recurring})),
+  recurring_interval:recurring?recurringInterval:null,
+  recurring_interval_count:recurring?recurringIntervalCount:null,
+  metadata:{...metadata,iom_catalog_key:catalogKey,iom_catalog_managed:true}
+ };
+}
+
+export async function listPolarProducts({accessToken,organizationId=null,page=1,limit=100,apiBaseUrl='https://api.polar.sh',fetchImpl=fetch}) {
+ if(typeof accessToken!=='string'||accessToken.length<20)throw new Error('Polar access token is not configured');
+ if(!Number.isInteger(page)||page<1||!Number.isInteger(limit)||limit<1||limit>100)throw new Error('Invalid Polar catalog pagination');
+ if(organizationId!==null&&!UUID_ANY.test(organizationId))throw new Error('Invalid Polar organization UUID');
+ const origin=polarApiOrigin(apiBaseUrl),url=new URL(origin+'/v1/products/');
+ url.searchParams.set('page',String(page));url.searchParams.set('limit',String(limit));
+ url.searchParams.set('sorting','-created_at');
+ if(organizationId)url.searchParams.set('organization_id',organizationId);
+ const response=await fetchImpl(url.toString(),{method:'GET',headers:{authorization:'Bearer '+accessToken,accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(12000)});
+ if(!response.ok){const error=new Error('Polar product catalog lookup failed with HTTP '+response.status);error.providerStatus=response.status;throw error;}
+ const body=await response.json();
+ if(!body||!Array.isArray(body.items)||!body.pagination||!Number.isInteger(body.pagination.max_page))throw new Error('Polar returned an invalid product catalog response');
+ const seen=new Set();
+ for(const product of body.items){
+  if(!product||typeof product.id!=='string'||!UUID_ANY.test(product.id)||seen.has(product.id)||!Array.isArray(product.prices))throw new Error('Polar returned an invalid or duplicate catalog product');
+  seen.add(product.id);
+ }
+ return {items:body.items,pagination:{totalCount:body.pagination.total_count,maxPage:body.pagination.max_page,page,limit}};
+}
+
+export async function createPolarProduct({accessToken,catalog,apiBaseUrl='https://api.polar.sh',fetchImpl=fetch}) {
+ if(typeof accessToken!=='string'||accessToken.length<20)throw new Error('Polar access token is not configured');
+ const origin=polarApiOrigin(apiBaseUrl);
+ const payload=buildPolarProductPayload(catalog);
+ const existing=await listPolarProducts({accessToken,organizationId:catalog.organizationId||null,page:1,limit:100,apiBaseUrl,fetchImpl});
+ const duplicate=existing.items.find(product=>product.metadata?.iom_catalog_key===catalog.catalogKey);
+ if(duplicate)throw new Error('Polar catalog key already exists; refusing to create a duplicate product');
+ if(existing.pagination.maxPage>1)throw new Error('Polar catalog exceeds one page; complete catalog reconciliation before creating products');
+ const response=await fetchImpl(origin+'/v1/products/',{method:'POST',headers:{authorization:'Bearer '+accessToken,'content-type':'application/json',accept:'application/json'},body:JSON.stringify({...payload,...(catalog.organizationId?{organization_id:catalog.organizationId}:{})}),redirect:'error',signal:AbortSignal.timeout(12000)});
+ if(!response.ok){const error=new Error('Polar product creation failed with HTTP '+response.status);error.providerStatus=response.status;throw error;}
+ const product=await response.json();
+ if(!product||!UUID_ANY.test(String(product.id||''))||product.metadata?.iom_catalog_key!==catalog.catalogKey||product.visibility!=='draft'||!Array.isArray(product.prices)||product.prices.length!==1||product.prices[0].price_amount!==payload.prices[0].price_amount||String(product.prices[0].price_currency).toLowerCase()!=='usd'||product.recurring_interval!==(catalog.recurringInterval||null))throw new Error('Polar product response does not match the requested immutable catalog version');
+ return {productId:product.id,catalogKey:catalog.catalogKey,name:product.name,visibility:product.visibility,recurringInterval:product.recurring_interval,prices:product.prices};
+}
