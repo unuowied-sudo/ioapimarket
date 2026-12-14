@@ -4,10 +4,8 @@ import { readFile } from 'node:fs/promises';
 
 const server=await readFile(new URL('../src/server.js',import.meta.url),'utf8');
 const paypalStart=server.indexOf("app.post('/api/v1/customers/wallet/paypal/capture'");
-const wiseStart=server.indexOf("app.post('/api/v1/admin/wallet-payments/:id/confirm'");
-const paypal=server.slice(paypalStart,wiseStart);
-const wiseEnd=server.indexOf("\napp.post(",wiseStart+10);
-const wise=server.slice(wiseStart,wiseEnd);
+const nextRoute=server.indexOf("\napp.post(",paypalStart+10);
+const paypal=server.slice(paypalStart,nextRoute);
 
 test('PayPal duplicate capture must match the original provider order and cannot reuse a capture reference',()=>{
  assert.match(paypal,/intent\.provider_reference!==req\.body\.orderId/);
@@ -15,11 +13,7 @@ test('PayPal duplicate capture must match the original provider order and cannot
  assert.match(paypal,/duplicateCapture/);
 });
 
-test('Wise bank statement reference cannot be reused to credit a second Buyer wallet',()=>{
- assert.match(wise,/provider='wise_transfer' AND external_event_id=\$1/);
- assert.match(wise,/duplicateWiseReference/);
- assert.match(wise,/Wise bank statement reference has already been used/);
- assert.match(wise,/bankStatementReference\|\|''/);
- assert.match(wise,/\.trim\(\)/);
- assert.match(wise,/ROLLBACK/);
+test('retired Wise confirmation endpoint is not registered',()=>{
+ assert.equal(server.includes('/api/v1/admin/wallet-payments/:id/confirm'),false);
+ assert.doesNotMatch(server,/wise_transfer|wise_business|WISE_/i);
 });
