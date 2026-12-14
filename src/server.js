@@ -2127,6 +2127,72 @@ app.post('/api/v1/integrations/lemon-squeezy/buyer-webhook',{config:{rawBody:tru
   await client.query('COMMIT');return {accepted:true,status:'paid',walletCurrency:'USD',amountMinor:intent.amount_minor};
  }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Lemon Squeezy order has already been claimed'});throw error;}finally{client.release();}
 });
+app.get('/api/v1/admin/wallet-payments',async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Admin role required'});
+ await pool.query("UPDATE marketplace_alt_payment_intents SET status='expired',updated_at=now() WHERE payment_method='payoneer_transfer' AND status='awaiting_payment' AND expires_at<=now()");
+ const {rows}=await pool.query("SELECT id,customer_id,wallet_currency,amount_minor,asset_code,asset_amount,provider_reference,status,expires_at,created_at FROM marketplace_alt_payment_intents WHERE payment_method='payoneer_transfer' AND status IN ('awaiting_payment','expired','manual_review') ORDER BY created_at ASC LIMIT 100");
+ return {items:rows};
+});
+app.post('/api/v1/admin/wallet-payments/:id/confirm',{schema:{body:{type:'object',additionalProperties:false,required:['bankStatementReference','payerApprovalReference','note'],properties:{bankStatementReference:{type:'string',minLength:3,maxLength:200},payerApprovalReference:{type:'string',minLength:3,maxLength:200},note:{type:'string',minLength:8,maxLength:500,pattern:'.*\\\\S.*'}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin confirmation required'});
+ if(process.env.PAYONEER_RECEIVING_ACCOUNT_ENABLED!=='true')return reply.code(503).send({error:'Payoneer receiving-account credits are disabled pending provider eligibility confirmation'});
+ const bankReferenceRaw=String(req.body.bankStatementReference||'');
+ let bankReference;try{bankReference=normalizeExternalReference(bankReferenceRaw);}catch{return reply.code(400).send({error:'Invalid bank statement reference'});}
+ const payerApprovalReference=String(req.body.payerApprovalReference||'').normalize('NFKC').trim();
+ const note=String(req.body.note||'').normalize('NFKC').trim();
+ if(payerApprovalReference.length<3||note.length<8)return reply.code(400).send({error:'Independent payer approval reference and review note are required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const intent=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  if(!intent||intent.payment_method!=='payoneer_transfer'||intent.status!=='awaiting_payment'){await client.query('ROLLBACK');return reply.code(409).send({error:'Payoneer transfer intent is not awaiting confirmation'});}
+  if(new Date(intent.expires_at).getTime()<=Date.now()){
+   await client.query("UPDATE marketplace_alt_payment_intents SET status='expired',updated_at=now() WHERE id=$1",[intent.id]);
+   await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payoneer_late_transfer_required','wallet_payment_intent',$2,$3::jsonb)",[req.user.id,intent.id,JSON.stringify({reason:'expired_before_admin_confirmation',bankStatementReference:bankReference})]);
+   await client.query('COMMIT');return reply.code(409).send({error:'Payoneer transfer intent expired; use the late-transfer evidence review. No wallet credit was made.'});
+  }
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('payoneer-bank-statement-reference'),hashtext($1))",[bankReference]);
+  const reservedEvent=await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,'payoneer_transfer',$2,$3,'manual_bank_review','verified') ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING payment_intent_id",[intent.id,bankReference,createHash('sha256').update(bankReference).digest('hex')]);
+  if(!reservedEvent.rowCount){await client.query('ROLLBACK');return reply.code(409).send({error:'Payoneer bank statement reference has already been used'});}
+  const walletId=await ensureBillingAccount(client,{type:'buyer_wallet',ownerRef:intent.customer_id,currency:'IDR',normalBalance:'credit'});
+  const clearingId=await ensureBillingAccount(client,{type:'psp_clearing',ownerRef:providerClearingOwnerRef('payoneer_transfer'),currency:'IDR',normalBalance:'debit'});
+  await postBalancedTransaction(client,{idempotencyKey:'alt-wallet-topup:'+intent.id,source:'wallet_topup',description:'Payoneer bank transfer wallet top-up',metadata:{bankStatementReference:bankReference,payerApprovalReference,note},createdBy:req.user.id,postings:[{accountId:clearingId,debit:intent.amount_minor},{accountId:walletId,credit:intent.amount_minor}]});
+  await client.query("UPDATE marketplace_alt_payment_intents SET status='paid',transaction_reference=$1,paid_at=now(),updated_at=now() WHERE id=$2",[bankReference,intent.id]);
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payoneer_transfer_confirmed','wallet_payment_intent',$2,$3::jsonb)",[req.user.id,intent.id,JSON.stringify({bankStatementReference:bankReference,payerApprovalReference,note})]);
+  await client.query('COMMIT');return {id:intent.id,status:'paid'};
+ }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Bank statement reference has already been used'});throw error;}finally{client.release();}
+});
+app.post('/api/v1/admin/wallet-payments/:id/late-review',{schema:{body:{type:'object',additionalProperties:false,required:['bankStatementReference','payerApprovalReference','note'],properties:{bankStatementReference:{type:'string',minLength:3,maxLength:200},payerApprovalReference:{type:'string',minLength:3,maxLength:200},note:{type:'string',minLength:8,maxLength:500,pattern:'.*\\\\S.*'}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
+ if(process.env.PAYONEER_RECEIVING_ACCOUNT_ENABLED!=='true')return reply.code(503).send({error:'Payoneer receiving-account review is disabled'});
+ let bankReference;try{bankReference=normalizeExternalReference(req.body.bankStatementReference);}catch{return reply.code(400).send({error:'Invalid bank statement reference'});}
+ const payerApprovalReference=String(req.body.payerApprovalReference||'').normalize('NFKC').trim();
+ const note=String(req.body.note||'').normalize('NFKC').trim();
+ if(payerApprovalReference.length<3||note.length<8)return reply.code(400).send({error:'Independent payer approval reference and review note are required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const intent=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  if(!intent||intent.payment_method!=='payoneer_transfer'){await client.query('ROLLBACK');return reply.code(404).send({error:'Payoneer transfer intent not found'});}
+  if(intent.status==='awaiting_payment'&&new Date(intent.expires_at).getTime()<=Date.now()){
+   await client.query("UPDATE marketplace_alt_payment_intents SET status='expired',updated_at=now() WHERE id=$1",[intent.id]);intent.status='expired';
+  }
+  if(!['expired','manual_review'].includes(intent.status)){await client.query('ROLLBACK');return reply.code(409).send({error:'Late-transfer evidence can only be recorded for expired or manual-review intents'});}
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('payoneer-bank-statement-reference'),hashtext($1))",[bankReference]);
+  const inserted=await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,'payoneer_transfer',$2,$3,'manual_bank_review','pending') ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[intent.id,bankReference,createHash('sha256').update(bankReference).digest('hex')]);
+  if(!inserted.rowCount){
+   const prior=(await client.query("SELECT payment_intent_id,verification_status FROM marketplace_alt_payment_events WHERE provider='payoneer_transfer' AND external_event_id=$1 FOR UPDATE",[bankReference])).rows[0];
+   if(prior?.payment_intent_id===intent.id&&prior.verification_status==='pending'){await client.query('COMMIT');return {id:intent.id,status:'manual_review',credited:false,duplicate:true};}
+   await client.query('ROLLBACK');return reply.code(409).send({error:'Payoneer statement reference has already been recorded'});
+  }
+  await client.query("UPDATE marketplace_alt_payment_intents SET status='manual_review',updated_at=now() WHERE id=$1",[intent.id]);
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payoneer_late_transfer_recorded','wallet_payment_intent',$2,$3::jsonb)",[req.user.id,intent.id,JSON.stringify({bankStatementReference:bankReference,payerApprovalReference,note,credited:false})]);
+  await client.query('COMMIT');return {id:intent.id,status:'manual_review',credited:false};
+ }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Payoneer statement reference has already been recorded'});throw error;}finally{client.release();}
+});
 app.get('/api/v1/admin/wallet-payment-holds',async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  if(req.user.role!=='admin')return reply.code(403).send({error:'Admin access required'});
