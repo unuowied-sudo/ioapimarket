@@ -43,7 +43,7 @@ The owner-level PayPal, USDT TRC-20, USDT BEP-20, USDC Solana, and eligible Payo
 
 ## 4. Webhook and event processing requirements
 
-Before implementation, confirm the exact current Polar webhook signature contract and event catalog from Polar's official SDK / documentation. Do not copy Lemon Squeezy's HMAC header scheme or assume the same signature format.
+Polar webhook verification uses the documented Standard Webhooks headers (`webhook-id`, `webhook-timestamp`, `webhook-signature`) and signs `<id>.<timestamp>.<raw body>` with HMAC-SHA256. The verifier checks both Polar's legacy full-secret UTF-8 key and the Standard Webhooks base64-decoded `whsec_` key where applicable, uses constant-time comparison, and rejects timestamps outside a five-minute window. Keep this contract aligned with Polar's official SDK because secret-generation formats have changed over time.
 
 The receiver must:
 
@@ -80,12 +80,14 @@ The platform's existing Basic / Plus / Pro packages, per-call or per-skill billi
 
 ## 7. Account and environment safety
 
-Required configuration should be separated for sandbox and production. Suggested secret/config names (final names to be aligned with the implementation):
+Required configuration should be separated for sandbox and production. Current implementation configuration:
 
 - `POLAR_ACCESS_TOKEN`
 - `POLAR_WEBHOOK_SECRET`
 - `POLAR_ENV` (sandbox / production)
-- product and price IDs maintained as server-side configuration or trusted database records
+- `POLAR_PRODUCT_ID` (a custom-price product UUID for Buyer wallet funding)
+- `POLAR_OWNER_SETTLEMENT_ENABLED` (default off; manual Owner supplier settlement registration gate)
+- `POLAR_PAYOUT_ACCOUNT_ID` (the exact configured Polar payout account reference; never accepted from the browser as authoritative)
 - `APP_PUBLIC_URL` for success / cancel redirects
 
 Never expose access tokens or webhook secrets to browser code, logs, API responses, or public diagnostics. Fail closed when credentials, product mapping, webhook verification, or environment consistency is missing.
@@ -111,7 +113,7 @@ The Owner finance screen can register a separate `polar` / `polar_connect` settl
 1. Confirm Polar account eligibility, business onboarding, and merchant-of-record approval for IO API Market's exact product category and legal entity.
 2. Confirm supported payout destination / country / currency for the actual Polar account. Do not infer Indonesia eligibility from Polar's general global-market claims.
 3. Confirm the current webhook signature implementation and exact event names using Polar's official documentation / SDK.
-4. Confirm the exact product and price catalog for one-time API purchases, Basic / Plus / Pro plans, monthly / annual subscriptions, usage overages, and prepaid credits. The Buyer wallet top-up product must be configured as a Polar custom-price product; Polar ignores the checkout amount override for fixed/free prices, so the integration validates the returned checkout amount and fails closed if the catalog configuration is wrong.
+4. Confirm the exact product and price catalog for one-time API purchases, Basic / Plus / Pro plans, monthly / annual subscriptions, usage overages, and prepaid credits. The Buyer wallet top-up product must be configured as a Polar custom-price product; Polar ignores the checkout amount override for fixed/free prices and caps custom checkout amount at 99,999,999 cents. The integration enforces this API ceiling and validates the returned checkout amount, currency and product before returning a checkout URL.
 5. Confirm how marketplace seller allocation and refunds / chargebacks are handled contractually and operationally under the single Polar supplier account.
 6. Confirm whether any Polar native payout can be directed to a destination other than the supported connected payout account. Until proven, keep Polar settlement separate from platform alternative payout rails.
 
