@@ -90,3 +90,37 @@ export async function createPolarCheckout({accessToken,productId,amountMinor,int
  if(body.status!=='open'||body.currency!=='usd'||body.amount!==amountMinor||body.product_id!==productId)throw new Error('Polar checkout response does not match the requested payment intent');
  return {checkoutId:body.id,checkoutUrl:checkoutUrl.toString(),expiresAt:body.expires_at||null};
 }
+
+
+export async function fetchPolarOrder({accessToken,orderId,apiBaseUrl='https://api.polar.sh',fetchImpl=fetch}) {
+ if(typeof accessToken!=='string'||accessToken.length<20)throw new Error('Polar access token is not configured');
+ if(typeof orderId!=='string'||!UUID_ANY.test(orderId))throw new Error('A valid Polar order UUID is required');
+ let base;try{base=new URL(apiBaseUrl);}catch{throw new Error('Polar API base URL is invalid');}
+ if(base.protocol!=='https:'||base.hostname!=='api.polar.sh'||base.pathname!=='/'||base.search||base.hash)throw new Error('Polar API base URL must be the official production API origin');
+ const response=await fetchImpl('https://api.polar.sh/v1/orders/'+encodeURIComponent(orderId),{
+  method:'GET',
+  headers:{authorization:'Bearer '+accessToken,accept:'application/json'},
+  redirect:'error',
+  signal:AbortSignal.timeout(12000)
+ });
+ if(!response.ok){const error=new Error('Polar order lookup failed with HTTP '+response.status);error.providerStatus=response.status;throw error;}
+ const order=await response.json();
+ if(!order||typeof order!=='object'||Array.isArray(order)||order.id!==orderId)throw new Error('Polar order lookup returned a mismatched order');
+ return order;
+}
+
+export function verifyPolarPaidOrder(order,{orderId,intentId,customerId,productId,checkoutId,amountMinor}) {
+ if(!order||typeof order!=='object'||Array.isArray(order))return false;
+ if(!UUID_ANY.test(String(orderId||''))||!UUID.test(String(intentId||''))||!UUID_ANY.test(String(customerId||''))||!UUID_ANY.test(String(productId||''))||!UUID_ANY.test(String(checkoutId||'')))return false;
+ if(!Number.isSafeInteger(amountMinor)||amountMinor<1000||amountMinor>99999999)return false;
+ return order.id===orderId
+  &&order.status==='paid'
+  &&order.paid===true
+  &&String(order.currency||'').toLowerCase()==='usd'
+  &&order.subtotal_amount===amountMinor
+  &&order.product_id===productId
+  &&order.checkout_id===checkoutId
+  &&order.metadata?.iom_payment_provider==='polar'
+  &&order.metadata?.iom_payment_intent_id===intentId
+  &&order.customer?.external_id===customerId;
+}
