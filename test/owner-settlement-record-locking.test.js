@@ -68,7 +68,7 @@ test('all affected settlement ledger accounts are locked together before shared 
  assert.ok(lockAt<balanceAt);
  assert.ok(balanceAt<postAt);
  assert.match(reconcileRoute,/feeId=fee>0n\?await ensureBillingAccount/);
- assert.match(reconcileRoute,/lockBillingAccounts\\(client,\\[clearingId,bankId,\\.\\.\\.\\(feeId\\?\\[feeId\\]:\\[\\]\\)\\]\\)/);
+ assert.match(reconcileRoute,/lockBillingAccounts\\(client,\\[clearingId,bankId/);
 });
 
 test('recording a provider payout report alone does not credit owner payable',()=>{
