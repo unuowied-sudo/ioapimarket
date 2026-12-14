@@ -2552,7 +2552,7 @@ app.post('/api/v1/integrations/polar/webhook',{config:{rawBody:true}},async(req,
  if(body.type==='checkout.created'){
   const data=body.data,metadata=data.metadata||{},intentId=String(metadata.iom_payment_intent_id||'');
   let checkoutUrl=null;try{checkoutUrl=new URL(String(data.url||''));}catch{}
-  const trustedUrl=checkoutUrl&&checkoutUrl.protocol==='https:'&&/(^|\\.)polar\\.sh$/i.test(checkoutUrl.hostname)&&!checkoutUrl.username&&!checkoutUrl.password;
+  const trustedUrl=checkoutUrl&&checkoutUrl.protocol==='https:'&&/(^|\.)polar\.sh$/i.test(checkoutUrl.hostname)&&!checkoutUrl.username&&!checkoutUrl.password;
   const validCheckout=POLAR_UUID_PATTERN.test(String(data.id||''))&&trustedUrl&&data.status==='open'&&data.product_id===process.env.POLAR_PRODUCT_ID&&data.currency==='usd'&&Number.isSafeInteger(data.amount)&&data.amount>=1000&&data.amount<=99999999&&metadata.iom_payment_provider==='polar'&&POLAR_UUID_PATTERN.test(intentId)&&typeof data.external_customer_id==='string';
   if(validCheckout){
    const intent=(await pool.query("SELECT id,customer_id,amount_minor,provider_reference,checkout_url,status FROM marketplace_alt_payment_intents WHERE id=$1 AND payment_method='polar' AND polar_idempotency_key IS NOT NULL",[intentId])).rows[0];
