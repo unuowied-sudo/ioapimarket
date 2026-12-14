@@ -3,15 +3,9 @@
 This specification translates the Publisher Portal reference into an implementation contract.
 
 ## Seller onboarding
-A developer profile contains legal/display name, technical notification email, support/documentation URLs and a verification state. Payout destinations are separate records. Sensitive payout destination data must be encrypted by the application with a managed key before persistence; only a non-reversible fingerprint may be used for deduplication/display. Never store wallet private keys, seed phrases, PayPal passwords or Wise credentials.
+A developer profile contains legal/display name, technical notification email, support/documentation URLs and a verification state. Payout destinations are separate records. Sensitive payout destination data must be encrypted by the application with a managed key before persistence; only a non-reversible fingerprint may be used for deduplication/display. Never store wallet private keys, seed phrases, PayPal passwords or Payoneer credentials.
 
-Supported developer payout destinations:
-- PayPal account
-- Wise recipient/account
-- USDT on BNB Smart Chain (BEP-20), represented as its own payout provider (`usdt_bep20`)
-- USDC on Solana, represented as its own payout provider (`usdc_solana`)
-
-All four payout providers are independent choices and may be registered simultaneously as separate destination records. A developer can keep distinct PayPal, Wise, USDT BEP-20 and USDC Solana destinations, each with its own verification and enabled/disabled status. A payout destination is not a buyer checkout method. Buyer collection and developer payouts must use separate provider adapters, authorization scopes, webhook verification and ledgers. This foundation stores payout configuration only; it does not initiate transfers.
+Seller payout destination currently supports a verified Indonesian IDR bank account only. Payoneer is a separate Buyer receiving-account and Owner settlement/payout rail; it is not currently a Seller payout option. Owner Payoneer receiving-account details are stored separately from Seller bank destinations. Buyer collection and Seller payouts use separate authorization scopes and ledgers.
 
 ## API / Skill listing
 A listing requires HTTPS base and health-check URLs, HTTP methods and paths represented by an OpenAPI document, input/output schemas, an optional Skill manifest, server-side upstream secret reference, rate limit, timeout, sample input/output, privacy declaration and pricing configuration.
@@ -27,7 +21,7 @@ The static API review helper checks required submission fields and emits PASS, C
 Before public listing, verify sample request/response, auth isolation, rate limits, timeout behavior, privacy declaration, prohibited-use attestation and support contact. Failed or conditional listings must not be public.
 
 ## Payment and payout boundaries
-No payment provider is marked active by this schema. PayPal, Wise, BEP-20 and Solana transfers require provider-specific integration, webhook/chain verification, idempotency, sanctions/fraud controls and reconciliation. Crypto deposits require network and token-contract validation plus confirmation policy. Never treat a client screenshot or client-supplied transaction hash as proof of payment.
+No payment provider is marked active by this historical schema. PayPal and Lemon Squeezy require provider API/webhook verification; Payoneer Buyer transfers and Owner payouts currently use manual evidence review, not a Payoneer API or webhook integration. BEP-20 and Solana transfers require chain verification. Crypto deposits require network and token-contract validation plus confirmation policy. Never treat a client screenshot or client-supplied transaction hash as proof of payment.
 
 ## Migration
 Apply after migrations 002 through 009:
@@ -110,11 +104,11 @@ Migration `014_billing_wallet_owner_payout.sql` adds a balanced double-entry led
 4. Add your personal bank account using `POST /api/v1/owner/payout-destinations`. The account holder name must match the verified legal name. The account number is AES-256-GCM encrypted; only a SHA-256 fingerprint and last four digits are exposed.
 5. A reviewer verifies the bank destination with `POST /api/v1/admin/payout-destinations/:id/review`.
 6. Review owner balances, destinations and payout history with `GET /api/v1/owner/finance`; request a withdrawal with `POST /api/v1/owner/payouts`.
-7. An owner/admin approves or cancels the request with `POST /api/v1/admin/payouts/:id/review`. Once the bank transfer is actually completed, record its provider reference with `POST /api/v1/admin/payouts/:id/settle`. A failed transfer releases the reserved balance back to the owner.
+7. An owner/admin approves or cancels the request with `POST /api/v1/admin/payouts/:id/review`. After independently verifying the transfer in the provider/bank records, record its provider reference and evidence with `POST /api/v1/admin/payouts/:id/settle`. An uncertain or reported-failed transfer enters `reconciliation_hold`; reserved funds are not released based only on a failure code or free-text evidence.
 
 ### Accounting controls
 - Ledger transactions use immutable debit/credit postings, integer IDR amounts and idempotency keys. Database deferred constraints reject unbalanced transactions.
-- A payout approval reserves the owner liability before any transfer is marked paid. A failed payout reverses that reservation.
+- A payout approval reserves the owner liability before any transfer is marked paid. A confirmed and independently reconciled failed payout may be resolved only through a controlled reconciliation workflow. An uncertain payout keeps its reservation in `payout_clearing`.
 - Owner funds, seller payable balances and buyer wallets are separate account types. The owner payout flow never reads or transfers seller balances.
 - This PR implements the accounting and approval workflow, not an automatic bank transfer or a live buyer checkout. Signed payment/payout webhooks, reconciliation and production KYC checks remain separate integration stages.
 - Do not enable personal-bank payouts for a company-registered merchant unless the PSP confirms the legal entity is an eligible withdrawal destination.
@@ -124,14 +118,14 @@ Migration `014_billing_wallet_owner_payout.sql` adds a balanced double-entry led
 
 Xendit is not part of the approved IO API Market payment ecosystem and has been removed from active API routes and runtime configuration. Migration `044_retire_xendit_payment_provider.sql` expires any still-pending Xendit intents while preserving historical paid, failed, expired and refunded records for audit and accounting. Do not restore Xendit checkout or webhook routes.
 
-## Lemon Squeezy and Wise settlement providers
+## Lemon Squeezy and Payoneer settlement providers
 
-Owner settlement accounts are registered independently from buyer checkout providers and from seller payouts. Lemon Squeezy is represented as an external merchant payout source (bank transfer or PayPal); Wise Business is a separate treasury account/transfer rail. Neither provider credential is stored in the database.
+Owner settlement accounts are registered independently from Buyer checkout providers and Seller payouts. Lemon Squeezy is represented as an external merchant payout source (bank transfer or PayPal); Payoneer Business is a separate receiving-account/treasury rail. Provider credentials are never stored in the database.
 
 ### Important current eligibility limits
 - Lemon Squeezy lists Indonesia for bank payouts and pays to a bank or verified PayPal account. However, its official documentation currently says it is no longer accepting new sign-ups and will shut down on 31 March 2027. Treat this as a legacy/temporary payout source only, not a new platform dependency.
-- Wise can send IDR to Indonesian individual and business bank accounts, but its current Indonesia business onboarding page says it only onboards freelancers/self-employed users and other company types are not yet accepted. Therefore the PT Perorangan Wise Business route stays pending/ineligible until Wise confirms PT onboarding in writing. Do not attempt automated Wise payouts for this PT until eligibility and API access are verified.
-- Wise Platform API access requires a direct Wise Platform onboarding/credentials; a standard Wise Business account does not automatically grant partner API access.
+- Payoneer advertises receiving accounts in IDR among supported currencies, but receiving-account availability is subject to account approval, country, currency and transaction eligibility. Verify that the PT's own Payoneer account has an active IDR receiving account before configuring these details.
+- Automated Payoneer payout APIs (including Mass Payout/Withdrawal) require the relevant Payoneer partner/API program access, payee or account onboarding, funding and provider-specific status handling. A standard Payoneer Business account does not automatically grant platform API access. Automated payout submission and webhook verification are not enabled in this application.
 
 ### Settlement workflow
 1. Register provider account metadata at `POST /api/v1/owner/settlement-accounts`; credentials stay in the secret manager and are never accepted in the API body.
@@ -141,8 +135,8 @@ Owner settlement accounts are registered independently from buyer checkout provi
 
 ### Provider webhook verification
 - Lemon Squeezy uses `X-Signature`: HMAC-SHA256 of the exact raw request body with the configured webhook signing secret.
-- Wise Platform uses `X-Signature-SHA256`: RSA-SHA256 of the exact raw request body, Base64 encoded, verified against Wise's published environment-specific public key. `X-Delivery-Id` is used for idempotency.
-- Verified events are stored as `manual_review` only. They do not automatically create revenue, mark bank settlement as paid, or change a payout status. Provider-specific payload semantics, merchant ownership and bank reconciliation must be validated before any accounting action.
+- Payoneer webhook verification is intentionally not enabled yet. Do not accept a callback as authentic until the PT's partner onboarding supplies the exact signature/authentication scheme, event identifiers, retry semantics and status definitions.
+- Provider settlement events are not allowed to create revenue, mark bank settlement as paid, or change a payout status automatically. Provider-specific payload semantics, merchant ownership and bank reconciliation must be validated before any accounting action.
 
 ## Separate buyer payment rails
 
@@ -153,13 +147,13 @@ Migration `018_alternative_wallet_payment_rails.sql` adds wallet payment intents
 - **USDT TRC-20:** buyer sends the exact unique amount to the configured TRON treasury address. Server checks the solidified TRON receipt, official Tether TRC-20 contract, canonical indexed recipient and exact token units.
 - **USDT BEP-20:** buyer sends the exact unique amount to the configured BSC treasury address. Server checks BSC chain ID 56, the pinned official Tether USDT contract (0x55d398326f99059ff775485246999027b3197955), HTTPS RPC, recipient Transfer log, exact 18-decimal token units, successful receipt and configured confirmation depth.
 - **USDC Solana:** buyer sends the exact unique amount to the configured Solana treasury wallet. Server checks a finalized Solana mainnet transaction, the pinned official Circle USDC mint (EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v), HTTPS RPC, destination token-account owner and exact 6-decimal token balance delta.
-- **Wise transfer:** buyer transfers the exact IDR amount to the PT's receiving bank account and includes the generated reference. An independent admin confirms the matching bank statement before the wallet is credited. This is not a Wise API integration and does not require a Wise Business account for the PT to be onboarded as a sender.
+- **Payoneer receiving-account transfer:** buyer transfers the exact IDR amount to the PT's approved Payoneer IDR receiving-account details and includes the generated reference. An independent admin matches the exact amount, currency, reference and payer/statement evidence before the wallet is credited. This is a manual bank-statement workflow; it is not an automated Payoneer API or webhook integration.
 
 Each crypto intent includes a small unique fractional token amount beyond the displayed USD cents to reduce payment-claim races. The fractional identifier is not credited; only the displayed USD amount is added to the wallet. Transaction hashes are unique across intents and cannot be claimed twice. Expired intents cannot be credited automatically and require manual review if a late payment is detected. Wallet balances remain currency-separated (USD and IDR).
 
 Configure all treasury addresses, RPC endpoints, token contracts/mints and PayPal credentials only in a secret manager. Use a dedicated treasury wallet, verify token contracts against the canonical network, and test on sandbox/testnet before production. The implementation does not hardcode token addresses or accept arbitrary RPC/contract values from buyers. No on-chain private key is stored or needed by this application.
 
-Provider security is intentionally not forced into one HMAC scheme: PayPal uses authenticated server-side Orders API capture; Lemon Squeezy uses HMAC-SHA256 over the exact raw webhook body; BSC and Solana payments are verified against chain state; TRON payments require a solidified receipt; Wise bank transfers require independent bank-statement review. Owner settlement webhooks remain manual-review signals and are not treated as Buyer wallet payment evidence.
+Provider security is intentionally not forced into one HMAC scheme: PayPal uses authenticated server-side Orders API capture; Lemon Squeezy uses HMAC-SHA256 over the exact raw webhook body; BSC and Solana payments are verified against chain state; TRON payments require a solidified receipt; Payoneer receiving-account transfers require independent bank-statement review. Payoneer payout APIs/webhooks remain disabled until the PT's program-specific access and verification contract are implemented.
 
 ## Buyer API purchase and entitlement flow
 
