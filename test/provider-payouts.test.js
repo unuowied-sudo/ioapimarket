@@ -85,3 +85,22 @@ test('PayPal payout refuses malformed batch references and malformed amount valu
  assert.equal(badAmount.verified,false);
  assert.equal(called,false);
 });
+
+import { readFile } from 'node:fs/promises';
+const server=await readFile(new URL('../src/server.js',import.meta.url),'utf8');
+const adminUi=await readFile(new URL('../public/app.js',import.meta.url),'utf8');
+
+test('admin PayPal settlement requires provider API proof for the exact batch, receiver, amount and destination',()=>{
+ assert.match(server,/verifyPayPalPayoutBatch\(\{batchId:req\.body\.providerReference,receiver,amountMinor:Number\(snapshot\.amount_minor\),currency:snapshot\.currency\}\)/);
+ assert.match(server,/preverifiedPaypal\.destinationFingerprint!==destination\.payout_identifier_fingerprint/);
+ assert.match(server,/settlementReference=preverifiedPaypal\.transactionId/);
+ assert.match(server,/providerBatchReference:preverifiedPaypal\?\.batchId/);
+ assert.match(adminUi,/PayPal payout batch ID \(API verified\)/);
+});
+
+test('Wise and ordinary bank payout references remain explicitly manual-evidence flows, not falsely labelled API verified',()=>{
+ assert.match(adminUi,/Wise transfer ID \(manual verification\)/);
+ assert.match(adminUi,/Bank transfer reference \(manual verification\)/);
+ assert.match(server,/Independent settlement evidence/);
+ assert.doesNotMatch(server,/verifyWiseTransfer/);
+});
