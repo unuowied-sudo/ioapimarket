@@ -89,7 +89,7 @@ Required configuration should be separated for sandbox and production. Current i
 - `POLAR_ENV` (sandbox / production)
 - `POLAR_PRODUCT_ID` (a custom-price product UUID for Buyer wallet funding)
 - `POLAR_OWNER_SETTLEMENT_ENABLED` (default off; manual Owner supplier settlement registration gate)
-- `POLAR_PAYOUT_ACCOUNT_ID` (the exact configured Polar payout account reference; never accepted from the browser as authoritative)
+- `POLAR_PAYOUT_ACCOUNT_ID` (the exact configured Polar payout account UUID; never accepted from the browser as authoritative)
 - `APP_PUBLIC_URL` for success / cancel redirects
 
 Never expose access tokens or webhook secrets to browser code, logs, API responses, or public diagnostics. Fail closed when credentials, product mapping, webhook verification, or environment consistency is missing.
