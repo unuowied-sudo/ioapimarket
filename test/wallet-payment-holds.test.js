@@ -13,7 +13,7 @@ test('wallet hold schema is unique per signed provider event and requires docume
  assert.match(holdMigration,/status IN \('active','released'\)/);
  assert.match(holdMigration,/released_at IS NOT NULL AND released_by IS NOT NULL/);
  assert.match(holdMigration,/length\(trim\(COALESCE\(resolution_note,''\)\)\)>=8/);
- assert.match(holdMigration,/BEFORE UPDATE OR DELETE ON marketplace_wallet_payment_holds/);
+ assert.match(holdMigration,/BEFORE INSERT OR UPDATE OR DELETE ON marketplace_wallet_payment_holds/);
  assert.match(holdMigration,/Released wallet payment holds are immutable/);
  assert.match(reviewMigration,/UNIQUE\(provider,external_event_id\)/);
  assert.match(reviewMigration,/BEFORE UPDATE OR DELETE ON marketplace_wallet_payment_exception_reviews/);
