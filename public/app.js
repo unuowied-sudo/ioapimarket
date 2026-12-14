@@ -18,7 +18,7 @@
         api('/api/v1/overview'), api('/api/v1/campaigns'), api('/api/v1/marketing/channels'), api('/api/v1/content/drafts'), api('/api/v1/research/communities'), api('/api/v1/analytics/summary')
       ]);
       if (currentUser.role === 'viewer') $('mcp-skills-card').classList.add('hidden');
-      if (currentUser.role === 'admin') { await Promise.all([loadRefundQueue(),loadPayoutQueue(),loadPayoutDestinationQueue(),loadOwnerCommissionReconciliation()]); }
+      if (currentUser.role === 'admin') { $('payoneer-wallet-review-card').classList.remove('hidden'); await Promise.all([loadRefundQueue(),loadPayoutQueue(),loadPayoutDestinationQueue(),loadOwnerCommissionReconciliation(),loadPayoneerWalletPaymentQueue()]); }
       else { const mcpData = await api('/api/v1/mcp/connections'); await loadMcpWorkspace(mcpData.items); }
       $('mcps').textContent = overview.mcpConnections;
       $('drafts').textContent = overview.campaigns.drafts;
@@ -108,6 +108,12 @@
         (hasNegative?'<p class="muted">Negative platform revenue requires manual accounting review. Reconciliation is blocked.</p>':'');
       button.disabled=data.ownerCount!==1||!hasPositive||hasNegative;
       button.dataset.ownerId=data.ownerId||'';
+    }
+    async function loadPayoneerWalletPaymentQueue(){
+      if(currentUser?.role!=='admin')return;
+      const result=await api('/api/v1/admin/wallet-payments');
+      const items=result.items||[];
+      $('payoneer-wallet-review-items').innerHTML=items.length?items.map(item=>'<article class="item"><div class="row"><strong>'+esc(formatLedgerBalance(item.amount_minor,'IDR'))+'</strong>'+statusPill(item.status)+'</div><p class="muted small">Buyer '+esc(item.customer_id)+' · Intent '+esc(item.id)+'</p><p class="muted small">Payoneer reference: <code>'+esc(item.provider_reference||'—')+'</code> · Expires '+esc(item.expires_at)+'</p><label>Bank statement reference (required)</label><input maxlength="200" data-payoneer-bank-reference="'+esc(item.id)+'" placeholder="Exact bank statement reference"><label>Payoneer payer approval evidence reference (required)</label><input maxlength="200" data-payoneer-payer-proof="'+esc(item.id)+'" placeholder="Payoneer-approved payer evidence / case reference"><label>Review note</label><input maxlength="500" data-payoneer-review-note="'+esc(item.id)+'" placeholder="Exact amount, currency and payer eligibility checked"><div class="actions"><button data-payoneer-wallet-confirm="true" data-id="'+esc(item.id)+'">Confirm & credit Buyer wallet</button></div></article>').join(''):'<p class="muted small">No unexpired Payoneer Buyer top-ups awaiting review.</p>';
     }
     async function loadPayoutQueue() {
       if (currentUser?.role !== 'admin') return;
@@ -260,6 +266,20 @@
     });
     $('mcp-approval-refresh').addEventListener('click',async()=>{try{await loadMcpApprovals();}catch(error){$('message').textContent=error.message;}});
     $('refund-refresh').addEventListener('click',async()=>{try{await loadRefundQueue();}catch(error){$('message').textContent=error.message;}});
+    $('payoneer-wallet-refresh').addEventListener('click',async()=>{try{await loadPayoneerWalletPaymentQueue();}catch(error){$('message').textContent=error.message;}});
+    $('payoneer-wallet-review-items').addEventListener('click',async event=>{
+      const button=event.target.closest('button[data-payoneer-wallet-confirm]');if(!button)return;
+      const id=button.dataset.id,root=$('payoneer-wallet-review-items');
+      const bankStatementReference=root.querySelector('[data-payoneer-bank-reference="'+CSS.escape(id)+'"]')?.value.trim()||'';
+      const payerApprovalReference=root.querySelector('[data-payoneer-payer-proof="'+CSS.escape(id)+'"]')?.value.trim()||'';
+      const note=root.querySelector('[data-payoneer-review-note="'+CSS.escape(id)+'"]')?.value.trim()||'';
+      if(bankStatementReference.length<3){$('message').textContent='Bank statement reference must contain at least 3 characters.';return;}
+      if(payerApprovalReference.length<3){$('message').textContent='Payoneer payer approval evidence reference is required.';return;}
+      if(!window.confirm('Confirm the exact IDR amount, bank reference and Payoneer-approved payer, then credit this Buyer wallet?'))return;
+      button.disabled=true;
+      try{await api('/api/v1/admin/wallet-payments/'+encodeURIComponent(id)+'/confirm',{method:'POST',body:JSON.stringify({bankStatementReference,payerApprovalReference,note})});await loadPayoneerWalletPaymentQueue();$('message').textContent='Payoneer Buyer wallet top-up credited after manual statement and payer-eligibility review.';}
+      catch(error){$('message').textContent=error.message;button.disabled=false;}
+    });
     $('payout-refresh').addEventListener('click',async()=>{try{await loadPayoutQueue();}catch(error){$('message').textContent=error.message;}});
     $('payout-destination-refresh').addEventListener('click',async()=>{try{await loadPayoutDestinationQueue();}catch(error){$('message').textContent=error.message;}});
     $('payout-destination-review-items').addEventListener('click',async event=>{const button=event.target.closest('button[data-destination-review]');if(!button)return;const id=button.dataset.id,decision=button.dataset.destinationReview,proofReference=$('payout-destination-review-items').querySelector('[data-destination-proof="'+CSS.escape(id)+'"]')?.value.trim()||'',note=$('payout-destination-review-items').querySelector('[data-destination-note="'+CSS.escape(id)+'"]')?.value.trim()||'';if(decision==='verified'&&button.closest('.item')?.querySelector('[data-destination-proof]')&&proofReference.length<8){$('message').textContent='Independent ownership evidence reference is required (minimum 8 characters).';return;}if(decision==='verified'&&button.closest('.item')?.querySelector('[data-destination-proof]')&&note.length<8){$('message').textContent='Independent review note is required (minimum 8 characters).';return;}if(!window.confirm(decision==='verified'?'Confirm independent destination ownership verification?':'Disable this payout destination?'))return;button.disabled=true;try{await api('/api/v1/admin/payout-destinations/'+encodeURIComponent(id)+'/review',{method:'POST',body:JSON.stringify({decision,proofReference:proofReference||undefined,note})});await loadPayoutDestinationQueue();$('message').textContent='Payout destination review saved.';}catch(error){$('message').textContent=error.message;button.disabled=false;}});
