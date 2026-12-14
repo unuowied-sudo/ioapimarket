@@ -112,7 +112,7 @@ function updateWalletTopupHint(){
  const amount=$('wallet-topup-amount'),hint=$('wallet-topup-hint');
  if(!method){hint.textContent='No payment method is currently configured.';$('wallet-topup-submit').disabled=true;return;}
  const idr=method.currency==='IDR';amount.min=idr?'10000':'10';amount.step=idr?'1':'0.01';amount.placeholder=idr?'10000':'10.00';
- hint.textContent=(idr?'Minimum IDR 10,000. ':'Minimum USD 10.00. ')+(method.network?'Network: '+method.network+'. ':'')+(method.id==='wise_transfer'?'Requires independent bank-statement review.':method.id==='lemon_squeezy'?'Wallet credit waits for the signed Lemon Squeezy webhook.':method.id==='paypal'?'You will approve payment on PayPal and return here for capture.':method.id.startsWith('usdt_')||method.id==='usdc_solana'?'Send the exact network and token amount shown; transaction verification is required.':'');
+ hint.textContent=(idr?'Minimum IDR 10,000. ':'Minimum USD 10.00. ')+(method.network?'Network: '+method.network+'. ':'')+(method.id==='payoneer_transfer'?'Only Payoneer-approved payers may use this receiving account; wallet credit requires independent payer and bank-statement review.':method.id==='lemon_squeezy'?'Wallet credit waits for the signed Lemon Squeezy webhook.':method.id==='paypal'?'You will approve payment on PayPal and return here for capture.':method.id.startsWith('usdt_')||method.id==='usdc_solana'?'Send the exact network and token amount shown; transaction verification is required.':'');
  $('wallet-topup-submit').disabled=!method.enabled;
 }
 function renderWalletTopups(items){
