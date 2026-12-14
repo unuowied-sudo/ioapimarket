@@ -26,8 +26,12 @@ test('Polar direct marketplace checkout is restricted to paid USD monthly or ann
  assert.match(checkoutRoute,/pricing\.model!=='subscription'/);
  assert.match(checkoutRoute,/\['month','year'\]/);
  assert.match(checkoutRoute,/pricing\.currency!=='USD'/);
+ assert.match(checkoutRoute,/POLAR_MONTHLY_PRODUCT_ID/);
+ assert.match(checkoutRoute,/POLAR_ANNUAL_PRODUCT_ID/);
+ assert.match(checkoutRoute,/polarProductId/);
  assert.match(checkoutRoute,/amount<1000\|\|amount>99999999/);
  assert.match(checkoutRoute,/included_calls/);
+ assert.match(webhook,/expectedRecurringInterval:purchase\.billing_interval/);
 });
 
 test('Polar checkout has buyer-scoped idempotency and blocks duplicate active or unresolved subscriptions',()=>{
