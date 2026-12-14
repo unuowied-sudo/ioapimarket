@@ -361,3 +361,98 @@ export async function persistPolarCatalogDraft({dbPool,catalog,createdBy=null}) 
   throw error;
  }finally{client.release();}
 }
+
+
+export async function persistPolarSubscriptionSnapshot({dbPool,providerEventId,eventType,payloadSha256,subscription}) {
+ if(!dbPool||typeof dbPool.connect!=='function')throw new Error('A PostgreSQL pool is required for Polar subscription persistence');
+ if(typeof providerEventId!=='string'||providerEventId.length<1||providerEventId.length>200||!/^[A-Za-z0-9._:-]+$/.test(providerEventId))throw new Error('Invalid Polar subscription event ID');
+ const supportedEvents=['subscription.created','subscription.updated','subscription.active','subscription.canceled','subscription.uncanceled','subscription.revoked','subscription.past_due'];
+ if(!supportedEvents.includes(eventType))throw new Error('Unsupported Polar subscription event type');
+ if(typeof payloadSha256!=='string'||!/^[0-9a-f]{64}$/.test(payloadSha256))throw new Error('Invalid Polar subscription event payload hash');
+ if(!subscription||typeof subscription!=='object'||Array.isArray(subscription)||!UUID_ANY.test(String(subscription.id||'')))throw new Error('Invalid authoritative Polar subscription');
+ const modifiedAt=Date.parse(subscription.modified_at||subscription.created_at);
+ const createdAt=Date.parse(subscription.created_at);
+ if(!Number.isFinite(modifiedAt)||!Number.isFinite(createdAt))throw new Error('Polar subscription timestamps are invalid');
+ const externalBuyerId=String(subscription.customer?.external_id||'');
+ if(!UUID_ANY.test(externalBuyerId))throw new Error('Polar subscription is not bound to an internal Buyer UUID');
+ const priceMatches=(Array.isArray(subscription.prices)?subscription.prices:[]).filter(price=>price?.amount_type==='fixed'&&String(price.price_currency||'').toLowerCase()==='usd'&&price.product_id===subscription.product_id&&price.price_amount===subscription.amount);
+ if(priceMatches.length!==1)throw new Error('Polar subscription has an ambiguous or unsupported fixed price');
+ const polarPriceId=priceMatches[0].id;
+ if(!UUID_ANY.test(String(polarPriceId||'')))throw new Error('Polar subscription price ID is invalid');
+ const catalogKey=String(subscription.product?.metadata?.iom_catalog_key||'');
+ const client=await dbPool.connect();
+ try {
+  await client.query('BEGIN');
+  const eventInsert=await client.query(
+   "INSERT INTO marketplace_polar_subscription_events(provider_event_id,event_type,payload_sha256,polar_subscription_id,event_created_at,metadata) VALUES($1,$2,$3,$4,$5,$6::jsonb) ON CONFLICT(provider_event_id) DO NOTHING RETURNING id",
+   [providerEventId,eventType,payloadSha256,subscription.id,new Date(modifiedAt).toISOString(),JSON.stringify({catalogKey:catalogKey||null,buyerId:externalBuyerId})]
+  );
+  if(!eventInsert.rowCount){
+   const prior=(await client.query("SELECT id,event_type,payload_sha256,processing_status FROM marketplace_polar_subscription_events WHERE provider_event_id=$1 FOR UPDATE",[providerEventId])).rows[0];
+   if(!prior||prior.event_type!==eventType||prior.payload_sha256!==payloadSha256)throw new Error('Polar subscription event ID was reused with different evidence');
+   if(prior.processing_status==='processed'||prior.processing_status==='rejected'){
+    await client.query('COMMIT');
+    return {processing:prior.processing_status,duplicate:true};
+   }
+  }
+  const catalog=(await client.query(
+   "SELECT catalog_key,version,tier,charge_model,recurring_interval,recurring_interval_count,currency,price_amount_minor::text AS price_amount_minor,polar_product_id,polar_price_id,status FROM marketplace_polar_catalog_versions WHERE catalog_key=$1 AND polar_product_id=$2 AND polar_price_id=$3 AND charge_model='subscription' AND status IN ('active','retired','blocked')",
+   [catalogKey,subscription.product_id,polarPriceId]
+  )).rows[0];
+  const manualReview=async code=>{
+   await client.query("UPDATE marketplace_polar_subscription_events SET processing_status='manual_review',error_code=$1 WHERE provider_event_id=$2",[code,providerEventId]);
+   await client.query('COMMIT');
+   return {processing:'manual_review',duplicate:!eventInsert.rowCount,reason:code};
+  };
+  if(!catalog)return await manualReview('catalog_mapping_not_found');
+  const buyer=(await client.query('SELECT id FROM marketplace_customers WHERE id=$1',[externalBuyerId])).rows[0];
+  if(!buyer)return await manualReview('buyer_mapping_not_found');
+  const catalogSnapshot={catalogKey:catalog.catalog_key,productId:catalog.polar_product_id,priceId:catalog.polar_price_id,priceAmountMinor:Number(catalog.price_amount_minor),recurringInterval:catalog.recurring_interval,recurringIntervalCount:catalog.recurring_interval_count};
+  if(!verifyPolarSubscriptionSnapshot(subscription,{subscriptionId:subscription.id,customerId:subscription.customer_id,externalBuyerId,catalog:catalogSnapshot}))return await manualReview('subscription_snapshot_mismatch');
+  await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',['ioapimarket:polar-subscription:'+externalBuyerId+':'+catalog.catalog_key]);
+  const existing=(await client.query('SELECT * FROM marketplace_polar_subscriptions WHERE polar_subscription_id=$1 FOR UPDATE',[subscription.id])).rows[0];
+  const periodStart=new Date(subscription.current_period_start).toISOString();
+  const periodEnd=new Date(subscription.current_period_end).toISOString();
+  const providerCreatedAt=new Date(createdAt).toISOString();
+  const providerModifiedAt=new Date(modifiedAt).toISOString();
+  if(existing){
+   const identityMatches=String(existing.customer_id)===externalBuyerId&&existing.catalog_key===catalog.catalog_key&&existing.catalog_version===catalog.version&&existing.polar_customer_id===subscription.customer_id&&existing.polar_product_id===catalog.polar_product_id&&existing.polar_price_id===catalog.polar_price_id;
+   if(!identityMatches)return await manualReview('subscription_identity_conflict');
+   const existingModified=Date.parse(existing.last_event_created_at);
+   if(existingModified>modifiedAt){
+    await client.query("UPDATE marketplace_polar_subscription_events SET processing_status='processed',processed_at=now(),metadata=metadata||'{\"stale_snapshot\":true}'::jsonb WHERE provider_event_id=$1",[providerEventId]);
+    await client.query('COMMIT');
+    return {processing:'processed',duplicate:!eventInsert.rowCount,stale:true};
+   }
+   if(existingModified===modifiedAt){
+    const same=existing.status===subscription.status&&String(existing.price_amount_minor)===String(subscription.amount)&&existing.recurring_interval===subscription.recurring_interval&&existing.recurring_interval_count===subscription.recurring_interval_count&&new Date(existing.current_period_start).getTime()===Date.parse(periodStart)&&new Date(existing.current_period_end).getTime()===Date.parse(periodEnd)&&existing.cancel_at_period_end===subscription.cancel_at_period_end;
+    if(!same)return await manualReview('subscription_timestamp_conflict');
+    await client.query("UPDATE marketplace_polar_subscription_events SET processing_status='processed',processed_at=now() WHERE provider_event_id=$1",[providerEventId]);
+    await client.query('COMMIT');
+    return {processing:'processed',duplicate:!eventInsert.rowCount};
+   }
+  }
+  if(['trialing','active','past_due'].includes(subscription.status)){
+   const conflict=(await client.query("SELECT polar_subscription_id FROM marketplace_polar_subscriptions WHERE customer_id=$1 AND catalog_key=$2 AND polar_subscription_id<>$3 AND status IN ('trialing','active','past_due') FOR UPDATE",[externalBuyerId,catalog.catalog_key,subscription.id])).rows[0];
+   if(conflict)return await manualReview('duplicate_active_subscription');
+  }
+  const values=[externalBuyerId,subscription.customer_id,subscription.id,catalog.catalog_key,catalog.version,catalog.polar_product_id,catalog.polar_price_id,'USD',String(subscription.amount),subscription.recurring_interval,subscription.recurring_interval_count,subscription.status,periodStart,periodEnd,subscription.cancel_at_period_end,subscription.canceled_at||null,subscription.ended_at||null,providerCreatedAt,providerModifiedAt,providerModifiedAt,providerEventId];
+  if(existing){
+   await client.query(
+    "UPDATE marketplace_polar_subscriptions SET customer_id=$1,polar_customer_id=$2,polar_subscription_id=$3,catalog_key=$4,catalog_version=$5,polar_product_id=$6,polar_price_id=$7,currency=$8,price_amount_minor=$9,recurring_interval=$10,recurring_interval_count=$11,status=$12,current_period_start=$13,current_period_end=$14,cancel_at_period_end=$15,canceled_at=$16,ended_at=$17,provider_created_at=$18,provider_modified_at=$19,last_event_created_at=$20,last_event_id=$21,updated_at=now() WHERE polar_subscription_id=$3",
+    values
+   );
+  }else{
+   await client.query(
+    "INSERT INTO marketplace_polar_subscriptions(customer_id,polar_customer_id,polar_subscription_id,catalog_key,catalog_version,polar_product_id,polar_price_id,currency,price_amount_minor,recurring_interval,recurring_interval_count,status,current_period_start,current_period_end,cancel_at_period_end,canceled_at,ended_at,provider_created_at,provider_modified_at,last_event_created_at,last_event_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)",
+    values
+   );
+  }
+  await client.query("UPDATE marketplace_polar_subscription_events SET processing_status='processed',processed_at=now() WHERE provider_event_id=$1",[providerEventId]);
+  await client.query('COMMIT');
+  return {processing:'processed',duplicate:!eventInsert.rowCount};
+ }catch(error){
+  try{await client.query('ROLLBACK');}catch{}
+  throw error;
+ }finally{client.release();}
+}
