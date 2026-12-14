@@ -62,18 +62,21 @@ function recipientField(account,key,fallback){
 export async function verifyWiseTransfer({transferId,amountMinor,currency='IDR',bankCode,accountName,accountNumber,fetchImpl=fetch,env=process.env}){
  if(typeof transferId!=='string'||!/^\d{1,18}$/.test(transferId)||!Number.isSafeInteger(amountMinor)||amountMinor<1||currency!=='IDR'||!bankCode||!accountName||!accountNumber)return {verified:false,reason:'invalid_transfer_reference'};
  if(!env.WISE_USER_ACCESS_TOKEN)throw new Error('Wise OAuth user access token is not configured');
+ if(!/^\\d{1,18}$/.test(String(env.WISE_PROFILE_ID||'')))throw new Error('Wise Business profile ID is not configured');
+ const expectedProfileId=String(env.WISE_PROFILE_ID);
  const base=wiseApiBase(env),headers={Authorization:'Bearer '+env.WISE_USER_ACCESS_TOKEN,Accept:'application/json'};
  const transferResponse=await fetchImpl(base+'/transfers/'+encodeURIComponent(transferId),{headers,signal:AbortSignal.timeout(12000)});
  const transfer=await transferResponse.json().catch(()=>null);
  if(!transferResponse.ok||!transfer)throw new Error('Wise transfer lookup failed');
  if(String(transfer.id)!==transferId)return {verified:false,reason:'transfer_id_mismatch'};
+ if(String(transfer.business)!==expectedProfileId)return {verified:false,reason:'transfer_business_profile_mismatch'};
  if(transfer.status!=='outgoing_payment_sent'||transfer.hasActiveIssues!==false)return {verified:false,reason:'transfer_not_sent_or_has_active_issues',transferStatus:transfer.status||'unknown'};
  if(transfer.targetCurrency!==currency||!Number.isSafeInteger(Number(transfer.targetValue))||Number(transfer.targetValue)!==amountMinor)return {verified:false,reason:'transfer_amount_or_currency_mismatch'};
  if(!Number.isSafeInteger(Number(transfer.targetAccount))||Number(transfer.targetAccount)<1)return {verified:false,reason:'transfer_recipient_missing'};
  const recipientResponse=await fetchImpl(base+'/accounts/'+encodeURIComponent(String(transfer.targetAccount)),{headers,signal:AbortSignal.timeout(12000)});
  const recipient=await recipientResponse.json().catch(()=>null);
  if(!recipientResponse.ok||!recipient)throw new Error('Wise recipient lookup failed');
- if(String(recipient.id)!==String(transfer.targetAccount)||recipient.active!==true||recipient.currency!==currency||recipient.country!=='ID'||recipient.legalEntityType!=='BUSINESS')return {verified:false,reason:'recipient_account_inactive_or_mismatched'};
+ if(String(recipient.id)!==String(transfer.targetAccount)||String(recipient.profileId)!==expectedProfileId||recipient.active!==true||recipient.currency!==currency||recipient.country!=='ID'||recipient.legalEntityType!=='BUSINESS')return {verified:false,reason:'recipient_account_inactive_or_mismatched'};
  const wiseAccountNumber=normalizedDigits(recipientField(recipient,'accountNumberField','accountNumber'));
  const wiseBankCode=normalizedName(recipientField(recipient,'bankCodeField','bankCode'));
  const wiseName=normalizedName(recipient.name?.fullName||recipient.ultimateBeneficiary?.name?.fullName||'');
