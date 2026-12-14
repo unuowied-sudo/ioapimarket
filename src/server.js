@@ -37,7 +37,7 @@ import { lockBuyerWalletForException, lockBuyerWalletForSpending } from './marke
 import { normalizeExternalReference } from './marketplace/provider-references.js';
 import { verifyPayPalPayoutBatch } from './marketplace/provider-payouts.js';
 import { getPayoneerMassPayoutConfig } from './integrations/payoneer.js';
-import { createPolarCheckout, fetchPolarOrder, verifyPolarPaidOrder, verifyPolarWebhook, polarWebhookEventIdentity, polarWebhookPayloadHash } from './integrations/polar.js';
+import { createPolarCheckout, ensurePolarCustomer, fetchPolarOrder, verifyPolarPaidOrder, verifyPolarWebhook, polarWebhookEventIdentity, polarWebhookPayloadHash } from './integrations/polar.js';
 const POLAR_UUID_PATTERN=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const OFFICIAL_USDT_BEP20_CONTRACT='0x55d398326f99059ff775485246999027b3197955';
 const OFFICIAL_USDC_SOLANA_MINT='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
@@ -428,6 +428,7 @@ app.post('/api/v1/customers/wallet/alternative-topups',{schema:{body:{type:'obje
   try{
    const successUrl=publicUrl.replace(/\/$/,'')+'/marketplace?payment=complete';
    const returnUrl=publicUrl.replace(/\/$/,'')+'/marketplace';
+   await ensurePolarCustomer({accessToken:process.env.POLAR_ACCESS_TOKEN,externalId:String(customer.id),email:customer.email});
    const checkout=await createPolarCheckout({accessToken:process.env.POLAR_ACCESS_TOKEN,productId:process.env.POLAR_PRODUCT_ID,amountMinor:amount,intentId:intent.id,customerId:customer.id,email:customer.email,successUrl,returnUrl});
    await pool.query("UPDATE marketplace_alt_payment_intents SET provider_reference=$1,checkout_url=$2,updated_at=now() WHERE id=$3",[checkout.checkoutId,checkout.checkoutUrl,intent.id]);
    return reply.code(201).send({...intent,providerReference:checkout.checkoutId,checkoutUrl:checkout.checkoutUrl});
