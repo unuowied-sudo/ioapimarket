@@ -23,7 +23,7 @@ test('Owner Polar supplier settlement is a separate, gated provider account, not
  assert.match(ownerRoute,/provider:\{type:'string',enum:\['polar','lemon_squeezy','payoneer_business'\]\}/);
  assert.match(ownerRoute,/payoutMethod:\{type:'string',enum:\['bank_transfer','paypal','receiving_account','polar_connect'\]\}/);
  assert.ok(ownerRoute.includes("POLAR_OWNER_SETTLEMENT_ENABLED!=='true'"));
- assert.match(ownerRoute,/externalAccountReference\|\|'?\)?\)\.trim\(\)!==String\(process\.env\.POLAR_PAYOUT_ACCOUNT_ID/);
+ assert.ok(ownerRoute.includes("String(req.body.externalAccountReference||'').trim()!==String(process.env.POLAR_PAYOUT_ACCOUNT_ID||'')"));
  assert.match(ownerRoute,/payoutMethod!=='polar_connect'/);
  assert.match(ownerRoute,/settlementCurrency!=='USD'/);
  assert.match(financeRoute,/polarOwnerSettlementEnabled:process\.env\.POLAR_OWNER_SETTLEMENT_ENABLED==='true'&&Boolean\(process\.env\.POLAR_PAYOUT_ACCOUNT_ID\)/);
@@ -32,7 +32,7 @@ test('Owner Polar supplier settlement is a separate, gated provider account, not
 
 test('Polar owner settlement requires independent admin verification and cannot reactivate when disabled',()=>{
  assert.match(reviewRoute,/existingAccount\.provider==='polar'/);
- assert.match(reviewRoute,/POLAR_OWNER_SETTLEMENT_ENABLED!=='true'/);
+ assert.match(reviewRoute,/POLAR_OWNER_SETTLEMENT_ENABLED!=='true'/);\n assert.match(reviewRoute,/!process\\.env\\.POLAR_PAYOUT_ACCOUNT_ID/);
  assert.match(reviewRoute,/Independent admin review required/);
 });
 
@@ -41,7 +41,7 @@ test('Owner UI exposes Polar only when the server capability is enabled and fixe
  assert.match(ownerHtml,/option value="polar_connect">Polar payout account/);
  assert.match(ownerJs,/d\.polarOwnerSettlementEnabled/);
  assert.match(ownerJs,/polar\?option\.value!=='polar_connect'/);
- assert.match(ownerJs,/polar\?'USD'/);
+ assert.ok(ownerJs.includes("(payoneer||polar)?'USD'"));
  assert.match(ownerJs,/Configured Polar payout account ID/);
 });
 
