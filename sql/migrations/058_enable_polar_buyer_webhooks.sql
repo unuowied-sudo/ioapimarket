@@ -10,7 +10,7 @@ ALTER TABLE marketplace_provider_webhook_events
   DROP CONSTRAINT IF EXISTS marketplace_provider_webhook_events_provider_check;
 ALTER TABLE marketplace_provider_webhook_events
   ADD CONSTRAINT marketplace_provider_webhook_events_provider_check
-  CHECK(provider IN ('polar','lemon_squeezy','wise_business'));
+  CHECK(provider IN ('polar','lemon_squeezy','payoneer_business','wise_business'));
 
 COMMENT ON CONSTRAINT marketplace_alt_payment_intents_payment_method_check
   ON marketplace_alt_payment_intents IS
