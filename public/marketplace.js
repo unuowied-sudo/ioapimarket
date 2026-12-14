@@ -112,7 +112,7 @@ function updateWalletTopupHint(){
  const amount=$('wallet-topup-amount'),hint=$('wallet-topup-hint');
  if(!method){hint.textContent='No payment method is currently configured.';$('wallet-topup-submit').disabled=true;return;}
  const idr=method.currency==='IDR';amount.min=idr?'10000':'10';amount.step=idr?'1':'0.01';amount.placeholder=idr?'10000':'10.00';
- hint.textContent=(idr?'Minimum IDR 10,000. ':'Minimum USD 10.00. ')+(method.network?'Network: '+method.network+'. ':'')+(method.id==='lemon_squeezy'?'Wallet credit waits for the signed Lemon Squeezy webhook.':method.id==='paypal'?'You will approve payment on PayPal and return here for capture.':method.id.startsWith('usdt_')||method.id==='usdc_solana'?'Send the exact network and token amount shown; transaction verification is required.':'');
+ hint.textContent=(idr?'Minimum IDR 10,000. ':'Minimum USD 10.00. ')+(method.network?'Network: '+method.network+'. ':'')+(method.id==='payoneer_transfer'?'Only Payoneer-approved payers may use this receiving account; wallet credit requires independent payer and bank-statement review.':method.id==='lemon_squeezy'?'Wallet credit waits for the signed Lemon Squeezy webhook.':method.id==='paypal'?'You will approve payment on PayPal and return here for capture.':method.id.startsWith('usdt_')||method.id==='usdc_solana'?'Send the exact network and token amount shown; transaction verification is required.':'');
  $('wallet-topup-submit').disabled=!method.enabled;
 }
 function renderWalletTopups(items){
@@ -181,6 +181,10 @@ $('wallet-topup-form').addEventListener('submit',async e=>{
  try{
   const result=await api('/api/v1/customers/wallet/alternative-topups',{method:'POST',body:JSON.stringify({paymentMethod:method.id,amountMinor})});
   activeTopupIntent=result.id||null;
+  if(method.id==='payoneer_transfer'){
+   const bank=result.bankTransfer||{};
+   showTopupInstructions('<strong>Payoneer receiving-account transfer</strong><p>Bank: '+escapeHtml(bank.bankName||'—')+'<br>Bank code: '+escapeHtml(bank.bankCode||'—')+'<br>Account name: '+escapeHtml(bank.accountName||'—')+'<br>Account number: '+escapeHtml(bank.accountNumber||'—')+'</p><p>Transfer exactly '+money(amountMinor,'IDR')+' and include this reference: <code>'+escapeHtml(result.reference||'')+'</code>.</p><p class="muted small">Only send if Payoneer has approved your payer account for this receiving account. Wallet credit remains pending until an independent admin confirms payer eligibility and the exact bank-statement amount/reference.</p>');
+  }
   if(method.id==='paypal'||method.id==='lemon_squeezy'){
    const url=new URL(result.checkoutUrl);
    const allowed=method.id==='paypal'?(url.hostname==='www.paypal.com'||url.hostname==='www.sandbox.paypal.com'||url.hostname==='paypal.com'||url.hostname.endsWith('.paypal.com')):url.hostname.endsWith('.lemonsqueezy.com');
