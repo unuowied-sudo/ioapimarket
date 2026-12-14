@@ -233,6 +233,11 @@ Migration `015_xendit_wallet_topups.sql` is retained only for historical payment
 
 Migration `016_pt_perorangan_merchant_identity.sql` adds PT merchant identity. Migration `017_owner_settlement_providers.sql` adds provider settlement reconciliation. Apply after `015_xendit_wallet_topups.sql` and in numeric order. See `docs/PUBLISHER-PORTAL.md`.
 
-Migration `018_alternative_wallet_payment_rails.sql` adds separate PayPal, USDT BEP-20 and USDC Solana wallet payment intents. Configure provider credentials and treasury addresses in a secret manager; see `docs/PUBLISHER-PORTAL.md`. Migrations `046_add_lemon_squeezy_buyer_topups.sql` and `047_provider_specific_wallet_clearing.sql` add signed Lemon Squeezy Buyer checkout and provider-isolated clearing balances. Migration `048_provider_fee_expense_account.sql` adds the provider fee expense account used to reconcile net settlements without inventing revenue. Migration `049_retire_xendit_and_wise.sql` expires pending retired-provider intents, disables retired payout destinations and blocks new Xendit/Wise provider references while preserving historical financial records.
+Migration `018_alternative_wallet_payment_rails.sql` adds separate PayPal, USDT BEP-20 and USDC Solana wallet payment intents. Configure provider credentials and treasury addresses in a secret manager; see `docs/PUBLISHER-PORTAL.md`. Migrations `046_add_lemon_squeezy_buyer_topups.sql` and `047_provider_specific_wallet_clearing.sql` add signed Lemon Squeezy Buyer checkout and provider-isolated clearing balances. Migration `048_provider_fee_expense_account.sql` adds the provider fee expense account used to reconcile net settlements without inventing revenue. Migration `049_retire_xendit_and_wise.sql` expires pending retired-provider intents, disables retired payout destinations and blocks new Xendit/Wise provider references while preserving historical financial records. Migrations `050_wallet_payment_exception_holds.sql` and `051_wallet_payment_exception_reviews.sql` hold Buyer wallet spending after verified refund/dispute events and require independent evidence before release.
 
 Migration `019_api_purchase_checkout.sql` adds idempotent API purchase orders, pricing snapshots and subscription entitlement expiry. Configure `MARKETPLACE_COMMISSION_BPS`; see `docs/PUBLISHER-PORTAL.md`.
+
+
+## Payoneer integration
+
+Payoneer integration preparation and activation gates: `docs/PAYONEER-INTEGRATION-PLAN.md`. No Payoneer rail is enabled until product access and sandbox verification are complete.
