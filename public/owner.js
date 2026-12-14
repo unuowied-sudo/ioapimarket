@@ -29,9 +29,10 @@ function syncSettlementForm(){
  if(polar)method.value='polar_connect';else if(payoneer)method.value='receiving_account';else if(method.value==='receiving_account'||method.value==='polar_connect')method.value='bank_transfer';
  $('settlement-currency').value=(payoneer||polar)?'USD':$('settlement-currency').value||'USD';
  $('settlement-currency').readOnly=payoneer||polar;
- $('external-reference').required=payoneer||polar;
+ $('external-reference').required=payoneer;
+ $('external-reference').readOnly=polar;
  $('account-email').required=false;
- $('external-reference').placeholder=polar?'Configured Polar payout account ID':payoneer?'Payoneer receiving account reference':'External account reference (optional)';
+ $('external-reference').placeholder=polar?'Managed by server configuration':payoneer?'Payoneer receiving account reference':'External account reference (optional)';
  $('account-email').placeholder=payoneer?'Verified Payoneer account email':'Account email (optional)';
 }
 $('provider').addEventListener('change',syncSettlementForm);
