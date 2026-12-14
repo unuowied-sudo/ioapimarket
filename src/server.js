@@ -2732,7 +2732,6 @@ app.post('/api/v1/integrations/polar/webhook',{config:{rawBody:true}},async(req,
     }
    }
   }
- }
  }else if(['subscription.created','subscription.updated','subscription.active','subscription.canceled','subscription.uncanceled','subscription.revoked','subscription.past_due'].includes(body.type)){
   const subscriptionId=String(body.data.id||'');
   if(!POLAR_UUID_PATTERN.test(subscriptionId)||!process.env.POLAR_ACCESS_TOKEN){
