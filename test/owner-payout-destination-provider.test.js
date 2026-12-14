@@ -188,7 +188,7 @@ test('PayPal payout requires independently reviewed destination and exact Payout
  assert.match(route,/manual_paypal_review/);
  assert.match(route,/verifyPayPalPayoutBatch/);
  assert.match(route,/PayPal Payouts API did not verify this exact destination and amount/);
- assert.match(route,/settlementReference=preverifiedPaypal\.transactionId/);
+ assert.match(route,/settlementReference=preverifiedPaypal\.payoutItemId/);
 });
 
 
