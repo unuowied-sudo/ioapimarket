@@ -145,3 +145,11 @@ test('admin cannot disable a payout destination while a payout is active',()=>{
  assert.match(route,/Payout destination cannot be disabled while an associated payout is active/);
  assert.ok(route.indexOf("activePayout")<route.indexOf("UPDATE marketplace_payout_destinations"));
 });
+
+test('seller payout settlement validates verified bank rail, IDR currency and provider before recording a reference',()=>{
+ const settle=server.slice(server.indexOf("app.post('/api/v1/admin/payouts/:id/settle'"));
+ assert.match(settle,/SELECT id,provider,destination_kind,payout_currency FROM marketplace_payout_destinations WHERE id=\$1 AND beneficiary_type='developer'/);
+ assert.match(settle,/destination\.destination_kind!=='bank'/);
+ assert.match(settle,/destination\.payout_currency!=='IDR'\|\|payout\.currency!=='IDR'/);
+ assert.match(settle,/destination\.provider!==payout\.payout_provider/);
+});
