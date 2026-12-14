@@ -2112,6 +2112,7 @@ app.get('/api/v1/admin/wallet-payment-holds',async(req,reply)=>{
 app.post('/api/v1/admin/wallet-payment-exceptions/:eventId/resolve',{schema:{params:{type:'object',additionalProperties:false,required:['eventId'],properties:{eventId:{type:'string',minLength:1,maxLength:255}}},body:{type:'object',additionalProperties:false,required:['resolutionReference','resolutionNote'],properties:{resolutionReference:{type:'string',minLength:3,maxLength:500,pattern:'.*\\S.*'},resolutionNote:{type:'string',minLength:8,maxLength:1000,pattern:'.*\\S.*'}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  if(req.user.role!=='admin')return reply.code(403).send({error:'Admin access required'});
+ if(req.body.resolutionReference.trim().length<3||req.body.resolutionNote.trim().length<8)return reply.code(400).send({error:'Resolution reference must contain 3 characters and note must contain 8 characters after trimming'});
  const client=await pool.connect();
  try{
   await client.query('BEGIN');
@@ -2128,6 +2129,7 @@ app.post('/api/v1/admin/wallet-payment-exceptions/:eventId/resolve',{schema:{par
 app.post('/api/v1/admin/wallet-payment-holds/:id/release',{schema:{params:{type:'object',additionalProperties:false,required:['id'],properties:{id:{type:'string',format:'uuid'}}},body:{type:'object',additionalProperties:false,required:['resolutionReference','resolutionNote'],properties:{resolutionReference:{type:'string',minLength:3,maxLength:500,pattern:'.*\\S.*'},resolutionNote:{type:'string',minLength:8,maxLength:1000,pattern:'.*\\S.*'}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  if(req.user.role!=='admin')return reply.code(403).send({error:'Admin access required'});
+ if(req.body.resolutionReference.trim().length<3||req.body.resolutionNote.trim().length<8)return reply.code(400).send({error:'Resolution reference must contain 3 characters and note must contain 8 characters after trimming'});
  const client=await pool.connect();
  try{
   await client.query('BEGIN');
