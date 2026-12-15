@@ -30,9 +30,6 @@ BEGIN
     AND NEW.provider IS DISTINCT FROM OLD.provider THEN
   RAISE EXCEPTION 'Historical Wise settlement provider identity cannot be replaced';
  END IF;
- IF TG_OP='UPDATE' AND NEW.provider='wise_business' THEN
-  RAISE EXCEPTION 'Historical Wise settlement evidence is immutable';
- END IF;
  RETURN NEW;
 END $$;
 
