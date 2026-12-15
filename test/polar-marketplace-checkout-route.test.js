@@ -41,7 +41,9 @@ test('Polar checkout and paid-order webhooks verify exact product-price identity
  assert.match(webhook,/priceId:purchase\.pricing_snapshot\?\.polarPriceId/);
  assert.match(webhook,/status='manual_review_verified'/);
  assert.match(polar,/priceId!==null&&body\.product_price_id!==priceId/);
- assert.match(polar,/priceId===null\|\|order\.product_price_id===priceId/);
+ assert.match(polar,/order\.items&&order\.items\.length===1/);
+ assert.match(polar,/order\.items\[0\]\?\.product_price_id===priceId/);
+ assert.match(polar,/order\.refunded_amount===0/);
  assert.doesNotMatch(webhook,/postBalancedTransaction|grant.*entitlement/i);
 });
 
