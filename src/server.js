@@ -1588,8 +1588,9 @@ app.post('/api/v1/owner/payouts/alternative',{schema:{body:{type:'object',additi
    await client.query('COMMIT');return reply.code(200).send({...prior,replayed:true});
   }
   if(profile.entity_type!=='perseroan_perorangan'||profile.payout_kyc_status!=='verified'||profile.merchant_verification_status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Verified PT Perorangan owner KYC is required'});}
-  const destination=(await client.query("SELECT id,provider,destination_kind,payout_currency,payout_asset,payout_network,status,ownership_proof_verified_at,ownership_proof_method FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='owner' AND beneficiary_id=$2 FOR UPDATE",[req.body.destinationId,req.user.id])).rows[0];
+  const destination=(await client.query("SELECT id,provider,destination_kind,payout_currency,payout_asset,payout_network,owner_account_type,status,ownership_proof_verified_at,ownership_proof_method FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='owner' AND beneficiary_id=$2 FOR UPDATE",[req.body.destinationId,req.user.id])).rows[0];
   if(!destination||destination.status!=='verified'||destination.payout_currency!=='USD'||!['paypal','crypto','payoneer'].includes(destination.destination_kind)||!destination.ownership_proof_verified_at){await client.query('ROLLBACK');return reply.code(400).send({error:'Verified PayPal or crypto destination with completed ownership proof required'});}
+  if((destination.destination_kind==='paypal'&&(destination.provider!=='paypal_business'||destination.owner_account_type!=='business'))||(destination.destination_kind==='payoneer'&&(destination.provider!=='payoneer_business'||destination.owner_account_type!=='personal'))||(destination.destination_kind==='crypto'&&destination.owner_account_type!=='personal')){await client.query('ROLLBACK');return reply.code(409).send({error:'Owner payout account type does not match the selected provider'});}
   const cryptoRails={usdt_trc20:{asset:'USDT',network:'TRC20',decimals:6},usdt_bep20:{asset:'USDT',network:'BEP20',decimals:18},usdc_solana:{asset:'USDC',network:'SOLANA',decimals:6}};
   let asset=null,network=null,units=null;
   if(destination.destination_kind==='payoneer'){
@@ -1920,11 +1921,15 @@ app.post('/api/v1/admin/payout-destinations/:id/review',{schema:{body:{type:'obj
  const client=await pool.connect();
  try{
   await client.query('BEGIN');
-  const destination=(await client.query("SELECT id,beneficiary_type,beneficiary_id,provider,destination_kind,status,ownership_proof_method,ownership_proof_verified_at FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type IN ('owner','developer') FOR UPDATE",[req.params.id])).rows[0];
+  const destination=(await client.query("SELECT id,beneficiary_type,beneficiary_id,provider,destination_kind,owner_account_type,status,ownership_proof_method,ownership_proof_verified_at FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type IN ('owner','developer') FOR UPDATE",[req.params.id])).rows[0];
   if(!destination){await client.query('ROLLBACK');return reply.code(404).send({error:'Payout destination not found'});}
   if(destination.beneficiary_type==='developer'){
    const seller=(await client.query("SELECT verification_status FROM developer_profiles WHERE id=$1 FOR UPDATE",[destination.beneficiary_id])).rows[0];
    if(!seller||seller.verification_status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Seller identity must remain verified during payout destination review'});}
+  }
+  if(req.body.decision==='verified'&&destination.beneficiary_type==='owner'){
+   const expectedOwnerAccountType={paypal_business:'business',bank_transfer:'business',wise_business:'business',payoneer_business:'personal',usdt_trc20:'personal',usdt_bep20:'personal',usdc_solana:'personal'}[destination.provider];
+   if(!expectedOwnerAccountType||destination.owner_account_type!==expectedOwnerAccountType){await client.query('ROLLBACK');return reply.code(409).send({error:'Owner payout account type does not match the approved provider policy'});}
   }
   if(destination.provider==='wise_business'&&req.body.decision==='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Wise is retired and historical destinations cannot be reactivated'});}
   if(req.body.decision==='verified'&&destination.status!=='pending'){await client.query('ROLLBACK');return reply.code(409).send({error:'Only pending payout destinations can be verified'});}
