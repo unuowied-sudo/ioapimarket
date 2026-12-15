@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
-import {buildPolarCheckoutPayload,createPolarCheckout,ensurePolarCustomer,createPolarCustomerPortalSession,buildPolarProductPayload,listPolarProducts,createPolarProduct,publishPolarCatalogProduct,withPolarCatalogAdvisoryLock,fetchPolarSubscription,verifyPolarSubscriptionSnapshot,persistPolarCatalogDraft,persistPolarSubscriptionSnapshot,verifyPolarWebhook,polarWebhookEventIdentity,polarWebhookPayloadHash,verifyPolarPaidOrder} from '../src/integrations/polar.js';
+import {buildPolarCheckoutPayload,createPolarCheckout,ensurePolarCustomer,createPolarCustomerPortalSession,buildPolarProductPayload,listPolarProducts,createPolarProduct,publishPolarCatalogProduct,withPolarCatalogAdvisoryLock,fetchPolarSubscription,verifyPolarSubscriptionSnapshot,persistPolarCatalogDraft,persistPolarSubscriptionSnapshot,ingestPolarUsageEvent,verifyPolarWebhook,polarWebhookEventIdentity,polarWebhookPayloadHash,verifyPolarPaidOrder} from '../src/integrations/polar.js';
 
 const intentId='123e4567-e89b-42d3-a456-426614174000';
 const customerId='123e4567-e89b-42d3-a456-426614174001';
@@ -59,6 +59,38 @@ test('Polar paid-order verification binds the exact fixed catalog price when sup
  const args={orderId:order.id,intentId,customerId,productId,priceId,checkoutId:order.checkout_id,amountMinor:2500};
  assert.equal(verifyPolarPaidOrder(order,args),true);
  assert.equal(verifyPolarPaidOrder({...order,product_price_id:'123e4567-e89b-42d3-a456-426614174006'},args),false);
+});
+
+
+test('Polar usage event ingestion binds a stable Buyer and event ID and accepts provider duplicate acknowledgement',async()=>{
+ const eventId='123e4567-e89b-42d3-a456-426614174010';
+ const externalCustomerId='123e4567-e89b-42d3-a456-426614174011';
+ const result=await ingestPolarUsageEvent({accessToken:'p'.repeat(32),eventId,externalCustomerId,metadata:{listing_id:'123e4567-e89b-42d3-a456-426614174012',outcome:'success'},fetchImpl:async(url,options)=>{
+  assert.equal(url,'https://api.polar.sh/v1/events/ingest');
+  const payload=JSON.parse(options.body);
+  assert.equal(payload.events.length,1);
+  assert.equal(payload.events[0].name,'ioapimarket.api_call.completed');
+  assert.equal(payload.events[0].external_id,eventId);
+  assert.equal(payload.events[0].external_customer_id,externalCustomerId);
+  assert.equal(payload.events[0].metadata.outcome,'success');
+  assert.equal(options.redirect,'error');
+  return {ok:true,json:async()=>({inserted:0,duplicates:1})};
+ }});
+ assert.deepEqual(result,{inserted:false,duplicate:true});
+});
+
+test('Polar usage ingestion rejects unsafe identity, timestamps, metadata and noncanonical API origins',async()=>{
+ const base={accessToken:'p'.repeat(32),eventId:'123e4567-e89b-42d3-a456-426614174010',externalCustomerId:'123e4567-e89b-42d3-a456-426614174011'};
+ await assert.rejects(()=>ingestPolarUsageEvent({...base,eventId:'not-a-uuid'}),/stable event and Buyer UUIDs/);
+ await assert.rejects(()=>ingestPolarUsageEvent({...base,timestamp:'invalid'}),/timestamp is invalid/);
+ await assert.rejects(()=>ingestPolarUsageEvent({...base,metadata:[]} ),/metadata must be an object/);
+ await assert.rejects(()=>ingestPolarUsageEvent({...base,apiBaseUrl:'https://attacker.example'}),/official production API origin/);
+ await assert.rejects(()=>ingestPolarUsageEvent({...base,metadata:{payload:'x'.repeat(9000)}}),/metadata exceeds/);
+});
+
+test('Polar usage ingestion treats ambiguous provider responses as reconciliation failures',async()=>{
+ await assert.rejects(()=>ingestPolarUsageEvent({accessToken:'p'.repeat(32),eventId:'123e4567-e89b-42d3-a456-426614174010',externalCustomerId:'123e4567-e89b-42d3-a456-426614174011',fetchImpl:async()=>({ok:true,json:async()=>({inserted:0,duplicates:0})})}),/exactly one inserted or duplicate/);
+ await assert.rejects(()=>ingestPolarUsageEvent({accessToken:'p'.repeat(32),eventId:'123e4567-e89b-42d3-a456-426614174010',externalCustomerId:'123e4567-e89b-42d3-a456-426614174011',fetchImpl:async()=>({ok:false,status:503,json:async()=>({detail:'temporary'})})}),error=>error.providerStatus===503);
 });
 
 function headersFor(rawBody,secret,id='msg_123',timestamp=String(1790035200),standard=false){
