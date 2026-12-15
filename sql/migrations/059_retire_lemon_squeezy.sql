@@ -6,6 +6,6 @@ UPDATE marketplace_alt_payment_intents
    AND status IN ('pending','awaiting_payment');
 
 UPDATE marketplace_owner_settlement_accounts
-   SET eligibility_status='disabled', verification_status='disabled', updated_at=now()
+   SET eligibility_status='disabled', updated_at=now()
  WHERE provider='lemon_squeezy'
-   AND (eligibility_status<>'disabled' OR verification_status<>'disabled');
+   AND eligibility_status<>'disabled';
