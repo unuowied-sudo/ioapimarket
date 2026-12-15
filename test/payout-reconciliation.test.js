@@ -41,6 +41,8 @@ test('failed settlement records the executor as hold creator and prior executor'
  assert.match(settle,/reconciliation_hold_evidence_reference=\$2/);
  assert.match(settle,/provider_reference=COALESCE\(\$5,provider_reference\)/);
  assert.match(settle,/failurePayoutSnapshot=req\.body\.status==='failed'\?/);
+ assert.match(settle,/failurePayoutSnapshot\.payout_provider!==payout\.payout_provider/);
+ assert.match(settle,/Payout provider changed or payout disappeared during failure evidence validation/);
  assert.match(settle,/failurePayoutSnapshot\?\.payout_provider==='paypal_business'\)failureProviderBatchReference/);
  assert.match(settle,/reconciliation_provider_batch_reference=\$6/);
 });
