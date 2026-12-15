@@ -2360,6 +2360,12 @@ app.post('/api/v1/admin/wallet-payments/:id/late-review',{schema:{body:{type:'ob
   await client.query('COMMIT');return {id:intent.id,status:'manual_review',credited:false};
  }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Payoneer statement reference has already been recorded'});throw error;}finally{client.release();}
 });
+app.get('/api/v1/admin/wallet-payment-holds',async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ if(req.user.role!=='admin')return reply.code(403).send({error:'Admin access required'});
+ const items=(await pool.query("SELECT h.id,h.customer_id,c.email,h.payment_intent_id,h.provider,h.external_event_id,h.currency,h.amount_minor,h.reason,h.status,h.created_at FROM marketplace_wallet_payment_holds h JOIN marketplace_customers c ON c.id=h.customer_id WHERE h.status='active' ORDER BY h.created_at ASC LIMIT 200")).rows;
+ return {items};
+});
 app.post('/api/v1/admin/wallet-payment-holds/:id/release',{schema:{params:{type:'object',additionalProperties:false,required:['id'],properties:{id:{type:'string',format:'uuid'}}},body:{type:'object',additionalProperties:false,required:['resolutionReference','resolutionNote'],properties:{resolutionReference:{type:'string',minLength:3,maxLength:500,pattern:'.*\\S.*'},resolutionNote:{type:'string',minLength:8,maxLength:1000,pattern:'.*\\S.*'}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  if(req.user.role!=='admin')return reply.code(403).send({error:'Admin access required'});
