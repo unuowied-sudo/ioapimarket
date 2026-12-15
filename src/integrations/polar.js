@@ -111,21 +111,42 @@ export async function fetchPolarOrder({accessToken,orderId,apiBaseUrl='https://a
  return order;
 }
 
-export function verifyPolarPaidOrder(order,{orderId,intentId,customerId,productId,priceId=null,checkoutId,amountMinor}) {
+export function verifyPolarPaidOrder(order,{orderId,intentId,customerId,productId,priceId=null,checkoutId,amountMinor,subscriptionId=null,billingReason=null}) {
  if(!order||typeof order!=='object'||Array.isArray(order))return false;
  if(!UUID_ANY.test(String(orderId||''))||!UUID.test(String(intentId||''))||!UUID_ANY.test(String(customerId||''))||!UUID_ANY.test(String(productId||''))||!UUID_ANY.test(String(checkoutId||'')))return false;
  if(!Number.isSafeInteger(amountMinor)||amountMinor<1000||amountMinor>99999999)return false;
+ if(subscriptionId!==null&&!UUID_ANY.test(String(subscriptionId)))return false;
+ const customerMatches=order.customer&&typeof order.customer==='object'
+  &&UUID_ANY.test(String(order.customer.id||''))
+  &&order.customer_id===order.customer.id
+  &&order.customer.external_id===customerId;
+ const amountMatches=order.subtotal_amount===amountMinor
+  &&order.discount_amount===0
+  &&order.net_amount===amountMinor
+  &&order.due_amount===0
+  &&order.refunded_amount===0
+  &&Number.isSafeInteger(order.total_amount)
+  &&order.total_amount>=amountMinor;
+ const itemMatches=priceId===null||(
+  Array.isArray(order.items)&&order.items.length===1
+  &&order.items[0]?.product_price_id===priceId
+  &&order.items[0]?.amount===amountMinor
+  &&order.items[0]?.proration===false
+ );
  return order.id===orderId
   &&order.status==='paid'
   &&order.paid===true
   &&String(order.currency||'').toLowerCase()==='usd'
-  &&order.subtotal_amount===amountMinor
+  &&amountMatches
   &&order.product_id===productId
-  &&(priceId===null||order.product_price_id===priceId)
+  &&itemMatches
   &&order.checkout_id===checkoutId
+  &&(subscriptionId===null||order.subscription_id===subscriptionId)
+  &&(billingReason===null||order.billing_reason===billingReason)
+  &&(priceId===null||UUID_ANY.test(String(order.subscription_id||'')))
   &&order.metadata?.iom_payment_provider==='polar'
   &&order.metadata?.iom_payment_intent_id===intentId
-  &&order.customer?.external_id===customerId;
+  &&customerMatches;
 }
 
 
