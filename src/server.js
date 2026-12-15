@@ -31,8 +31,6 @@ import { createPayPalOrder, capturePayPalOrder, verifyBep20Payment, verifySolana
 import { verifyOwnerPayoutWalletSignature } from './marketplace/payout-ownership.js';
 import { calculateRevenueSplit, subscriptionExpiry, decideUsageCharge } from './marketplace/purchases.js';
 import { processDueMarketplaceRefunds } from './marketplace/refunds.js';
-import { verifyLemonSqueezyWebhook, providerWebhookPayloadHash, settlementEventIdentity } from './integrations/settlement-webhooks.js';
-import { createLemonSqueezyCheckout, validateLemonSqueezyWalletOrder } from './integrations/lemon-squeezy.js';
 import { lockBuyerWalletForException, lockBuyerWalletForSpending } from './marketplace/wallet-holds.js';
 import { normalizeExternalReference } from './marketplace/provider-references.js';
 import { verifyPayPalPayoutBatch } from './marketplace/provider-payouts.js';
@@ -362,14 +360,13 @@ app.get('/api/v1/customers/wallet/payment-methods',async(req,reply)=>{
  const customer=await getMarketplaceCustomer(req);if(!customer)return reply.code(401).send({error:'Customer authentication required'});
  return {items:[
   {id:'paypal',label:'PayPal',currency:'USD',enabled:Boolean(process.env.PAYPAL_CLIENT_ID&&process.env.PAYPAL_CLIENT_SECRET&&/^https:\/\//i.test(publicUrl)),settlement:'automatic'},
-  ...(process.env.LEMON_SQUEEZY_ENABLED==='true'&&process.env.LEMON_SQUEEZY_API_KEY&&process.env.LEMON_SQUEEZY_STORE_ID&&process.env.LEMON_SQUEEZY_VARIANT_ID&&String(process.env.LEMON_SQUEEZY_WEBHOOK_SECRET||'').length>=16&&/^https:\/\//i.test(process.env.LEMON_SQUEEZY_CHECKOUT_REDIRECT_URL||publicUrl)?[{id:'lemon_squeezy',label:'Lemon Squeezy',currency:'USD',enabled:true,settlement:'webhook_verified'}]:[]),
   {id:'usdt_trc20',label:'USDT (TRC-20)',currency:'USD',network:'TRON',enabled:Boolean(tronAddressHex(process.env.USDT_TRC20_DEPOSIT_ADDRESS)&&/^https:\/\//i.test(process.env.TRON_SOLIDITY_API_URL||'')),settlement:'on_chain'},
   {id:'usdt_bep20',label:'USDT (BEP-20)',currency:'USD',network:'BSC',enabled:Boolean(/^0x[0-9a-f]{40}$/i.test(process.env.USDT_BEP20_DEPOSIT_ADDRESS||'')&&/^https:\/\//i.test(process.env.USDT_BEP20_RPC_URL||'')&&String(process.env.USDT_BEP20_CONTRACT_ADDRESS||'').toLowerCase()===OFFICIAL_USDT_BEP20_CONTRACT&&Number.parseInt(process.env.USDT_BEP20_DECIMALS||'18',10)===18),settlement:'on_chain'},
   {id:'usdc_solana',label:'USDC (Solana)',currency:'USD',network:'Solana',enabled:Boolean(SOLANA_ADDRESS_PATTERN.test(process.env.USDC_SOLANA_DEPOSIT_ADDRESS||'')&&/^https:\/\//i.test(process.env.USDC_SOLANA_RPC_URL||'')&&process.env.USDC_SOLANA_MINT_ADDRESS===OFFICIAL_USDC_SOLANA_MINT&&Number.parseInt(process.env.USDC_SOLANA_DECIMALS||'6',10)===6),settlement:'on_chain'},
   {id:'payoneer_transfer',label:'Payoneer (approved payers)',currency:process.env.PAYONEER_RECEIVING_CURRENCY==='IDR'?'IDR':'USD',enabled:process.env.PAYONEER_RECEIVING_ACCOUNT_ENABLED==='true'&&['USD','IDR'].includes(process.env.PAYONEER_RECEIVING_CURRENCY||'USD')&&Boolean(process.env.PAYONEER_RECEIVING_BANK_NAME&&process.env.PAYONEER_RECEIVING_BANK_CODE&&process.env.PAYONEER_RECEIVING_ACCOUNT_NAME&&process.env.PAYONEER_RECEIVING_ACCOUNT_NUMBER),settlement:'manual_bank_review'},
  ]};
 });
-app.post('/api/v1/customers/wallet/alternative-topups',{schema:{body:{type:'object',additionalProperties:false,required:['paymentMethod','amountMinor'],properties:{paymentMethod:{type:'string',enum:['paypal','lemon_squeezy','usdt_trc20','usdt_bep20','usdc_solana','payoneer_transfer']},amountMinor:{type:'integer',minimum:1000,maximum:1000000000}}}}},async(req,reply)=>{
+app.post('/api/v1/customers/wallet/alternative-topups',{schema:{body:{type:'object',additionalProperties:false,required:['paymentMethod','amountMinor'],properties:{paymentMethod:{type:'string',enum:['paypal','usdt_trc20','usdt_bep20','usdc_solana','payoneer_transfer']},amountMinor:{type:'integer',minimum:1000,maximum:1000000000}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  const customer=await getMarketplaceCustomer(req);if(!customer)return reply.code(401).send({error:'Customer authentication required'});
  const method=req.body.paymentMethod,amount=req.body.amountMinor;
@@ -380,7 +377,6 @@ app.post('/api/v1/customers/wallet/alternative-topups',{schema:{body:{type:'obje
  const now=new Date(),expires=new Date(now.getTime()+(isPayoneer?24*60*60*1000:30*60*1000)),reference='alt-'+randomUUID();
  let config={};
  if(method==='paypal'&&(!process.env.PAYPAL_CLIENT_ID||!process.env.PAYPAL_CLIENT_SECRET))return reply.code(503).send({error:'PayPal is not configured'});
- if(method==='lemon_squeezy'&&(process.env.LEMON_SQUEEZY_ENABLED!=='true'||!process.env.LEMON_SQUEEZY_API_KEY||!process.env.LEMON_SQUEEZY_STORE_ID||!process.env.LEMON_SQUEEZY_VARIANT_ID||String(process.env.LEMON_SQUEEZY_WEBHOOK_SECRET||'').length<16))return reply.code(503).send({error:'Lemon Squeezy API, store, variant and webhook secrets must be configured'});
  if(method==='usdt_trc20'){
   if(!process.env.USDT_TRC20_DEPOSIT_ADDRESS||!process.env.TRON_SOLIDITY_API_URL||!/^https:\/\//i.test(process.env.TRON_SOLIDITY_API_URL)||!tronAddressHex(process.env.USDT_TRC20_DEPOSIT_ADDRESS))return reply.code(503).send({error:'USDT TRC-20 is not configured with a valid TRON address and HTTPS solidified API'});
   config={address:process.env.USDT_TRC20_DEPOSIT_ADDRESS,contract:'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',network:'TRON'};
@@ -397,15 +393,6 @@ app.post('/api/v1/customers/wallet/alternative-topups',{schema:{body:{type:'obje
  const {rows}=await pool.query("INSERT INTO marketplace_alt_payment_intents(customer_id,payment_method,wallet_currency,amount_minor,asset_code,asset_amount,provider_reference,status,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,payment_method,wallet_currency,amount_minor,asset_code,asset_amount,status,expires_at",
  [customer.id,method,walletCurrency,amount,assetCode,isPayoneer&&walletCurrency==='IDR'?String(amount):(amount/100).toFixed(2),reference,method==='paypal'?'pending':'awaiting_payment',expires]);
  const intent=rows[0];
- if(method==='lemon_squeezy'){
-  try{
-   const redirectUrl=process.env.LEMON_SQUEEZY_CHECKOUT_REDIRECT_URL||publicUrl.replace(/\/$/,'')+'/marketplace?payment=complete';
-   const testMode=process.env.LEMON_SQUEEZY_TEST_MODE==='true';
-   const checkout=await createLemonSqueezyCheckout({apiKey:process.env.LEMON_SQUEEZY_API_KEY,storeId:process.env.LEMON_SQUEEZY_STORE_ID,variantId:process.env.LEMON_SQUEEZY_VARIANT_ID,amountMinor:amount,intentId:intent.id,email:customer.email,redirectUrl,testMode,expiresAt:intent.expires_at});
-   await pool.query("UPDATE marketplace_alt_payment_intents SET provider_reference=$1,checkout_url=$2,updated_at=now() WHERE id=$3",[checkout.checkoutId,checkout.checkoutUrl,intent.id]);
-   return reply.code(201).send({...intent,providerReference:checkout.checkoutId,checkoutUrl:checkout.checkoutUrl});
-  }catch(error){await pool.query("UPDATE marketplace_alt_payment_intents SET status='failed',updated_at=now() WHERE id=$1",[intent.id]);req.log.warn({err:error},'Lemon Squeezy checkout creation failed');return reply.code(502).send({error:'Could not create Lemon Squeezy checkout'});}
- }
  if(method==='paypal'){
   try{
    const order=await createPayPalOrder({amountMinor:amount,currency:'USD',referenceId:intent.id});
@@ -2224,12 +2211,11 @@ app.post('/api/v1/admin/payouts/:id/reconcile',{schema:{body:{type:'object',addi
   await client.query('COMMIT');return {id:payout.id,status:'paid',reconciliationOutcome:'paid',transactionVerified:Boolean(verifiedTxHash||preverifiedPaypal)};
  }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Payout provider reference or transaction hash has already been used'});throw error;}finally{client.release();}
 });
-app.post('/api/v1/owner/settlement-accounts',{schema:{body:{type:'object',additionalProperties:false,required:['provider','payoutMethod','accountLabel','settlementCurrency'],properties:{provider:{type:'string',enum:['lemon_squeezy','payoneer_business']},payoutMethod:{type:'string',enum:['bank_transfer','paypal','receiving_account']},accountLabel:{type:'string',minLength:2,maxLength:120},externalAccountReference:{type:'string',maxLength:200},accountEmail:{type:'string',format:'email',maxLength:254},settlementCurrency:{type:'string',pattern:'^[A-Z]{3}$'}}}}},async(req,reply)=>{
+app.post('/api/v1/owner/settlement-accounts',{schema:{body:{type:'object',additionalProperties:false,required:['provider','payoutMethod','accountLabel','settlementCurrency'],properties:{provider:{type:'string',enum:['payoneer_business']},payoutMethod:{type:'string',enum:['bank_transfer','paypal','receiving_account']},accountLabel:{type:'string',minLength:2,maxLength:120},externalAccountReference:{type:'string',maxLength:200},accountEmail:{type:'string',format:'email',maxLength:254},settlementCurrency:{type:'string',pattern:'^[A-Z]{3}$'}}}}},async(req,reply)=>{
  if(req.user.role!=='owner')return reply.code(403).send({error:'Owner role required'});
  if(req.body.provider==='payoneer_business'&&process.env.PAYONEER_RECEIVING_ACCOUNT_ENABLED!=='true')return reply.code(503).send({error:'Payoneer settlement account is disabled until receiving-account eligibility is confirmed'});
  const profile=(await pool.query("SELECT entity_type,merchant_verification_status FROM marketplace_owner_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
  if(!profile||profile.entity_type!=='perseroan_perorangan'||profile.merchant_verification_status!=='verified')return reply.code(409).send({error:'Verified PT Perorangan merchant profile required'});
- if(req.body.provider==='lemon_squeezy'&&req.body.payoutMethod==='receiving_account')return reply.code(400).send({error:'Invalid Lemon Squeezy payout method'});
  if(req.body.provider==='payoneer_business'&&(req.body.payoutMethod!=='receiving_account'||req.body.settlementCurrency!=='USD'||String(req.body.externalAccountReference||'').trim().length<8))return reply.code(400).send({error:'Payoneer Business settlement requires a USD receiving account reference and verified account email'});
  const {rows}=await pool.query("INSERT INTO marketplace_owner_settlement_accounts(owner_user_id,provider,payout_method,account_label,external_account_reference,account_email,settlement_currency) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(owner_user_id,provider,payout_method,settlement_currency) DO UPDATE SET account_label=EXCLUDED.account_label,external_account_reference=EXCLUDED.external_account_reference,account_email=EXCLUDED.account_email,eligibility_status='pending',verification_status='pending',updated_at=now() RETURNING id,provider,payout_method,account_label,external_account_reference,account_email,settlement_currency,eligibility_status,verification_status,created_at",[req.user.id,req.body.provider,req.body.payoutMethod,req.body.accountLabel.trim(),req.body.externalAccountReference||null,req.body.accountEmail||null,req.body.settlementCurrency]);
  return reply.code(201).send(rows[0]);
@@ -2309,95 +2295,8 @@ app.post('/api/v1/admin/settlement-records/:id/reconcile',{schema:{body:{type:'o
   await client.query('COMMIT');return {id:record.id,status:'reconciled',grossAmountMinor:String(gross),feeAmountMinor:String(fee),netAmountMinor:String(net)};
  }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Bank statement reference has already been used for another settlement'});throw error;}finally{client.release();}
 });
-app.post('/api/v1/integrations/lemon-squeezy/buyer-webhook',{config:{rawBody:true}},async(req,reply)=>{
- if(!pool)return reply.code(503).send({error:'Database is required'});
- const secret=process.env.LEMON_SQUEEZY_WEBHOOK_SECRET||'';
- if(!verifyLemonSqueezyWebhook(req.rawBody,req.headers['x-signature'],secret))return reply.code(401).send({error:'Invalid Lemon Squeezy webhook signature'});
- let body;try{body=JSON.parse(req.rawBody);}catch{return reply.code(400).send({error:'Invalid webhook JSON'});}
- const eventName=body?.meta?.event_name,headerEvent=String(req.headers['x-event-name']||'');
- if(typeof eventName!=='string'||!eventName||eventName.length>100||headerEvent!==eventName)return reply.code(400).send({error:'Webhook event header does not match the signed payload'});
- const hash=providerWebhookPayloadHash(req.rawBody),eventId=settlementEventIdentity('lemon_squeezy',body,null,hash);
- if(!eventId)return reply.code(400).send({error:'Missing Lemon Squeezy event identity'});
- if(eventName!=='order_created'){
-  const refundEvents=['order_refunded','subscription_payment_refunded','dispute_created','dispute_resolved'];
-  const resourceId=String(body?.data?.id||''),resourceType=String(body?.data?.type||'');
-  const eventAttributes=body?.data?.attributes||{};
-  const linkedOrderId=resourceType==='orders'?resourceId:String(eventAttributes.order_id||eventAttributes.order?.data?.id||'');
-  const storeMatches=Boolean(process.env.LEMON_SQUEEZY_STORE_ID)&&String(eventAttributes.store_id||'')===String(process.env.LEMON_SQUEEZY_STORE_ID);
-  const modeMatches=typeof eventAttributes.test_mode==='boolean'&&eventAttributes.test_mode===(process.env.LEMON_SQUEEZY_TEST_MODE==='true');
-  const requiresPaymentReview=refundEvents.includes(eventName)&&/^[0-9]{1,24}$/.test(linkedOrderId)&&storeMatches&&modeMatches;
-  const client=await pool.connect();
-  try{
-   await client.query('BEGIN');
-   let linkedIntent=null;
-   const customIntentId=String(body?.meta?.custom_data?.wallet_topup_intent_id||'');
-   // Read only to discover the wallet lock key. Acquire the wallet lock before
-   // taking the intent row lock so a concurrent Buyer debit cannot slip
-   // between a refund event and its durable hold.
-   if(/^[0-9a-f-]{36}$/i.test(customIntentId))linkedIntent=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE id=$1 AND payment_method='lemon_squeezy'",[customIntentId])).rows[0];
-   if(!linkedIntent&&requiresPaymentReview)linkedIntent=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE payment_method='lemon_squeezy' AND transaction_reference=$1",[linkedOrderId])).rows[0];
-   let walletHoldCreated=false;
-   const canBindUnclaimedOrder=linkedIntent&&!linkedIntent.transaction_reference&&['pending','awaiting_payment','manual_review'].includes(linkedIntent.status);
-   if(linkedIntent&&requiresPaymentReview&&(String(linkedIntent.transaction_reference||'')===linkedOrderId||canBindUnclaimedOrder)){
-    await lockBuyerWalletForException(client,linkedIntent.customer_id,linkedIntent.wallet_currency||'USD');
-    linkedIntent=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE id=$1 AND payment_method='lemon_squeezy' FOR UPDATE",[linkedIntent.id])).rows[0];
-    const orderStillMatches=linkedIntent&&(String(linkedIntent.transaction_reference||'')===linkedOrderId||(!linkedIntent.transaction_reference&&['pending','awaiting_payment','manual_review'].includes(linkedIntent.status)));
-    if(orderStillMatches){
-     await client.query("UPDATE marketplace_alt_payment_intents SET status='manual_review',transaction_reference=COALESCE(transaction_reference,$2),updated_at=now() WHERE id=$1 AND status IN ('pending','paid','awaiting_payment','manual_review')",[linkedIntent.id,linkedOrderId]);
-     await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,'lemon_squeezy',$2,$3,'lemon_squeezy_webhook','pending') ON CONFLICT(provider,external_event_id) DO NOTHING",[linkedIntent.id,eventId,hash]);
-     const holdInsert=await client.query("INSERT INTO marketplace_wallet_payment_holds(customer_id,payment_intent_id,provider,external_event_id,currency,amount_minor,reason,status) VALUES($1,$2,'lemon_squeezy',$3,$4,$5,$6,'active') ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[linkedIntent.customer_id,linkedIntent.id,eventId,linkedIntent.wallet_currency||'USD',linkedIntent.amount_minor,eventName]);
-     walletHoldCreated=Boolean(holdInsert.rowCount);
-    }
-   }
-   const webhookInsert=await client.query("INSERT INTO marketplace_provider_webhook_events(provider,external_event_id,event_type,payload_hash,signature_scheme,signature_valid,processing_status,related_order_id) VALUES('lemon_squeezy',$1,$2,$3,'hmac_sha256',true,'manual_review',$4) ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[eventId,eventName,hash,requiresPaymentReview?linkedOrderId:null]);
-   if(!webhookInsert.rowCount){
-    const priorWebhook=(await client.query("SELECT payload_hash,event_type FROM marketplace_provider_webhook_events WHERE provider='lemon_squeezy' AND external_event_id=$1 FOR UPDATE",[eventId])).rows[0];
-    const incoming=Buffer.from(hash,'hex'),stored=Buffer.from(priorWebhook?.payload_hash||'','hex');
-    if(!priorWebhook||priorWebhook.event_type!==eventName||incoming.length!==stored.length||!timingSafeEqual(incoming,stored)){await client.query('ROLLBACK');return reply.code(409).send({error:'Lemon Squeezy event identity was reused with a different payload'});}
-   }
-   await client.query('COMMIT');return {accepted:true,processing:'manual_review',walletHoldCreated};
-  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
- }
- const orderId=String(body?.data?.id||''),intentId=String(body?.meta?.custom_data?.wallet_topup_intent_id||'');
- if(!/^[0-9]{1,24}$/.test(orderId)||!/^[0-9a-f-]{36}$/i.test(intentId))return reply.code(400).send({error:'Invalid Lemon Squeezy order or payment intent reference'});
- const client=await pool.connect();
- try{
-  await client.query('BEGIN');
-  const intent=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE id=$1 FOR UPDATE",[intentId])).rows[0];
-  if(!intent||intent.payment_method!=='lemon_squeezy'){await client.query('ROLLBACK');return {accepted:true,processing:'manual_review',reason:'payment_intent_not_found'};}
-  const priorRefundEvents=(await client.query("SELECT external_event_id,event_type,payload_hash FROM marketplace_provider_webhook_events WHERE provider='lemon_squeezy' AND related_order_id=$1 AND event_type IN ('order_refunded','subscription_payment_refunded','dispute_created','dispute_resolved') ORDER BY external_event_id ASC FOR UPDATE",[orderId])).rows;
-  if(priorRefundEvents.length){
-   await lockBuyerWalletForException(client,intent.customer_id,intent.wallet_currency||'USD');
-   await client.query("UPDATE marketplace_alt_payment_intents SET status='manual_review',transaction_reference=COALESCE(transaction_reference,$2),updated_at=now() WHERE id=$1",[intent.id,orderId]);
-   let walletHoldCreated=false;
-   for(const priorEvent of priorRefundEvents){
-    await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,'lemon_squeezy',$2,$3,'lemon_squeezy_webhook','pending') ON CONFLICT(provider,external_event_id) DO NOTHING",[intent.id,priorEvent.external_event_id,priorEvent.payload_hash]);
-    const holdInsert=await client.query("INSERT INTO marketplace_wallet_payment_holds(customer_id,payment_intent_id,provider,external_event_id,currency,amount_minor,reason,status) VALUES($1,$2,'lemon_squeezy',$3,$4,$5,$6,'active') ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[intent.customer_id,intent.id,priorEvent.external_event_id,intent.wallet_currency||'USD',intent.amount_minor,priorEvent.event_type]);
-    walletHoldCreated=walletHoldCreated||Boolean(holdInsert.rowCount);
-   }
-   await client.query('COMMIT');return {accepted:true,processing:'manual_review',reason:'prior_refund_or_dispute_exception',walletHoldCreated};
-  }
-  const prior=(await client.query("SELECT payment_intent_id,payload_hash FROM marketplace_alt_payment_events WHERE provider='lemon_squeezy' AND external_event_id=$1 FOR UPDATE",[orderId])).rows[0];
-  if(prior){
-   if(String(prior.payment_intent_id)!==String(intent.id)||prior.payload_hash!==hash){await client.query('ROLLBACK');return reply.code(409).send({error:'Lemon Squeezy order identity was reused with a different payment intent or payload'});}
-   if(intent.status==='paid'&&String(intent.transaction_reference)===orderId){await client.query('COMMIT');return {accepted:true,duplicate:true,status:'paid'};}
-  }
-  const testMode=process.env.LEMON_SQUEEZY_TEST_MODE==='true';
-  const valid=validateLemonSqueezyWalletOrder(body,{storeId:process.env.LEMON_SQUEEZY_STORE_ID,variantId:process.env.LEMON_SQUEEZY_VARIANT_ID,amountMinor:Number(intent.amount_minor),intentId:intent.id,testMode});
-  if(!valid.ok||!['pending','awaiting_payment'].includes(intent.status)||new Date(intent.expires_at).getTime()<Date.now()){
-   if(['pending','awaiting_payment'].includes(intent.status))await client.query("UPDATE marketplace_alt_payment_intents SET status='manual_review',updated_at=now() WHERE id=$1",[intent.id]);
-   await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,'lemon_squeezy',$2,$3,'lemon_squeezy_webhook','pending') ON CONFLICT(provider,external_event_id) DO NOTHING",[intent.id,orderId,hash]);
-   await client.query('COMMIT');return {accepted:true,processing:'manual_review',reason:valid.reason||'intent_not_active'};
-  }
-  if(prior){await client.query('ROLLBACK');return reply.code(409).send({error:'Lemon Squeezy order was already associated with another processing attempt'});}
-  const walletId=await ensureBillingAccount(client,{type:'buyer_wallet',ownerRef:intent.customer_id,currency:'USD',normalBalance:'credit'});
-  const clearingId=await ensureBillingAccount(client,{type:'psp_clearing',ownerRef:providerClearingOwnerRef('lemon_squeezy'),currency:'USD',normalBalance:'debit'});
-  await postBalancedTransaction(client,{idempotencyKey:'alt-wallet-topup:'+intent.id,source:'wallet_topup',description:'Lemon Squeezy wallet top-up',metadata:{provider:'lemon_squeezy',orderId,checkoutId:intent.provider_reference},postings:[{accountId:clearingId,debit:intent.amount_minor},{accountId:walletId,credit:intent.amount_minor}]});
-  await client.query("INSERT INTO marketplace_alt_payment_events(payment_intent_id,provider,external_event_id,payload_hash,verification_method,verification_status) VALUES($1,'lemon_squeezy',$2,$3,'lemon_squeezy_webhook','verified')",[intent.id,orderId,hash]);
-  await client.query("UPDATE marketplace_alt_payment_intents SET status='paid',transaction_reference=$1,paid_at=now(),updated_at=now() WHERE id=$2",[orderId,intent.id]);
-  await client.query('COMMIT');return {accepted:true,status:'paid',walletCurrency:'USD',amountMinor:intent.amount_minor};
- }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Lemon Squeezy order has already been claimed'});throw error;}finally{client.release();}
-});
+app.post('/api/v1/integrations/lemon-squeezy/buyer-webhook',{config:{rawBody:true}},async(req,reply)=>reply.code(410).send({error:'Lemon Squeezy has been retired; use one of the active payment methods'}));
+
 app.get('/api/v1/admin/wallet-payments',async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  if(req.user.role!=='admin')return reply.code(403).send({error:'Admin role required'});
@@ -2502,21 +2401,8 @@ app.post('/api/v1/admin/wallet-payment-holds/:id/release',{schema:{params:{type:
   await client.query('COMMIT');return {id:hold.id,status:'released'};
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
-app.post('/api/v1/integrations/settlements/lemon-squeezy/webhook',{config:{rawBody:true}},async(req,reply)=>{
- const secret=process.env.LEMON_SQUEEZY_WEBHOOK_SECRET||'';
- if(!verifyLemonSqueezyWebhook(req.rawBody,req.headers['x-signature'],secret))return reply.code(401).send({error:'Invalid Lemon Squeezy webhook signature'});
- let body;try{body=JSON.parse(req.rawBody);}catch{return reply.code(400).send({error:'Invalid webhook JSON'});}
- const hash=providerWebhookPayloadHash(req.rawBody),eventId=settlementEventIdentity('lemon_squeezy',body,null,hash);
- if(!eventId)return reply.code(400).send({error:'Missing Lemon Squeezy event identity'});
- const result=await pool.query("INSERT INTO marketplace_provider_webhook_events(provider,external_event_id,event_type,payload_hash,signature_scheme,signature_valid,processing_status) VALUES('lemon_squeezy',$1,$2,$3,'hmac_sha256',true,'manual_review') ON CONFLICT(provider,external_event_id) DO NOTHING RETURNING id",[eventId,body.meta.event_name,hash]);
- if(!result.rowCount){
-  const prior=(await pool.query("SELECT payload_hash FROM marketplace_provider_webhook_events WHERE provider='lemon_squeezy' AND external_event_id=$1",[eventId])).rows[0];
-  if(!prior)return reply.code(409).send({error:'Settlement event conflict'});
-  const incoming=Buffer.from(hash,'hex'),stored=Buffer.from(prior.payload_hash,'hex');
-  if(incoming.length!==stored.length||!timingSafeEqual(incoming,stored))return reply.code(409).send({error:'Lemon Squeezy event identity was reused with a different payload'});
- }
- return {accepted:true,duplicate:!result.rowCount,processing:'manual_review'};
-});
+app.post('/api/v1/integrations/settlements/lemon-squeezy/webhook',{config:{rawBody:true}},async(req,reply)=>reply.code(410).send({error:'Lemon Squeezy settlement webhook has been retired'}));
+
 app.get('/api/v1/admin/marketplace-refunds',async(req,reply)=>{
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
  const jobs=(await pool.query(
