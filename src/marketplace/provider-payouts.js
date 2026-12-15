@@ -33,7 +33,8 @@ export async function verifyPayPalPayoutBatch({batchId,senderItemId,receiver,amo
  }
  const matches=items.filter(item=>{
   const p=item.payout_item||{},amount=p.amount||{};
-  return p.sender_item_id===senderItemId
+  return item.payout_batch_id===batchId
+   &&p.sender_item_id===senderItemId
    &&typeof p.receiver==='string'&&p.receiver.toLowerCase()===receiver.toLowerCase()
    &&(!p.recipient_type||p.recipient_type==='EMAIL')
    &&(!p.recipient_wallet||String(p.recipient_wallet).toUpperCase()==='PAYPAL')
