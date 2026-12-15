@@ -49,10 +49,6 @@ The current application code prepares these manual, disabled-by-default flows:
 
 The normal Buyer confirmation endpoint refuses expired intents. The late-review endpoint only records evidence and explicitly returns `credited:false`; it does not provide a credit override. Any later accounting correction requires a separately approved, auditable manual ledger workflow.
 
-## 2B. Other provider lifecycle dependency
-
-Lemon Squeezy's official documentation currently states that it is no longer accepting new sign-ups and will shut down on 31 March 2027. Keep the Lemon Squeezy rail disabled if the existing merchant account's continuity and migration plan cannot be confirmed. Do not assume a current account will remain available after the shutdown date.
-
 ## 3. Security and financial invariants
 
 - Separate program-level Mass Payout credentials from per-user OAuth tokens for account services. Separate sandbox and production secrets.
