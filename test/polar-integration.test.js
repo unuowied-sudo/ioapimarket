@@ -46,6 +46,8 @@ test('Polar fixed-price checkout uses the catalog price and never sends a custom
  assert.equal(Object.hasOwn(payload,'amount'),false);
  const result=await createPolarCheckout({...input,priceId,accessToken:'p'.repeat(32),fetchImpl:async(url,options)=>{
   const sent=JSON.parse(options.body);
+  assert.equal(options.redirect,'error');
+  assert.deepEqual(sent.products,[productId]);
   assert.equal(Object.hasOwn(sent,'amount'),false);
   return {ok:true,json:async()=>({id:'123e4567-e89b-42d3-a456-426614174005',url:'https://buy.polar.sh/checkout/fixed',status:'open',currency:'usd',amount:2500,product_id:productId,product_price_id:priceId})};
  }});
