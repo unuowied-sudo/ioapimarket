@@ -123,10 +123,14 @@ export function verifyPolarPaidOrder(order,{orderId,intentId,customerId,productI
  const amountMatches=order.subtotal_amount===amountMinor
   &&order.discount_amount===0
   &&order.net_amount===amountMinor
+  &&Number.isSafeInteger(order.tax_amount)&&order.tax_amount>=0
+  &&Number.isSafeInteger(order.total_amount)&&order.total_amount===order.net_amount+order.tax_amount
+  &&Number.isSafeInteger(order.applied_balance_amount)
   &&order.due_amount===0
   &&order.refunded_amount===0
-  &&Number.isSafeInteger(order.total_amount)
-  &&order.total_amount>=amountMinor;
+  &&Number.isSafeInteger(order.refunded_tax_amount)&&order.refunded_tax_amount===0
+  &&Number.isSafeInteger(order.platform_fee_amount)&&order.platform_fee_amount>=0
+  &&(order.platform_fee_currency===null||String(order.platform_fee_currency||'').toLowerCase()==='usd');
  const itemMatches=priceId===null||(
   Array.isArray(order.items)&&order.items.length===1
   &&order.items[0]?.product_price_id===priceId
