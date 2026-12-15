@@ -14,7 +14,7 @@ test('New and reactivated Wise Owner payout routes are blocked while legacy acco
 test('New Wise settlement records are blocked and historical Wise evidence cannot be rewritten',()=>{
  assert.match(migration,/TG_OP='INSERT' AND NEW\.provider='wise_business'/);
  assert.doesNotMatch(migration,/Historical Wise settlement evidence is immutable/);
- assert.match(migration,/legacy settlement evidence remains readable and immutable/);
+ assert.match(migration,/legacy provider identity remains immutable while settlement reconciliation fields may advance/);
  assert.match(migration,/Historical Wise settlement provider identity cannot be replaced/);
 });
 
