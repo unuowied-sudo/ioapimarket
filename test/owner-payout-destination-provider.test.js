@@ -246,7 +246,7 @@ test('Owner destination review and payout request enforce provider-specific acco
   assert.match(review,/paypal_business:'business'/);
   assert.match(review,/payoneer_business:'personal'/);
   assert.match(review,/usdt_trc20:'personal'/);
-  const requestStart=server.indexOf("app.post('/api/v1/owner/payout-requests'");
+  const requestStart=server.indexOf("app.post('/api/v1/owner/payouts/alternative'");
   const requestEnd=server.indexOf("app.get('/api/v1/publisher/finance'",requestStart);
   const request=server.slice(requestStart,requestEnd);
   assert.match(request,/owner_account_type/);
