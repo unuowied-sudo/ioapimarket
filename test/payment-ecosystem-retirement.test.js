@@ -48,3 +48,17 @@ test('Buyer wallet exposes TRC-20 only through the configured official-rail veri
   assert.match(trc20Migration, /'usdt_trc20'/);
   assert.match(trc20Migration, /'tron_rpc'/);
 });
+
+const lemonRetirement = await readFile(new URL('../sql/migrations/059_retire_lemon_squeezy.sql', import.meta.url), 'utf8');
+
+test('Lemon Squeezy is retired from active Buyer payment rails without deleting financial history',()=>{
+ const buyerMethods=server.slice(server.indexOf("app.get('/api/v1/customers/wallet/payment-methods'"),server.indexOf("app.post('/api/v1/customers/wallet/alternative-topups'"));
+ const topupRoute=server.slice(server.indexOf("app.post('/api/v1/customers/wallet/alternative-topups'"),server.indexOf("app.post('/api/v1/customers/wallet/alternative-topups/tx'"));
+ assert.doesNotMatch(buyerMethods,/lemon_squeezy|Lemon Squeezy/i);
+ assert.doesNotMatch(topupRoute,/lemon_squeezy|LEMON_SQUEEZY|createLemonSqueezyCheckout/i);
+ assert.match(server,/integrations\\/lemon-squeezy\\/buyer-webhook/);
+ assert.match(server,/code\\(410\\)/);
+ assert.match(lemonRetirement,/SET status='expired'/);
+ assert.match(lemonRetirement,/eligibility_status='disabled'/);
+ assert.doesNotMatch(lemonRetirement,/DELETE FROM/i);
+});
