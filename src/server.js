@@ -2070,6 +2070,7 @@ app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additio
  try{
   await client.query('BEGIN');
   const payout=(await client.query("SELECT * FROM marketplace_payout_requests WHERE id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  if(req.body.status==='failed'&&(!failurePayoutSnapshot||!payout||failurePayoutSnapshot.payout_provider!==payout.payout_provider)){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout provider changed or payout disappeared during failure evidence validation; reload and retry'});}
   if(!payout||payout.status!=='processing'){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout must be claimed for execution before settlement'});}
   if(payout.execution_claimed_by!==req.user.id){await client.query('ROLLBACK');return reply.code(403).send({error:'Only the administrator holding the execution claim can settle this payout'});}
   if(preverifiedCrypto&&(payout.destination_id!==preverifiedCrypto.destinationId||payout.beneficiary_id!==preverifiedCrypto.beneficiaryId||payout.beneficiary_type!==preverifiedCrypto.beneficiaryType||String(payout.amount_minor)!==preverifiedCrypto.amountMinor||payout.currency!==preverifiedCrypto.currency||payout.payout_asset!==preverifiedCrypto.payoutAsset||payout.payout_network!==preverifiedCrypto.payoutNetwork||String(payout.payout_amount_units)!==preverifiedCrypto.payoutAmountUnits)){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout details changed after blockchain verification; verify a new transaction'});}
