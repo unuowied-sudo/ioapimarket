@@ -357,6 +357,31 @@ function canonicalCatalogJson(value) {
  return JSON.stringify(value);
 }
 
+export async function ingestPolarUsageEvent({accessToken,eventId,externalCustomerId,timestamp=new Date().toISOString(),metadata={},apiBaseUrl='https://api.polar.sh',fetchImpl=fetch}) {
+ if(typeof accessToken!=='string'||accessToken.length<20)throw new Error('Polar access token is not configured');
+ if(!UUID_ANY.test(String(eventId||''))||!UUID_ANY.test(String(externalCustomerId||'')))throw new Error('Polar usage event requires stable event and Buyer UUIDs');
+ const occurredAt=new Date(timestamp);
+ if(!Number.isFinite(occurredAt.getTime())||Math.abs(Date.now()-occurredAt.getTime())>90*86400000)throw new Error('Polar usage event timestamp is invalid or outside the permitted replay window');
+ if(!metadata||typeof metadata!=='object'||Array.isArray(metadata))throw new Error('Polar usage event metadata must be an object');
+ const metadataJson=JSON.stringify(metadata);
+ if(Buffer.byteLength(metadataJson,'utf8')>8192)throw new Error('Polar usage event metadata exceeds the permitted size');
+ const base=new URL(apiBaseUrl);
+ if(base.protocol!=='https:'||base.hostname!=='api.polar.sh'||base.pathname!=='/'||base.search||base.hash)throw new Error('Polar API base URL must be the official production API origin');
+ const response=await fetchImpl(new URL('/v1/events/ingest',base).toString(),{
+  method:'POST',
+  headers:{Authorization:'Bearer '+accessToken,'Content-Type':'application/json'},
+  body:JSON.stringify({events:[{name:'ioapimarket.api_call.completed',external_customer_id:externalCustomerId,external_id:eventId,timestamp:occurredAt.toISOString(),metadata}]}),
+  redirect:'error',
+  signal:AbortSignal.timeout(12000)
+ });
+ let body;try{body=await response.json();}catch{throw new Error('Polar usage ingestion returned an invalid response');}
+ if(!response.ok){const error=new Error('Polar usage ingestion failed with HTTP '+response.status);error.providerStatus=response.status;throw error;}
+ if(!body||!Number.isSafeInteger(body.inserted)||!Number.isSafeInteger(body.duplicates)||body.inserted<0||body.duplicates<0||body.inserted+body.duplicates!==1){
+  throw new Error('Polar usage ingestion response did not confirm exactly one inserted or duplicate event');
+ }
+ return {inserted:body.inserted===1,duplicate:body.duplicates===1};
+}
+
 export async function persistPolarCatalogDraft({dbPool,catalog,createdBy=null}) {
  if(!dbPool||typeof dbPool.connect!=='function')throw new Error('A PostgreSQL pool is required to persist the Polar catalog mapping');
  if(!catalog||typeof catalog!=='object')throw new Error('Polar catalog draft is required');
