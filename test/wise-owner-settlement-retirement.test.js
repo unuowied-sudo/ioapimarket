@@ -20,5 +20,5 @@ test('New Wise settlement records are blocked and historical Wise evidence canno
 
 test('Payoneer, Polar and Lemon Squeezy remain unaffected by the Wise retirement guard',()=>{
  assert.doesNotMatch(migration,/provider IN \('polar','lemon_squeezy','payoneer_business'\)/);
- assert.match(migration,/blocks new or reactivated Wise Owner payout routes/);
+ assert.match(migration,/Blocks new or reactivated Wise Owner payout routes/);
 });
