@@ -208,7 +208,9 @@ async function getBuyerEntitledListings(customerId) {
  const sql="SELECT l.id,l.slug,l.name,l.developer_id,l.description,l.base_url,l.openapi_document,l.upstream_auth_ref,l.timeout_ms,l.rate_limit_per_minute,l.seller_mcp_server_id,e.id AS entitlement_id,e.call_limit,e.calls_used,e.included_calls,e.max_calls,e.overage_enabled,e.overage_price_minor,e.per_call_price_minor,e.charge_model,e.currency,e.expires_at "+
  "FROM api_listings l JOIN LATERAL (SELECT e.id,e.order_item_id,e.call_limit,e.calls_used,CASE WHEN e.charge_model IS NULL THEN e.call_limit ELSE e.included_calls END AS included_calls,CASE WHEN e.charge_model IS NULL THEN e.call_limit ELSE e.max_calls END AS max_calls,e.overage_enabled,e.overage_price_minor,e.per_call_price_minor,COALESCE(e.charge_model,'per_skill') AS charge_model,COALESCE(e.currency,o.currency) AS currency,e.status,e.granted_at FROM api_purchase_entitlements e "+
  "JOIN marketplace_order_items oi ON oi.id=e.order_item_id JOIN marketplace_orders o ON o.id=oi.order_id "+
- "WHERE e.customer_id=$1 AND e.listing_id=l.id AND e.status='active' AND o.status='paid' AND (e.expires_at IS NULL OR e.expires_at>now()) ORDER BY e.granted_at DESC LIMIT 1) e ON true "+
+ "LEFT JOIN marketplace_polar_subscriptions ps ON e.billing_provider='polar' AND ps.polar_subscription_id=e.polar_subscription_id "+
+ "WHERE e.customer_id=$1 AND e.listing_id=l.id AND e.status='active' AND o.status='paid' AND (e.expires_at IS NULL OR e.expires_at>now()) "+
+ "AND (e.billing_provider='wallet' OR (e.billing_provider='polar' AND ps.status='active')) ORDER BY e.granted_at DESC LIMIT 1) e ON true "+
  "JOIN developer_profiles d ON d.id=l.developer_id WHERE l.status='approved' AND d.verification_status='verified' ORDER BY l.name";
  return (await pool.query(sql,[customerId])).rows;
 }
@@ -635,6 +637,18 @@ app.post('/mcp/v1',async(req,reply)=>{
    if(rate>=limit){await reservation.query('ROLLBACK');return {jsonrpc:'2.0',id,error:{code:-32005,message:'Marketplace rate limit exceeded for this Skill'}};}
    const ent=(await reservation.query("SELECT e.*,l.developer_id FROM api_purchase_entitlements e JOIN api_listings l ON l.id=e.listing_id WHERE e.id=$1 AND e.status='active' AND (e.expires_at IS NULL OR e.expires_at>now()) FOR UPDATE OF e",[entitlementId])).rows[0];
    if(!ent){await reservation.query('ROLLBACK');return {jsonrpc:'2.0',id,error:{code:-32003,message:'Skill entitlement is inactive or expired'}};}
+   if(ent.billing_provider==='polar'){
+    // Lock the provider snapshot in the same transaction as the usage reservation.
+    // A concurrent webhook status transition must serialize with this authorization check.
+    const polarSubscription=(await reservation.query("SELECT status FROM marketplace_polar_subscriptions WHERE polar_subscription_id=$1 AND customer_id=$2 FOR SHARE",[ent.polar_subscription_id,key.customer_id])).rows[0];
+    if(!polarSubscription||polarSubscription.status!=='active'){
+     await reservation.query('ROLLBACK');
+     return {jsonrpc:'2.0',id,error:{code:-32003,message:'Polar subscription is not active; API access is suspended'}};
+    }
+   }else if(ent.billing_provider!=='wallet'){
+    await reservation.query('ROLLBACK');
+    return {jsonrpc:'2.0',id,error:{code:-32003,message:'Unsupported entitlement billing provider'}};
+   }
    let usageDecision;
    try{usageDecision=decideUsageCharge({callsUsed:ent.calls_used,includedCalls:ent.included_calls??ent.call_limit,maxCalls:ent.max_calls,chargeModel:ent.charge_model,perCallPriceMinor:ent.per_call_price_minor,overageEnabled:ent.overage_enabled,overagePriceMinor:ent.overage_price_minor});}
    catch(error){req.log.error({err:error,entitlementId},'Invalid marketplace usage pricing configuration');await reservation.query('ROLLBACK');return {jsonrpc:'2.0',id,error:{code:-32003,message:'Skill usage pricing is invalid; contact the publisher'}};}
