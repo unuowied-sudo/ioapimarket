@@ -19,6 +19,8 @@ test('Polar order.paid events are checked against the authoritative Orders API b
  assert.match(paidBranch,/provider_reference/);
  assert.match(paidBranch,/customer_id/);
  assert.match(paidBranch,/amount_minor/);
+ assert.match(paidBranch,/billingReason:'subscription_create'/);
+ assert.match(paidBranch,/subscriptionId:order\.subscription_id/);
 });
 
 test('Polar paid-order verification re-locks and revalidates the intent before persisting the order link',()=>{
@@ -27,6 +29,7 @@ test('Polar paid-order verification re-locks and revalidates the intent before p
  assert.match(paidBranch,/locked\.provider_reference===snapshot\.provider_reference/);
  assert.match(paidBranch,/locked\.polar_order_id===data\.id/);
  assert.match(paidBranch,/polar_order_verified_at=COALESCE\(polar_order_verified_at,now\(\)\)/);
+ assert.match(paidBranch,/polar_subscription_id=COALESCE\(polar_subscription_id,\$3\)/);
  assert.match(paidBranch,/related_order_id=\$1/);
  assert.match(paidBranch,/finally\{client\.release\(\);\}/);
 });
