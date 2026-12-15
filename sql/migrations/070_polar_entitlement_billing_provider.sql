@@ -26,6 +26,11 @@ DECLARE
  subscription marketplace_polar_subscriptions%ROWTYPE;
  catalog marketplace_polar_catalog_versions%ROWTYPE;
 BEGIN
+ IF TG_OP='UPDATE' AND ROW(NEW.billing_provider,NEW.polar_subscription_id,NEW.polar_catalog_version_id)
+    IS DISTINCT FROM ROW(OLD.billing_provider,OLD.polar_subscription_id,OLD.polar_catalog_version_id) THEN
+  RAISE EXCEPTION 'Entitlement billing provider and provider identities are immutable';
+ END IF;
+
  IF NEW.billing_provider='wallet' THEN
   IF NEW.polar_subscription_id IS NOT NULL OR NEW.polar_catalog_version_id IS NOT NULL THEN
    RAISE EXCEPTION 'Wallet entitlements cannot carry Polar subscription or catalog identities';
