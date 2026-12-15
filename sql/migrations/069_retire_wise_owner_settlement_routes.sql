@@ -40,4 +40,4 @@ FOR EACH ROW EXECUTE FUNCTION marketplace_block_new_wise_settlement_record();
 COMMENT ON FUNCTION marketplace_block_retired_wise_owner_route() IS
  'Blocks new or reactivated Wise Owner payout routes while allowing legacy Wise accounts to be explicitly disabled.';
 COMMENT ON FUNCTION marketplace_block_new_wise_settlement_record() IS
- 'Prevents new Wise settlement records; legacy settlement evidence remains readable and immutable.';
+ 'Prevents new Wise settlement records; legacy provider identity remains immutable while settlement reconciliation fields may advance.';
