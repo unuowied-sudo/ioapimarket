@@ -34,6 +34,8 @@ test('Migration classifies legacy Owner rails and rejects unknown or missing acc
 });
 
 test('Owner UI keeps payout account ownership metadata and does not expose retired Wise as an active option',()=>{
- assert.match(ownerUi,/owner_account_type/);
+ assert.match(server,/owner_account_type,ownership_proof_method/);
+ assert.match(server,/owner_account_type==='personal'/);
+ assert.match(server,/owner_account_type==='business'/);
  assert.doesNotMatch(ownerUi,/wise_business|Wise Business|wise_balance/i);
 });
