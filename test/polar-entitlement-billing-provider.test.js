@@ -20,6 +20,11 @@ test('Polar entitlements require exact verified purchase intent, active subscrip
  assert.match(migration,/catalog\.plan_id IS DISTINCT FROM NEW\.plan_id/);
 });
 
+test('entitlement provider identity cannot be switched after creation',()=>{
+ assert.match(migration,/Entitlement billing provider and provider identities are immutable/);
+ assert.match(migration,/ROW\(NEW\.billing_provider,NEW\.polar_subscription_id,NEW\.polar_catalog_version_id\)/);
+});
+
 test('Polar entitlement cannot create local overage or per-call wallet charges',()=>{
  assert.match(migration,/NEW\.overage_enabled IS TRUE OR NEW\.overage_price_minor<>0/);
  assert.match(migration,/NEW\.per_call_price_minor<>0/);
