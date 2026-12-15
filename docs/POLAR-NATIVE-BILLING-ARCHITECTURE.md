@@ -69,3 +69,20 @@ The next implementation stage must build those native Polar capabilities as sepa
 
 - Product retrieval and publication use Polar's official Products API. The explicit admin publish action uses `PATCH /v1/products/{id}` with `visibility: public` and the existing price ID preserved in the update payload. Required scope: `products:write`.
 - Official API reference: https://polar.sh/docs/api-reference/2026-10/products/update-product
+
+## Native usage metering design (not yet enabled for production)
+
+Polar usage billing is a separate native workstream from fixed-price per-skill subscriptions:
+
+- Metered usage is represented by immutable usage events ingested through `POST /v1/events/ingest` with the least-privilege `events:write` scope. Events use the stable internal Buyer UUID as `external_customer_id` and the immutable local usage UUID as `external_id`; Polar's ingestion response must acknowledge exactly one inserted or duplicate event before the local outbox can be marked delivered.
+- The canonical event name is `ioapimarket.api_call.completed`. Only confirmed billable successful calls may emit this event. Failed calls, unknown upstream outcomes, admin-reconciled failures, free/included calls, and refunded calls must not be emitted as billable usage.
+- Meter filters and aggregation define the billable unit. A count meter is the intended first model for one API call = one unit. Metered product prices are attached to recurring products; they are not a custom checkout amount and do not replace the fixed per-skill subscription price.
+- A local durable outbox must be committed with the successful call record before attempting Polar ingestion. Retries must reuse the same `external_id`; ambiguous network outcomes remain pending and are retried with the same ID. Do not issue a new event ID on retry.
+- The local API gateway remains authoritative for hard quotas, included calls, over-limit policy and service access. Polar meters aggregate and bill usage but do not block API execution at a quota boundary. Overage policy must be checked before execution and surfaced to the Buyer; no hidden unlimited usage.
+- A usage event is eligible only when an active Polar subscription is bound to the exact listing, plan and immutable catalog version. Do not meter PayPal, TRON, BEP-20, Solana, Lemon Squeezy or Payoneer activity through Polar.
+- Per-call metered prices, meter creation, product attachment, customer meter reads, local outbox delivery worker, quota/overage enforcement, refund/dispute reversals and reconciliation are not yet enabled. The helper currently validates and submits one event only; it is not wired into API execution and must not be described as live billing.
+
+Official API references:
+- Event ingestion: https://polar.sh/docs/api-reference/2026-10/events/ingest-events
+- Meter creation: https://polar.sh/docs/api-reference/2026-10/meters/create-meter
+- Product creation and metered price support: https://polar.sh/docs/api-reference/2026-10/products/create-product
