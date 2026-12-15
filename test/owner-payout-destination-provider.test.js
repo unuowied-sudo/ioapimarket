@@ -201,3 +201,12 @@ test('PayPal payout references cannot be reused and payout rail is persisted on 
  assert.ok(server.includes("currency,payout_provider,idempotency_key"));
  assert.ok(server.includes("currency,payout_provider,idempotency_key,payout_asset"));
 });
+
+test('Owner Payoneer destination is explicitly a Personal account while PayPal remains Business and Seller metadata stays isolated',()=>{
+ assert.match(server,/owner_account_type/);
+ assert.match(server,/destination\.owner_account_type==='personal'/);
+ assert.match(server,/destination\.owner_account_type==='business'/);
+ assert.match(ownerHtml,/Payoneer Personal/);
+ assert.match(ownerHtml,/PayPal requires a Business account/);
+ assert.match(ownerJs,/Payoneer Personal account/);
+});
