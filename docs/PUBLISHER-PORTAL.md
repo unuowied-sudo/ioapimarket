@@ -5,12 +5,14 @@ This specification translates the Publisher Portal reference into an implementat
 ## Seller onboarding
 A developer profile contains legal/display name, technical notification email, support/documentation URLs and a verification state. Payout destinations are separate records. Sensitive payout destination data must be encrypted by the application with a managed key before persistence; only a non-reversible fingerprint may be used for deduplication/display. Never store wallet private keys, seed phrases, provider passwords or API secrets.
 
-Supported developer payout destinations:
-- PayPal account
-- USDT on BNB Smart Chain (BEP-20), represented as its own payout provider (`usdt_bep20`)
-- USDC on Solana, represented as its own payout provider (`usdc_solana`)
+Supported Seller payout destinations:
+- Indonesian bank transfer in IDR, with the account holder name matching the verified developer legal name.
+- PayPal in USD, with independent PayPal destination ownership review and exact PayPal Payouts item verification at settlement.
+- USDT TRC-20 in USD, with signed wallet-ownership proof and exact TRON solidified-transfer verification.
+- USDT BEP-20 in USD, with signed wallet-ownership proof and exact BNB Smart Chain transfer verification.
+- USDC Solana in USD, with signed wallet-ownership proof and exact finalized Solana transfer verification.
 
-The three listed payout rails are independent choices and may be registered simultaneously as separate destination records. Each destination has its own verification and enabled/disabled status. A payout destination is not a buyer checkout method. Buyer collection and developer payouts must use separate provider adapters, authorization scopes, webhook verification and ledgers. This foundation stores payout configuration only; it does not initiate transfers.
+These destinations are separate from Buyer payment methods and Owner payout destinations. Each destination has its own verification and enabled/disabled status. Seller payout requests reserve only that Seller's payable ledger balance; they never debit Owner payable funds or Buyer wallets. PayPal and crypto USD requests use separate idempotent payout flows, maker-checker review, and exact provider/on-chain settlement evidence. Payoneer is not a Seller payout rail.
 
 ## API / Skill listing
 A listing requires HTTPS base and health-check URLs, HTTP methods and paths represented by an OpenAPI document, input/output schemas, an optional Skill manifest, server-side upstream secret reference, rate limit, timeout, sample input/output, privacy declaration and pricing configuration.
@@ -125,11 +127,11 @@ Xendit is not part of the approved IO API Market payment ecosystem and has been 
 
 ## Owner settlement providers
 
-Owner settlement accounts are registered independently from Buyer payment methods and Seller payout destinations. Payoneer receiving-account and Owner payout workflows remain disabled until their separate product eligibility and account verification gates are satisfied.
+Owner settlement accounts are registered independently from Buyer payment methods and Seller payout destinations. Buyer Payoneer receiving-account and Owner personal Payoneer Mass Payout workflows remain disabled until their separate product eligibility, account credentials and account verification gates are satisfied. PayPal and crypto Seller payouts are implemented independently and are not routed through Payoneer.
 
 Wise is retired and must not be used for Buyer funding, Seller payouts, Owner payouts, settlement accounts, or webhooks. Migration `049_retire_xendit_and_wise.sql` expires pending Wise Buyer intents, disables existing Wise payout destinations and settlement accounts, and blocks new or changed Wise provider references at the database boundary. Historical paid transactions, ledger postings, settlement records, webhook events and audit evidence are retained; they are not deleted or reclassified.
 
-Payoneer is the selected replacement for Wise. Its integration is a separate implementation stage: do not expose Payoneer as an enabled payment or payout rail until account eligibility, supported transfer flows, API/webhook verification, reconciliation, fee handling and Indonesia settlement have been validated. No Payoneer credentials or transfers are assumed by this retirement change.
+Payoneer is the selected replacement for Wise. Buyer receiving-account transfers require explicit approved-payer eligibility and manual bank-statement review. Owner personal Mass Payout requires separate program approval, verified Payee ID and independent admin execution. Neither flow performs automatic API submission or webhook settlement yet; keep both disabled until account-specific access, fees, settlement rules and Indonesia eligibility are confirmed. No Payoneer credentials or transfers are assumed by this retirement change.
 
 ## Settlement workflow
 
