@@ -210,7 +210,7 @@ async function getBuyerEntitledListings(customerId) {
  "JOIN marketplace_order_items oi ON oi.id=e.order_item_id JOIN marketplace_orders o ON o.id=oi.order_id "+
  "LEFT JOIN marketplace_polar_subscriptions ps ON e.billing_provider='polar' AND ps.polar_subscription_id=e.polar_subscription_id "+
  "WHERE e.customer_id=$1 AND e.listing_id=l.id AND e.status='active' AND o.status='paid' AND (e.expires_at IS NULL OR e.expires_at>now()) "+
- "AND (e.billing_provider='wallet' OR (e.billing_provider='polar' AND ps.status='active')) ORDER BY e.granted_at DESC LIMIT 1) e ON true "+
+ "AND (e.billing_provider='wallet' OR (e.billing_provider='polar' AND ps.status='active' AND ps.current_period_end>now())) ORDER BY e.granted_at DESC LIMIT 1) e ON true "+
  "JOIN developer_profiles d ON d.id=l.developer_id WHERE l.status='approved' AND d.verification_status='verified' ORDER BY l.name";
  return (await pool.query(sql,[customerId])).rows;
 }
@@ -640,8 +640,8 @@ app.post('/mcp/v1',async(req,reply)=>{
    if(ent.billing_provider==='polar'){
     // Lock the provider snapshot in the same transaction as the usage reservation.
     // A concurrent webhook status transition must serialize with this authorization check.
-    const polarSubscription=(await reservation.query("SELECT status FROM marketplace_polar_subscriptions WHERE polar_subscription_id=$1 AND customer_id=$2 FOR SHARE",[ent.polar_subscription_id,key.customer_id])).rows[0];
-    if(!polarSubscription||polarSubscription.status!=='active'){
+    const polarSubscription=(await reservation.query("SELECT status,current_period_end FROM marketplace_polar_subscriptions WHERE polar_subscription_id=$1 AND customer_id=$2 FOR SHARE",[ent.polar_subscription_id,key.customer_id])).rows[0];
+    if(!polarSubscription||polarSubscription.status!=='active'||!polarSubscription.current_period_end||new Date(polarSubscription.current_period_end).getTime()<=Date.now()){
      await reservation.query('ROLLBACK');
      return {jsonrpc:'2.0',id,error:{code:-32003,message:'Polar subscription is not active; API access is suspended'}};
     }
