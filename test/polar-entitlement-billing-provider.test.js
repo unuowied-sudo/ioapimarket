@@ -18,6 +18,7 @@ test('Polar entitlements require exact verified purchase intent, active subscrip
  assert.match(migration,/subscription\.status<>'active'/);
  assert.match(migration,/subscription\.catalog_version IS DISTINCT FROM catalog\.version/);
  assert.match(migration,/catalog\.plan_id IS DISTINCT FROM NEW\.plan_id/);
+ assert.match(migration,/subscription\.provider_created_at IS NULL OR subscription\.provider_created_at>=catalog\.retired_at/);
 });
 
 test('entitlement provider identity cannot be switched after creation',()=>{
