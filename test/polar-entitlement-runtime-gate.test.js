@@ -10,7 +10,7 @@ test('Polar subscriptions must be active before entitled listings are exposed',(
 });
 
 test('every Polar API call rechecks and share-locks the exact customer subscription inside the usage transaction',()=>{
- assert.match(server,/SELECT status FROM marketplace_polar_subscriptions WHERE polar_subscription_id=\$1 AND customer_id=\$2 FOR SHARE/);
+ assert.match(server,/SELECT status,current_period_end FROM marketplace_polar_subscriptions WHERE polar_subscription_id=\$1 AND customer_id=\$2 FOR SHARE/);
  assert.match(server,/polarSubscription\.status!=='active'/);
  assert.match(server,/Polar subscription is not active; API access is suspended/);
 });
