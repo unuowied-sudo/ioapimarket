@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 
 const server=await readFile(new URL('../src/server.js',import.meta.url),'utf8');
 const adminUi=await readFile(new URL('../public/app.js',import.meta.url),'utf8');
+const providerReferences=await readFile(new URL('../src/marketplace/provider-references.js',import.meta.url),'utf8');
 const migration=await readFile(new URL('../sql/migrations/056_payout_reconciliation_resolution.sql',import.meta.url),'utf8');
 const referenceMigration=await readFile(new URL('../sql/migrations/057_payout_reference_nfkc_uniqueness.sql',import.meta.url),'utf8');
 
@@ -121,5 +122,5 @@ test('global payout reference uniqueness also canonicalizes Unicode compatibilit
  assert.match(referenceMigration,/normalize\(trim\(provider_reference\), NFKC\)/);
  assert.match(referenceMigration,/marketplace_payout_provider_reference_nfkc_uq/);
  assert.match(referenceMigration,/Unicode-equivalent payout provider references already exist/);
- assert.match(server,/normalize\('NFKC'\)/);
+ assert.match(providerReferences,/normalize\('NFKC'\)/);
 });
