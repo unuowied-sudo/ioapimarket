@@ -86,7 +86,7 @@ BEGIN
 
  IF catalog.status NOT IN ('active','retired')
     OR (catalog.status='retired' AND
-        (catalog.retired_at IS NULL OR subscription.created_at>=catalog.retired_at)) THEN
+        (catalog.retired_at IS NULL OR subscription.provider_created_at IS NULL OR subscription.provider_created_at>=catalog.retired_at)) THEN
   RAISE EXCEPTION 'Polar entitlement cannot activate against a blocked or non-grandfathered catalog';
  END IF;
 
