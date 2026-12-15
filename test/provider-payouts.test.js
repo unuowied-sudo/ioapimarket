@@ -11,7 +11,7 @@ const batch=(status='SUCCESS',items=[],page=1,totalPages=1)=>({
  items
 });
 const item=(overrides={})=>({
- payout_item_id:'ITEM-123',transaction_id:'TXN-123',transaction_status:'SUCCESS',
+ payout_item_id:'ITEM-123',payout_batch_id:'BATCH-123456',transaction_id:'TXN-123',transaction_status:'SUCCESS',
  payout_item:{sender_item_id:senderItemId,receiver:'owner@example.com',amount:{currency:'USD',value:'25.00'},recipient_type:'EMAIL',recipient_wallet:'PAYPAL'},
  ...overrides
 });
@@ -97,4 +97,13 @@ test('PayPal payout refuses malformed batch, sender item, and amount values befo
  assert.equal(badSender.verified,false);
  assert.equal(badAmount.verified,false);
  assert.equal(called,false);
+});
+
+test('PayPal payout rejects an item whose own batch id differs from the requested batch',async()=>{
+ globalThis.fetch=async(url)=>{
+  if(url.endsWith('/v1/oauth2/token'))return new Response(JSON.stringify({access_token:'test-token'}),{status:200});
+  return new Response(JSON.stringify(batch('SUCCESS',[item({payout_batch_id:'OTHER-BATCH-123'})])),{status:200});
+ };
+ const result=await verifyPayPalPayoutBatch({batchId:'BATCH-123456',senderItemId,receiver:'owner@example.com',amountMinor:2500});
+ assert.deepEqual(result,{verified:false,reason:'matching_batch_item_not_found'});
 });
