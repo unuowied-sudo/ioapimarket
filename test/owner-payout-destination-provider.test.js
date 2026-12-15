@@ -237,3 +237,19 @@ test('admin payout review queue exposes Owner account type as safe review metada
   const adminQueueRoute=server.slice(adminQueueStart,adminQueueEnd);
   assert.match(adminQueueRoute,/d\.owner_account_type/);
 });
+
+test('Owner destination review and payout request enforce provider-specific account ownership type',()=>{
+  const reviewStart=server.indexOf("app.post('/api/v1/admin/payout-destinations/:id/review'");
+  const reviewEnd=server.indexOf("app.post('/api/v1/admin/payouts/:id/review'",reviewStart);
+  const review=server.slice(reviewStart,reviewEnd);
+  assert.match(review,/owner_account_type/);
+  assert.match(review,/paypal_business:'business'/);
+  assert.match(review,/payoneer_business:'personal'/);
+  assert.match(review,/usdt_trc20:'personal'/);
+  const requestStart=server.indexOf("app.post('/api/v1/owner/payout-requests'");
+  const requestEnd=server.indexOf("app.get('/api/v1/publisher/finance'",requestStart);
+  const request=server.slice(requestStart,requestEnd);
+  assert.match(request,/owner_account_type/);
+  assert.match(request,/destination\.owner_account_type!=='business'/);
+  assert.match(request,/destination\.owner_account_type!=='personal'/);
+});
