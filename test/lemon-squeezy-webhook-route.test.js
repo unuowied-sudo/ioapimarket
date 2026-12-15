@@ -1,43 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-
 const server=await readFile(new URL('../src/server.js',import.meta.url),'utf8');
-const routeStart=server.indexOf("app.post('/api/v1/integrations/lemon-squeezy/buyer-webhook'");
-const routeEnd=server.indexOf("\napp.post('/api/v1/integrations/settlements/lemon-squeezy/webhook'",routeStart);
-const route=server.slice(routeStart,routeEnd);
 
-test('Lemon Squeezy Buyer checkout is exposed only when its provider configuration is complete',()=>{
- assert.match(server,/id:'lemon_squeezy',label:'Lemon Squeezy'/);
- assert.match(server,/createLemonSqueezyCheckout\(/);
- assert.match(server,/LEMON_SQUEEZY_API_KEY/);
- assert.match(server,/LEMON_SQUEEZY_STORE_ID/);
- assert.match(server,/LEMON_SQUEEZY_VARIANT_ID/);
- assert.match(server,/LEMON_SQUEEZY_WEBHOOK_SECRET/);
- assert.match(server,/\/api\/v1\/integrations\/lemon-squeezy\/buyer-webhook/);
+test('Lemon Squeezy is permanently retired from new Buyer payment methods',()=>{
+ assert.doesNotMatch(server,/id:'lemon_squeezy',label:'Lemon Squeezy'/);
+ assert.doesNotMatch(server,/enum:\[[^\]]*'lemon_squeezy'/);
+ assert.doesNotMatch(server,/createLemonSqueezyCheckout|validateLemonSqueezyWalletOrder/);
 });
 
-test('Lemon Squeezy Buyer webhook verifies raw signature and signed event header before any ledger posting',()=>{
- assert.ok(routeStart>=0&&routeEnd>routeStart);
- assert.match(route,/config:\{rawBody:true\}/);
- assert.match(route,/verifyLemonSqueezyWebhook\(req\.rawBody,req\.headers\['x-signature'\],secret\)/);
- assert.match(route,/headerEvent!==eventName/);
- assert.ok(route.indexOf('verifyLemonSqueezyWebhook')<route.indexOf('postBalancedTransaction'));
-});
-
-test('Lemon Squeezy Buyer webhook locks the intent and checks intent/store/variant/amount/refund/test-mode/expiry before credit',()=>{
- assert.match(route,/FOR UPDATE/);
- assert.match(route,/validateLemonSqueezyWalletOrder/);
- assert.match(route,/!\['pending','awaiting_payment'\]\.includes\(intent\.status\)/);
- assert.match(route,/intent\.expires_at/);
- assert.match(route,/providerClearingOwnerRef\('lemon_squeezy'\)/);
- assert.match(route,/idempotencyKey:'alt-wallet-topup:'\+intent\.id/);
- assert.match(route,/verification_method,verification_status\).*lemon_squeezy_webhook/);
-});
-
-test('signed non-order events are retained for manual review and never credited automatically',()=>{
- const other=route.slice(route.indexOf("if(eventName!=='order_created')"),route.indexOf("const orderId="));
- assert.match(other,/processing_status,related_order_id\) VALUES\('lemon_squeezy'/);
- assert.match(other,/manual_review/);
- assert.doesNotMatch(other,/postBalancedTransaction/);
+test('legacy Lemon Squeezy webhook endpoints cannot post ledger entries',()=>{
+ const buyer=server.match(/app\.post\('\/api\/v1\/integrations\/lemon-squeezy\/buyer-webhook'[\s\S]*?\napp\.get\('\/api\/v1\/admin\/wallet-payments'/)?.[0]||'';
+ const settlement=server.match(/app\.post\('\/api\/v1\/integrations\/settlements\/lemon-squeezy\/webhook'[\s\S]*?\napp\.get\('\/api\/v1\/admin\/marketplace-refunds'/)?.[0]||'';
+ assert.match(buyer,/code\(410\)/);assert.doesNotMatch(buyer,/postBalancedTransaction|wallet_topup/);
+ assert.match(settlement,/code\(410\)/);assert.doesNotMatch(settlement,/INSERT INTO marketplace_provider_webhook_events/);
 });
