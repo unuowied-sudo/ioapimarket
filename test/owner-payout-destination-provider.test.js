@@ -210,3 +210,13 @@ test('Owner Payoneer destination is explicitly a Personal account while PayPal r
  assert.match(ownerHtml,/PayPal requires a Business account/);
  assert.match(ownerJs,/Payoneer Personal account/);
 });
+
+test('Owner account type is loaded and revalidated in reconciliation snapshots',()=>{
+  const snapshotStart=server.indexOf("app.post('/api/v1/admin/payouts/:id/reconcile'");
+  const snapshotEnd=server.indexOf("app.post('/api/v1/admin/payouts/:id/resolve-reconciliation'",snapshotStart);
+  const snapshotRoute=server.slice(snapshotStart,snapshotEnd);
+  assert.match(snapshotRoute,/d\.owner_account_type/);
+  assert.match(snapshotRoute,/snapshot\.beneficiary_type==='owner'&&snapshot\.owner_account_type!=='business'/);
+  assert.match(snapshotRoute,/snapshot\.owner_account_type!=='personal'/);
+  assert.match(snapshotRoute,/destination\.owner_account_type!==snapshot\.owner_account_type/);
+});
