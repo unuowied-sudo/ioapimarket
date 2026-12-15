@@ -81,6 +81,7 @@ export async function createPolarCheckout({accessToken,productId,priceId=null,am
   method:'POST',
   headers:{authorization:'Bearer '+accessToken,'content-type':'application/json',accept:'application/json'},
   body:JSON.stringify(payload),
+  redirect:'error',
   signal:AbortSignal.timeout(12000)
  });
  if(!response.ok){const error=new Error('Polar checkout creation failed with HTTP '+response.status);error.providerStatus=response.status;throw error;}
