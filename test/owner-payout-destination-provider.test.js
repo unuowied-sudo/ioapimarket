@@ -9,6 +9,7 @@ const adminJs = await readFile(new URL('../public/app.js', import.meta.url), 'ut
 const migration = await readFile(new URL('../sql/migrations/014_billing_wallet_owner_payout.sql', import.meta.url), 'utf8');
 const railIntegrityMigration = await readFile(new URL('../sql/migrations/036_owner_payout_rail_integrity.sql', import.meta.url), 'utf8');
 const payoutProviderMigration = await readFile(new URL('../sql/migrations/038_payout_provider_reference_integrity.sql', import.meta.url), 'utf8');
+const ownerAccountTypeMigration = await readFile(new URL('../sql/migrations/058_owner_payout_account_type.sql', import.meta.url), 'utf8');
 const start = server.indexOf("app.post('/api/v1/owner/payout-destinations'");
 const end = server.indexOf("app.get('/api/v1/owner/finance'", start);
 const route = server.slice(start, end);
@@ -219,4 +220,20 @@ test('Owner account type is loaded and revalidated in reconciliation snapshots',
   assert.match(snapshotRoute,/snapshot\.beneficiary_type==='owner'&&snapshot\.owner_account_type!=='business'/);
   assert.match(snapshotRoute,/snapshot\.owner_account_type!=='personal'/);
   assert.match(snapshotRoute,/destination\.owner_account_type!==snapshot\.owner_account_type/);
+});
+
+test('Owner payout account type migration fails closed and preserves Seller isolation',()=>{
+  assert.match(ownerAccountTypeMigration,/provider NOT IN \([\s\S]*'wise_business'[\s\S]*'usdc_solana'/);
+  assert.match(ownerAccountTypeMigration,/RAISE EXCEPTION 'Unknown Owner payout provider exists/);
+  assert.match(ownerAccountTypeMigration,/WHEN provider IN \('paypal_business','bank_transfer','wise_business'\) THEN 'business'/);
+  assert.match(ownerAccountTypeMigration,/WHEN provider IN \('payoneer_business','usdt_trc20','usdt_bep20','usdc_solana'\) THEN 'personal'/);
+  assert.match(ownerAccountTypeMigration,/beneficiary_type<>'owner' AND owner_account_type IS NULL/);
+  assert.match(ownerAccountTypeMigration,/pg_constraint/);
+});
+
+test('admin payout review queue exposes Owner account type as safe review metadata',()=>{
+  const adminQueueStart=server.indexOf("app.get('/api/v1/admin/payouts'");
+  const adminQueueEnd=server.indexOf("app.post('/api/v1/admin/payouts/:id/reveal-destination'",adminQueueStart);
+  const adminQueueRoute=server.slice(adminQueueStart,adminQueueEnd);
+  assert.match(adminQueueRoute,/d\.owner_account_type/);
 });
