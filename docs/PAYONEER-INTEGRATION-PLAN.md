@@ -49,9 +49,9 @@ The current application code prepares these manual, disabled-by-default flows:
 
 The normal Buyer confirmation endpoint refuses expired intents. The late-review endpoint only records evidence and explicitly returns `credited:false`; it does not provide a credit override. Any later accounting correction requires a separately approved, auditable manual ledger workflow.
 
-## 2B. Other provider lifecycle dependency
+## 2B. Retired payment provider
 
-Lemon Squeezy's official documentation currently states that it is no longer accepting new sign-ups and will shut down on 31 March 2027. Keep the Lemon Squeezy rail disabled if the existing merchant account's continuity and migration plan cannot be confirmed. Do not assume a current account will remain available after the shutdown date.
+Lemon Squeezy is retired from IO API Market's active payment ecosystem because it does not support the marketplace's required third-party seller model. New Buyer payment intents, UI choices, checkout creation, and crediting webhooks are disabled. Historical intents, ledger entries, provider clearing accounts, refunds, disputes, and audit evidence remain intact for accounting and reconciliation. Legacy webhook URLs return HTTP 410 and cannot post wallet credits.
 
 ## 3. Security and financial invariants
 
