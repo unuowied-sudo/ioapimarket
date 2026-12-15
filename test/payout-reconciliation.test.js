@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 const server=await readFile(new URL('../src/server.js',import.meta.url),'utf8');
 const adminUi=await readFile(new URL('../public/app.js',import.meta.url),'utf8');
 const migration=await readFile(new URL('../sql/migrations/056_payout_reconciliation_resolution.sql',import.meta.url),'utf8');
+const referenceMigration=await readFile(new URL('../sql/migrations/057_payout_reference_nfkc_uniqueness.sql',import.meta.url),'utf8');
 
 const releaseStart=server.indexOf("app.post('/api/v1/admin/payouts/:id/release-claim'");
 const releaseEnd=server.indexOf("app.post('/api/v1/admin/payouts/:id/reveal-destination'",releaseStart);
@@ -114,4 +115,11 @@ test('not-sent reconciliation revalidates destination and beneficiary under row 
  assert.match(notSent,/developer_profiles[\s\S]*FOR UPDATE/);
  assert.match(notSent,/profile\.verification_status!=='verified'/);
  assert.ok(notSent.indexOf("FOR UPDATE")<notSent.indexOf("SET status='approved'"));
+});
+
+test('global payout reference uniqueness also canonicalizes Unicode compatibility variants at the database boundary',()=>{
+ assert.match(referenceMigration,/normalize\(trim\(provider_reference\), NFKC\)/);
+ assert.match(referenceMigration,/marketplace_payout_provider_reference_nfkc_uq/);
+ assert.match(referenceMigration,/Unicode-equivalent payout provider references already exist/);
+ assert.match(server,/normalize\('NFKC'\)/);
 });
