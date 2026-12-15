@@ -10,6 +10,7 @@ const retirementMigration = await readFile(new URL('../sql/migrations/049_retire
 const marketplaceUi = await readFile(new URL('../public/marketplace.js', import.meta.url), 'utf8');
 const ownerUi = await readFile(new URL('../public/owner.html', import.meta.url), 'utf8');
 const envExample = await readFile(new URL('../.env.example', import.meta.url), 'utf8');
+const legacyProviderRetirement = await readFile(new URL('../sql/migrations/059_retire_legacy_provider.sql', import.meta.url), 'utf8');
 
 test('Xendit is not exposed as an active runtime payment provider', () => {
   assert.doesNotMatch(server, /XENDIT_(?:SECRET_KEY|CALLBACK_TOKEN)/);
@@ -47,4 +48,16 @@ test('Buyer wallet exposes TRC-20 only through the configured official-rail veri
   assert.match(server, /TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t/);
   assert.match(trc20Migration, /'usdt_trc20'/);
   assert.match(trc20Migration, /'tron_rpc'/);
+});
+
+test('retired checkout provider is absent from active runtime, UI and configuration',()=>{
+  assert.doesNotMatch(server,/lemon_squeezy|Lemon Squeezy|LEMON_SQUEEZY|lemon-squeezy/i);
+  assert.doesNotMatch(billing,/lemon_squeezy|Lemon Squeezy|LEMON_SQUEEZY|lemon-squeezy/i);
+  assert.doesNotMatch(marketplaceUi,/lemon_squeezy|Lemon Squeezy|LEMON_SQUEEZY|lemon-squeezy|lemonsqueezy/i);
+  assert.doesNotMatch(ownerUi,/lemon_squeezy|Lemon Squeezy|LEMON_SQUEEZY|lemon-squeezy/i);
+  assert.doesNotMatch(envExample,/lemon_squeezy|Lemon Squeezy|LEMON_SQUEEZY|lemon-squeezy/i);
+  assert.match(legacyProviderRetirement,/SET status='expired'/);
+  assert.match(legacyProviderRetirement,/BEFORE INSERT OR UPDATE/);
+  assert.match(legacyProviderRetirement,/Retired payment provider is not accepted/);
+  assert.doesNotMatch(legacyProviderRetirement,/DELETE FROM/i);
 });
