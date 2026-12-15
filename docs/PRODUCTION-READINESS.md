@@ -41,7 +41,6 @@ Keep `MCP_ALLOWED_HOSTS` empty until a controlled egress proxy/firewall blocks l
 
 ## Provider and money movement gates
 
-- Lemon Squeezy settlement webhooks verify signatures and persist events as `manual_review`. They do not automatically initiate payouts or reconcile bank receipt.
 - Owner payout requests are requests, not provider transfers. Keep payouts manual until provider sandbox onboarding, destination verification, independent reviewer controls, failure/return handling and statement reconciliation have been tested end-to-end.
 - Do not use production funds for tests. Do not mark settlement accounts eligible/verified based only on user-entered details.
 - The separate timestamped payment HMAC adapter in PR #26 remains unmerged and is not active in this branch. Do not configure it as an active callback until its code and migration are reviewed, integrated and tested.
@@ -57,7 +56,7 @@ Keep `MCP_ALLOWED_HOSTS` empty until a controlled egress proxy/firewall blocks l
 - ASVS 5.0.0 L1/L2 register: every applicable requirement needs evidence and independent review. No compliance claim is made by this project.
 - Branch protection on `main`, required successful CI, signed release policy and provenance verification.
 - Full authenticated E2E tests with buyer/seller/owner/admin identities, including cross-tenant IDOR and negative authorization tests.
-- Lemon Squeezy sandbox credentials, verified webhook fixtures, payout/settlement test cases and bank reconciliation evidence. Xendit and Wise are retired; do not provision or restore their credentials or endpoints.
+- Payoneer program eligibility, approved receiving-account payer rules, Mass Payout access, Indonesia withdrawal eligibility, and bank reconciliation evidence must be independently verified before enabling any related feature. Xendit and Wise are retired; do not provision or restore their credentials or endpoints.
 
 ## Release decision checklist
 
