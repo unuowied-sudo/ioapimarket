@@ -55,12 +55,16 @@ test('Polar fixed-price checkout uses the catalog price and never sends a custom
  await assert.rejects(()=>createPolarCheckout({...input,priceId,accessToken:'p'.repeat(32),fetchImpl:async()=>({ok:true,json:async()=>({id:'123e4567-e89b-42d3-a456-426614174005',url:'https://buy.polar.sh/checkout/fixed',status:'open',currency:'usd',amount:2500,product_id:productId,product_price_id:'123e4567-e89b-42d3-a456-426614174006'})})}),/fixed price/);
 });
 
-test('Polar paid-order verification binds the exact fixed catalog price when supplied',()=>{
+test('Polar paid-order verification reads fixed price from documented order line items',()=>{
  const priceId='123e4567-e89b-42d3-a456-426614174004';
- const order={id:'123e4567-e89b-42d3-a456-426614174007',status:'paid',paid:true,currency:'usd',subtotal_amount:2500,product_id:productId,product_price_id:priceId,checkout_id:'123e4567-e89b-42d3-a456-426614174008',metadata:{iom_payment_provider:'polar',iom_payment_intent_id:intentId},customer:{external_id:customerId}};
- const args={orderId:order.id,intentId,customerId,productId,priceId,checkoutId:order.checkout_id,amountMinor:2500};
+ const polarCustomerId='123e4567-e89b-42d3-a456-426614174009';
+ const subscriptionId='123e4567-e89b-42d3-a456-426614174010';
+ const order={id:'123e4567-e89b-42d3-a456-426614174007',status:'paid',paid:true,currency:'usd',subtotal_amount:2500,discount_amount:0,net_amount:2500,tax_amount:200,total_amount:2700,due_amount:0,refunded_amount:0,product_id:productId,checkout_id:'123e4567-e89b-42d3-a456-426614174008',subscription_id:subscriptionId,billing_reason:'subscription_create',items:[{product_price_id:priceId,amount:2500,proration:false}],customer_id:polarCustomerId,metadata:{iom_payment_provider:'polar',iom_payment_intent_id:intentId},customer:{id:polarCustomerId,external_id:customerId}};
+ const args={orderId:order.id,intentId,customerId,productId,priceId,checkoutId:order.checkout_id,amountMinor:2500,subscriptionId,billingReason:'subscription_create'};
  assert.equal(verifyPolarPaidOrder(order,args),true);
- assert.equal(verifyPolarPaidOrder({...order,product_price_id:'123e4567-e89b-42d3-a456-426614174006'},args),false);
+ assert.equal(verifyPolarPaidOrder({...order,items:[{...order.items[0],product_price_id:'123e4567-e89b-42d3-a456-426614174006'}]},args),false);
+ assert.equal(verifyPolarPaidOrder({...order,refunded_amount:1},args),false);
+ assert.equal(verifyPolarPaidOrder({...order,subscription_id:'123e4567-e89b-42d3-a456-426614174011'},args),false);
 });
 
 
