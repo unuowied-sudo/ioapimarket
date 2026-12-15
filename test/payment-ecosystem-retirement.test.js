@@ -11,6 +11,11 @@ const marketplaceUi = await readFile(new URL('../public/marketplace.js', import.
 const ownerUi = await readFile(new URL('../public/owner.html', import.meta.url), 'utf8');
 const envExample = await readFile(new URL('../.env.example', import.meta.url), 'utf8');
 const legacyProviderRetirement = await readFile(new URL('../sql/migrations/059_retire_legacy_provider.sql', import.meta.url), 'utf8');
+const packageJson = await readFile(new URL('../package.json', import.meta.url), 'utf8');
+const readme = await readFile(new URL('../README.md', import.meta.url), 'utf8');
+const publisherDocs = await readFile(new URL('../docs/PUBLISHER-PORTAL.md', import.meta.url), 'utf8');
+const readinessDocs = await readFile(new URL('../docs/PRODUCTION-READINESS.md', import.meta.url), 'utf8');
+const adminHtml = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
 
 test('Xendit is not exposed as an active runtime payment provider', () => {
   assert.doesNotMatch(server, /XENDIT_(?:SECRET_KEY|CALLBACK_TOKEN)/);
@@ -56,6 +61,7 @@ test('retired checkout provider is absent from active runtime, UI and configurat
   assert.doesNotMatch(marketplaceUi,/lemon_squeezy|Lemon Squeezy|LEMON_SQUEEZY|lemon-squeezy|lemonsqueezy/i);
   assert.doesNotMatch(ownerUi,/lemon_squeezy|Lemon Squeezy|LEMON_SQUEEZY|lemon-squeezy/i);
   assert.doesNotMatch(envExample,/lemon_squeezy|Lemon Squeezy|LEMON_SQUEEZY|lemon-squeezy/i);
+  for(const artifact of [packageJson,readme,publisherDocs,readinessDocs,adminHtml])assert.doesNotMatch(artifact,/lemon_squeezy|Lemon Squeezy|LEMON_SQUEEZY|lemon-squeezy|lemonsqueezy/i);
   assert.match(legacyProviderRetirement,/SET status='expired'/);
   assert.match(legacyProviderRetirement,/BEFORE INSERT OR UPDATE/);
   assert.match(legacyProviderRetirement,/Retired payment provider is not accepted/);
