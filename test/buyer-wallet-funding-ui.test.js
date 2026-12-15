@@ -18,7 +18,7 @@ test('Buyer UI loads enabled payment rails dynamically and submits amount-minor 
  assert.match(ui,/api\('\/api\/v1\/customers\/wallet\/payment-methods'\)/);
  assert.match(ui,/api\('\/api\/v1\/customers\/wallet\/alternative-topups'/);
  assert.match(ui,/paymentMethod:method\.id,amountMinor/);
- for(const method of ['paypal','lemon_squeezy','usdt_trc20','usdt_bep20','usdc_solana'])assert.ok(server.includes("id:'"+method+"'"));
+ for(const method of ['paypal','payoneer_transfer','usdt_trc20','usdt_bep20','usdc_solana'])assert.ok(server.includes("id:'"+method+"'"));
  const methods=server.slice(server.indexOf("app.get('/api/v1/customers/wallet/payment-methods'"),server.indexOf("app.post('/api/v1/customers/wallet/alternative-topups'"));
  assert.doesNotMatch(methods,/wise_transfer|wise_business/i);
  assert.doesNotMatch(ui,/wise_transfer|Wise bank transfer/i);
