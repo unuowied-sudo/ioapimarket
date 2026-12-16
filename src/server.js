@@ -673,7 +673,7 @@ app.post('/api/v1/admin/api-library/claims/:id/review',{schema:{body:{type:'obje
  const client=await pool.connect();
  try{
   await client.query('BEGIN');
-  const claim=(await client.query("SELECT c.id,c.catalog_entry_id,c.developer_id,c.status FROM marketplace_api_catalog_claims c WHERE c.id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  const claim=(await client.query("SELECT c.id,c.catalog_entry_id,c.developer_id,c.status FROM marketplace_api_catalog_claims c JOIN marketplace_api_catalog_entries e ON e.id=c.catalog_entry_id WHERE c.id=$1 FOR UPDATE OF c,e",[req.params.id])).rows[0];
   if(!claim){await client.query('ROLLBACK');return reply.code(404).send({error:'Catalog claim not found'});}
   if(claim.status!=='pending'){await client.query('ROLLBACK');return reply.code(409).send({error:'Catalog claim has already been reviewed'});}
   const decision=req.body.decision;
