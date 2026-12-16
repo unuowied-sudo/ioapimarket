@@ -46,3 +46,38 @@ test('wallet-connect base58 matches the server-side Solana decoding', async () =
   assert.equal(ctx.window.IOMWallet.supports('paypal_business'), false);
   assert.equal(ctx.window.IOMWallet.supports('usdt_trc20'), true);
 });
+
+test('Sellers can register and prove their own wallet before identity review, but payouts still require verification', async () => {
+  const server = await read('../src/server.js');
+  assert.match(server, /SELLER_WALLET_ONBOARDING_STATUSES \} from '\.\/marketplace\/seller-profiles\.js'/);
+  const alt = server.slice(server.indexOf("app.post('/api/v1/publisher/payout-destinations/alternative'"), server.indexOf("app.post('/api/v1/publisher/payout-destinations/:id/ownership-challenge'"));
+  assert.ok(alt.includes('SELLER_WALLET_ONBOARDING_STATUSES.has(profile.verification_status)'));
+  for (const route of ["/api/v1/publisher/payout-destinations/:id/ownership-challenge'", "/api/v1/publisher/payout-destinations/:id/verify-signature'"]) {
+    const start = server.indexOf("app.post('" + route.slice(0, -1));
+    const body = server.slice(start, start + 1500);
+    assert.ok(body.includes('SELLER_WALLET_ONBOARDING_STATUSES.has('), route);
+  }
+  const payout = server.slice(server.indexOf("app.post('/api/v1/publisher/payouts/alternative'"), server.indexOf("app.post('/api/v1/publisher/payouts/alternative'") + 2500);
+  assert.match(payout, /verification_status!=='verified'/);
+});
+
+test('owner Verify Seller route is owner/admin only and delegates to the transactional helper', async () => {
+  const server = await read('../src/server.js');
+  const start = server.indexOf("app.post('/api/v1/admin/publisher-profiles/:id/approve'");
+  const body = server.slice(start, server.indexOf("app.post('/api/v1/admin/publisher-profiles/:id/review'"));
+  assert.match(body, /if\(!\['owner','admin'\]\.includes\(req\.user\?\.role\)\)return reply\.code\(403\)/);
+  assert.match(body, /BEGIN[\s\S]*approveSellerAndConnectWallets[\s\S]*COMMIT/);
+  const js = await read('../public/owner.js');
+  assert.ok(js.includes("'/api/v1/admin/publisher-profiles/'+encodeURIComponent(a.dataset.id)+'/approve'"));
+  assert.ok(js.includes('esc(w.masked'));
+});
+
+test('a valid Seller wallet signature connects the wallet immediately while payouts keep admin approval', async () => {
+  const server = await read('../src/server.js');
+  const start = server.indexOf("app.post('/api/v1/publisher/payout-destinations/:id/verify-signature'");
+  const body = server.slice(start, server.indexOf("app.post('/api/v1/publisher/payouts/alternative'"));
+  const verifyIdx = body.indexOf('verifyOwnerPayoutWalletSignature(');
+  const updateIdx = body.indexOf("SET status='verified',ownership_proof_method='wallet_signature'");
+  assert.ok(verifyIdx > -1 && updateIdx > verifyIdx, 'wallet is connected only after the signature is verified');
+  assert.match(server, /app\.post\('\/api\/v1\/admin\/payouts\/:id\/review'/);
+});

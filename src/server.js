@@ -38,7 +38,7 @@ import { normalizeExternalReference } from './marketplace/provider-references.js
 import { verifyPayPalPayoutBatch } from './marketplace/provider-payouts.js';
 import { getPayoneerMassPayoutConfig } from './integrations/payoneer.js';
 import { runPaymentRuntimeReadiness } from './marketplace/payment-readiness.js';
-import { listSellerProfiles } from './marketplace/seller-profiles.js';
+import { listSellerProfiles, approveSellerAndConnectWallets, SELLER_WALLET_ONBOARDING_STATUSES } from './marketplace/seller-profiles.js';
 const MARKETPLACE_COMMISSION_BPS=1500;
 const OFFICIAL_USDT_BEP20_CONTRACT='0x55d398326f99059ff775485246999027b3197955';
 const OFFICIAL_USDC_SOLANA_MINT='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
@@ -862,6 +862,19 @@ app.get('/api/v1/admin/publisher-profiles',async(req,reply)=>{
  if(!['owner','admin'].includes(req.user?.role))return reply.code(403).send({error:'Owner/admin review required'});
  if(!pool)return reply.code(503).send({error:'Database is required'});
  return {profiles:await listSellerProfiles(pool,{status:req.query?.status,limit:req.query?.limit})};
+});
+app.post('/api/v1/admin/publisher-profiles/:id/approve',{schema:{body:{type:'object',additionalProperties:false,properties:{note:{type:'string',maxLength:1000}}}}},async(req,reply)=>{
+ if(!['owner','admin'].includes(req.user?.role))return reply.code(403).send({error:'Owner/admin review required'});
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ if(!/^[0-9a-f-]{36}$/i.test(String(req.params.id)))return reply.code(404).send({error:'Seller profile not found'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const result=await approveSellerAndConnectWallets(client,{profileId:req.params.id,actorId:req.user.id,note:req.body?.note});
+  if(result.error){await client.query('ROLLBACK');return reply.code(result.status).send({error:result.error});}
+  await client.query('COMMIT');
+  return result;
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
 app.post('/api/v1/admin/publisher-profiles/:id/review',{schema:{body:{type:'object',additionalProperties:false,required:['decision'],properties:{decision:{type:'string',enum:['verified','rejected','suspended']},notes:{type:'string',maxLength:1000}}}}},async(req,reply)=>{
  if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin review required'});
@@ -1796,7 +1809,7 @@ app.post('/api/v1/publisher/payout-destinations/alternative',{config:{rateLimit:
  if(!pool)return reply.code(503).send({error:'Database is required'});
  const profile=(await pool.query("SELECT id,verification_status FROM developer_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
  if(!profile)return reply.code(409).send({error:'Create a seller profile first'});
- if(profile.verification_status!=='verified')return reply.code(409).send({error:'Seller identity must be verified before adding a payout destination'});
+ if(!SELLER_WALLET_ONBOARDING_STATUSES.has(profile.verification_status))return reply.code(409).send({error:'This Seller account cannot add payout wallets; contact the platform owner'});
  const provider=req.body.provider,value=req.body.payoutIdentifier;
  if(value.trim()!==value)return reply.code(400).send({error:'Payout identifier must not contain surrounding whitespace'});
  let kind='paypal',asset=null,network=null,masked='';
@@ -1826,7 +1839,7 @@ app.post('/api/v1/publisher/payout-destinations/alternative',{config:{rateLimit:
 app.post('/api/v1/publisher/payout-destinations/:id/ownership-challenge',{config:{rateLimit:{max:10,timeWindow:'15 minutes'}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  const profile=(await pool.query("SELECT id,verification_status FROM developer_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
- if(!profile||profile.verification_status!=='verified')return reply.code(403).send({error:'Verified seller profile required'});
+ if(!profile||!SELLER_WALLET_ONBOARDING_STATUSES.has(profile.verification_status))return reply.code(403).send({error:'Seller profile is not allowed to register payout wallets'});
  const client=await pool.connect();
  try{
   await client.query('BEGIN');
@@ -1841,7 +1854,7 @@ app.post('/api/v1/publisher/payout-destinations/:id/ownership-challenge',{config
 app.post('/api/v1/publisher/payout-destinations/:id/verify-signature',{config:{rateLimit:{max:10,timeWindow:'15 minutes'}},schema:{body:{type:'object',additionalProperties:false,required:['message','signature'],properties:{message:{type:'string',minLength:40,maxLength:1200},signature:{type:'string',minLength:80,maxLength:300}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  const profile=(await pool.query("SELECT id,verification_status FROM developer_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
- if(!profile||profile.verification_status!=='verified')return reply.code(403).send({error:'Verified seller profile required'});
+ if(!profile||!SELLER_WALLET_ONBOARDING_STATUSES.has(profile.verification_status))return reply.code(403).send({error:'Seller profile is not allowed to register payout wallets'});
  const client=await pool.connect();
  try{
   await client.query('BEGIN');
@@ -1850,9 +1863,11 @@ app.post('/api/v1/publisher/payout-destinations/:id/verify-signature',{config:{r
   if(!safeEqualText(sha256(req.body.message),destination.ownership_challenge_hash)){await client.query('ROLLBACK');return reply.code(400).send({error:'Signed message does not match the active ownership challenge'});}
   const address=decryptPayoutIdentifier(destination.payout_identifier_ciphertext);
   if(!verifyOwnerPayoutWalletSignature({provider:destination.provider,address,message:req.body.message,signature:req.body.signature})){await client.query('ROLLBACK');return reply.code(400).send({error:'Wallet signature does not prove control of this exact payout address'});}
-  await client.query("UPDATE marketplace_payout_destinations SET ownership_proof_method='wallet_signature',ownership_proof_verified_at=now(),ownership_verified_by=NULL,ownership_challenge_hash=NULL,ownership_challenge_expires_at=NULL WHERE id=$1",[destination.id]);
-  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.seller_payout_wallet_ownership_proved','payout_destination',$2,$3::jsonb)",[req.user.id,destination.id,JSON.stringify({provider:destination.provider,method:'wallet_signature'})]);
-  await client.query('COMMIT');return {id:destination.id,ownershipProof:'verified',destinationStatus:'pending',nextStep:'Independent admin review'};
+  // A valid signature from the exact address proves control, so the Seller's own wallet is connected immediately.
+  // Money still moves only through payout requests, which keep independent admin approval and on-chain settlement checks.
+  await client.query("UPDATE marketplace_payout_destinations SET status='verified',ownership_proof_method='wallet_signature',ownership_proof_verified_at=now(),ownership_verified_by=NULL,ownership_challenge_hash=NULL,ownership_challenge_expires_at=NULL,updated_at=now() WHERE id=$1",[destination.id]);
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.seller_payout_wallet_ownership_proved','payout_destination',$2,$3::jsonb)",[req.user.id,destination.id,JSON.stringify({provider:destination.provider,method:'wallet_signature',autoConnected:true})]);
+  await client.query('COMMIT');return {id:destination.id,ownershipProof:'verified',destinationStatus:'verified',nextStep:profile.verification_status==='verified'?'Ready for payout requests':'Platform owner verifies the Seller account'};
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
 app.post('/api/v1/publisher/payouts/alternative',{schema:{body:{type:'object',additionalProperties:false,required:['destinationId','amountMinor','providerFeeAcknowledged','feeDisclosureVersion'],properties:{destinationId:{type:'string',format:'uuid'},amountMinor:{type:'integer',minimum:1,maximum:1000000000},providerFeeAcknowledged:{type:'boolean',const:true},feeDisclosureVersion:{type:'string',maxLength:64}}}}},async(req,reply)=>{
