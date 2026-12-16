@@ -352,6 +352,7 @@ html[data-theme="dark"] .stats-panel .stat-item+.stat-item{
 </div>
 <div class="wide"><button>Submit listing with packages for review</button></div></form><div class="listing-results"><h3>Your API listings</h3><div id="listings" class="stack"></div></div></div>
 
+</section>
 <section id="tab-payouts" class="workspace-tab-panel hidden" role="tabpanel">
 <div class="card"><div class="row"><div><h2>Seller earnings & payouts</h2><p class="muted small">Manage your verified bank destination and request withdrawals from marketplace earnings.</p></div><button id="refresh-finance" type="button" class="secondary">Refresh</button></div>
 <div class="stats-panel"><div class="row"><div><div class="muted small">Available seller earnings</div><div class="metric" id="seller-balance">—</div><p class="muted small" id="seller-balance-currencies">No other currency balances</p></div><span class="pill" id="seller-verification">Verification: —</span></div></div>
@@ -366,5 +367,4 @@ html[data-theme="dark"] .stats-panel .stat-item+.stat-item{
 <div class="item"><h3>Request IDR bank payout</h3><form id="seller-payout-form" class="form"><div><label>Verified destination</label><select id="seller-payout-destination" required><option value="">Select a verified bank account</option></select></div><div><label>Amount (IDR)</label><input id="seller-payout-amount" type="number" min="10000" max="1000000000" step="1" required></div><div class="wide"><button type="submit">Request payout</button></div></form><p class="muted small">Requests require independent admin approval and separate settlement evidence.</p></div>
 <div class="item"><h3>Payout history</h3><div id="seller-payout-history" class="stack"><p class="muted small">No payout requests yet.</p></div></div>
 </div></section>
-</section>
 </section></main><footer>IO API Market · Secure role-based workspace</footer><script src="/theme.js" defer></script><script src="/wallet-connect.js" defer></script><script src="/seller.js" defer></script></body></html>

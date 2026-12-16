@@ -81,3 +81,19 @@ test('a valid Seller wallet signature connects the wallet immediately while payo
   assert.ok(verifyIdx > -1 && updateIdx > verifyIdx, 'wallet is connected only after the signature is verified');
   assert.match(server, /app\.post\('\/api\/v1\/admin\/payouts\/:id\/review'/);
 });
+
+test('Seller workspace tab panels are siblings, so Payouts is visible when its tab is selected', async () => {
+  const html = await read('../public/seller.html');
+  const ids = ['tab-overview', 'tab-profile', 'tab-library', 'tab-listings', 'tab-payouts'];
+  const sectionTags = [...html.matchAll(/<(\/?)section\b([^>]*)>/g)];
+  const stack = [];
+  let seen = 0;
+  for (const m of sectionTags) {
+    if (m[1]) { stack.pop(); continue; }
+    const id = (m[2].match(/\bid="([^"]*)"/) || [])[1] || null;
+    if (ids.includes(id)) { seen++; assert.ok(!stack.some(x => ids.includes(x)), id + ' must not be nested inside another tab panel'); }
+    stack.push(id);
+  }
+  assert.equal(seen, ids.length);
+  assert.ok(html.indexOf('id="seller-connect-wallet"') > html.indexOf('id="tab-payouts"'));
+});
