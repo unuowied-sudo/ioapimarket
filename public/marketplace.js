@@ -27,6 +27,8 @@ async function loadCategories(){
  const data=await api('/api/v1/storefront/categories');
  $('category').innerHTML='<option value="">All categories</option>'+data.items.map(x=>'<option value="'+escapeHtml(x.category)+'">'+escapeHtml(x.category)+' ('+x.listing_count+')</option>').join('');
  $('category-count').textContent=data.items.length;
+ const availableTotal=data.items.reduce((sum,item)=>sum+Number(item.listing_count||0),0);
+ $('total-count').textContent=availableTotal.toLocaleString();
 }
 function renderCards(items){
  if(!items.length){$('api-grid').innerHTML='<div class="empty">No APIs found. Try another search or category.</div>';return;}
@@ -67,7 +69,7 @@ async function loadListings(){
   $('imported-grid').innerHTML='<div class="empty">Imported catalog could not be loaded. Published APIs remain available. Please retry.</div>';
   console.error('Imported API catalog load failed',error);
  })]);
- renderCards(data.items||[]);$('total-count').textContent=(data.total??data.items?.length??0).toLocaleString();
+ renderCards(data.items||[]);
 }
 async function loadPopular(){activeTab='popular';$('tab-popular').classList.add('active');$('tab-browse').classList.remove('active');await loadListings();}
 async function loadBrowse(){activeTab='browse';$('tab-browse').classList.add('active');$('tab-popular').classList.remove('active');await loadListings();}
