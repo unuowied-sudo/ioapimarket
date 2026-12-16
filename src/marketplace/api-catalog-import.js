@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createPinnedFetch } from '../mcp/policy.js';
 
 const CATALOG_URLS = Object.freeze({
@@ -146,7 +147,7 @@ export async function fetchCatalogOpenApiSpec(specUrl) {
   const parsed = safeHttpsUrl(specUrl);
   if (!parsed) throw new Error('Catalog specification URL must use HTTPS');
   const hostname = new URL(parsed).hostname.toLowerCase();
-  const allowedHosts = ['api.apis.guru','raw.githubusercontent.com','openapicatalog.com'];
+  const allowedHosts = [...new Set(['api.apis.guru','raw.githubusercontent.com','openapicatalog.com',...(process.env.MARKETPLACE_CATALOG_ALLOWED_HOSTS||'').split(',').map(host=>host.trim().toLowerCase()).filter(Boolean)])];
   if (!allowedHosts.includes(hostname)) throw new Error('This specification host is not enabled for automatic import');
   const pinned = await createPinnedFetch(parsed, allowedHosts.join(','));
   try {
@@ -276,5 +277,35 @@ export async function importOpenApiCatalog(pool, actorId) {
     await client.query('COMMIT');
     return { source: 'openapi_catalog', discovered: entries.length, inserted, updated };
   } catch (error) { await client.query('ROLLBACK'); throw error; }
+  finally { client.release(); }
+}
+
+export async function importOpenApiSpecUrl(pool, actorId, { specUrl, providerName = '', category = 'General' }) {
+  const parsed = safeHttpsUrl(specUrl);
+  if (!parsed) throw new Error('API specification URL must use HTTPS');
+  const document = await fetchCatalogOpenApiSpec(parsed);
+  const info = document.info || {};
+  const host = new URL(parsed).hostname;
+  const provider = text(providerName,160) || host;
+  const name = text(info.title,200) || host;
+  const description = text(info.description,4000);
+  const license = info.license || {};
+  const itemKey = createHash('sha256').update(parsed).digest('hex');
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const source = (await client.query(
+      "INSERT INTO marketplace_api_catalog_sources(source_key,display_name,source_url) VALUES('manual_openapi','Direct OpenAPI Imports',$1) ON CONFLICT(source_key) DO UPDATE SET updated_at=now() RETURNING id",
+      [new URL(parsed).origin]
+    )).rows[0];
+    const result = await client.query(
+      "INSERT INTO marketplace_api_catalog_entries(source_id,source_item_key,provider_name,name,description,category,api_version,spec_format,spec_url,documentation_url,source_url,license_name,license_url,raw_metadata) VALUES($1,$2,$3,$4,$5,$6,$7,'openapi',$8,$9,$10,$11,$12,$13::jsonb) ON CONFLICT(source_id,source_item_key) DO UPDATE SET provider_name=EXCLUDED.provider_name,name=EXCLUDED.name,description=EXCLUDED.description,category=EXCLUDED.category,api_version=EXCLUDED.api_version,spec_url=EXCLUDED.spec_url,documentation_url=EXCLUDED.documentation_url,source_url=EXCLUDED.source_url,license_name=EXCLUDED.license_name,license_url=EXCLUDED.license_url,raw_metadata=EXCLUDED.raw_metadata,last_seen_at=now(),updated_at=now() WHERE marketplace_api_catalog_entries.status NOT IN ('claimed','imported','rejected','suspended') RETURNING id,status",
+      [source.id,itemKey,provider,name,description,slugCategory(category),text(info.version,100),parsed,safeHttpsUrl(info.externalDocs?.url),new URL(parsed).origin,text(license.name,160),safeHttpsUrl(license.url),JSON.stringify({source:'manual_openapi',specUrl:parsed,servers:document.servers||[],pathCount:Object.keys(document.paths||{}).length})]
+    );
+    await client.query("UPDATE marketplace_api_catalog_sources SET last_imported_at=now(),last_import_count=last_import_count+1,last_error_code=NULL,updated_at=now() WHERE id=$1",[source.id]);
+    await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'marketplace.api_catalog_imported','api_catalog_source',$2,$3::jsonb)",[actorId,source.id,JSON.stringify({source:'manual_openapi',specUrl:parsed,listingId:result.rows[0]?.id||null})]);
+    await client.query('COMMIT');
+    return {source:'manual_openapi',name,providerName:provider,status:result.rows[0]?.status||'already_claimed',catalogEntryId:result.rows[0]?.id||null};
+  } catch(error) { await client.query('ROLLBACK'); throw error; }
   finally { client.release(); }
 }
