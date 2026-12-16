@@ -4,7 +4,9 @@ import {
   getPayoneerMassPayoutConfig,
   buildPayoneerPayeeRegistrationRequest,
   buildPayoneerMassPayoutRequest,
-  payoneerPayoutStatusPath
+  payoneerPayoutStatusPath,
+  createPayoneerReceivingAccount,
+  getPayoneerReceivingAccounts
 } from '../src/integrations/payoneer.js';
 
 test('Payoneer remains disabled by default and production requires an explicit approval gate', () => {
@@ -91,4 +93,28 @@ test('payout status route encodes identifiers and rejects invalid input', () => 
     '/v4/programs/program-123/payouts/payout-ref-0001/status'
   );
   assert.throws(() => payoneerPayoutStatusPath('../other', 'payout-ref-0001'), /program ID/);
+});
+
+const receivingEnv={PAYONEER_ENV:'sandbox'};
+const accountToken='user-authorized-access-token-1234567890';
+test('creates a receiving account for a consented Payoneer account and maps bank details',async()=>{
+ let called;
+ const result=await createPayoneerReceivingAccount({accountId:'account-123',accessToken:accountToken,currency:'EUR',env:receivingEnv,fetchImpl:async(url,options)=>{called={url,options};return new Response(JSON.stringify({result:{id:'571494',currency:'EUR',status:'1',status_description:'Enabled',details:[{name:'BankName',value:'Example Bank'},{name:'BIC',value:'EXAMPLE01'}]}}),{status:200});}});
+ assert.equal(called.url,'https://api.sandbox.payoneer.com/v4/accounts/account-123/receiving_account');
+ assert.equal(called.options.method,'POST');assert.deepEqual(JSON.parse(called.options.body),{currency:'EUR'});
+ assert.equal(result.id,'571494');assert.deepEqual(result.details,[{name:'BankName',value:'Example Bank'},{name:'BIC',value:'EXAMPLE01'}]);
+ assert.equal(called.options.headers.Authorization,'Bearer '+accountToken);
+});
+test('lists receiving accounts and maps nested details.items',async()=>{
+ const result=await getPayoneerReceivingAccounts({accountId:'account-123',accessToken:accountToken,env:receivingEnv,fetchImpl:async url=>{assert.equal(url,'https://api.sandbox.payoneer.com/v4/accounts/account-123/receiving_accounts');return new Response(JSON.stringify({result:{items:[{id:'1227328',currency:'USD',status:'1',details:{items:[{name:'RoutingABA',value:'061120084'},{name:'AccountType',value:'CHECKING'}]}}],total:1}}),{status:200});}});
+ assert.equal(result.total,1);assert.deepEqual(result.items[0].details,[{name:'RoutingABA',value:'061120084'},{name:'AccountType',value:'CHECKING'}]);
+});
+test('receiving account API rejects invalid account IDs, missing user consent tokens and unsupported currencies',async()=>{
+ const fetchImpl=async()=>{throw new Error('must not call provider')};
+ await assert.rejects(createPayoneerReceivingAccount({accountId:'../attacker',accessToken:accountToken,currency:'EUR',env:receivingEnv,fetchImpl}),/account ID/);
+ await assert.rejects(createPayoneerReceivingAccount({accountId:'account-123',accessToken:'short',currency:'EUR',env:receivingEnv,fetchImpl}),/bearer token/);
+ await assert.rejects(createPayoneerReceivingAccount({accountId:'account-123',accessToken:accountToken,currency:'IDR',env:receivingEnv,fetchImpl}),/currency/);
+});
+test('receiving account API rejects incomplete provider responses and ignores caller API origins',async()=>{
+ await assert.rejects(createPayoneerReceivingAccount({accountId:'account-123',accessToken:accountToken,currency:'EUR',env:{...receivingEnv,PAYONEER_API_BASE_URL:'https://attacker.example'},fetchImpl:async url=>{assert.equal(url,'https://api.sandbox.payoneer.com/v4/accounts/account-123/receiving_account');return new Response(JSON.stringify({result:{id:'571494',currency:'EUR',status:'1'}}),{status:200});}}),/incomplete/);
 });
