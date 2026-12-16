@@ -37,6 +37,7 @@ import { lockBuyerWalletForSpending } from './marketplace/wallet-holds.js';
 import { normalizeExternalReference } from './marketplace/provider-references.js';
 import { verifyPayPalPayoutBatch } from './marketplace/provider-payouts.js';
 import { getPayoneerMassPayoutConfig } from './integrations/payoneer.js';
+import { runPaymentRuntimeReadiness } from './marketplace/payment-readiness.js';
 const MARKETPLACE_COMMISSION_BPS=1500;
 const OFFICIAL_USDT_BEP20_CONTRACT='0x55d398326f99059ff775485246999027b3197955';
 const OFFICIAL_USDC_SOLANA_MINT='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
@@ -178,6 +179,14 @@ app.post('/api/v1/admin/sellers',async(req,reply)=>reply.code(410).send({error:'
 app.get('/api/v1/auth/me',async req=>({user:req.user}));
 app.get('/api/v1/customers/me',async(req,reply)=>{const customer=await getMarketplaceCustomer(req);if(!customer)return reply.code(401).send({error:'Authentication required'});return{customer};});
 app.post('/api/v1/auth/logout',async(req,reply)=>{const m=/^Bearer\s+([A-Za-z0-9_-]{32,})$/i.exec(req.headers.authorization||'');const token=m?.[1]||parseCookies(req.headers.cookie)[sellerCookieName];if(token)await pool.query('DELETE FROM admin_sessions WHERE token_hash=$1',[hashToken(token)]);reply.header('Set-Cookie',[clearCookie(sellerCookieName),clearCookie(csrfCookieName,{httpOnly:false,sameSite:'Strict'})]);return{success:true};});
+
+app.post('/api/v1/owner/system/payment-readiness',{config:{rateLimit:{max:3,timeWindow:'15 minutes'}}},async(req,reply)=>{
+ if(req.user?.role!=='owner')return reply.code(403).send({error:'Owner access required'});
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const report=await runPaymentRuntimeReadiness(process.env);
+ await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'system.payment_runtime_readiness_checked','system','payment-providers',$2::jsonb)",[req.user.id,JSON.stringify({overall:report.overall,providers:Object.fromEntries(Object.entries(report.providers).map(([key,value])=>[key,{status:value.status,reason:value.reason||null}]))})]);
+ return report;
+});
 app.get('/health', async () => ({ status:'ok', service:'ioapimarket-api', timestamp:new Date().toISOString() }));
 app.get('/health/ready', async (req,reply) => {
  if (!pool) return reply.code(503).send({status:'not_ready',reason:'database_not_configured'});
