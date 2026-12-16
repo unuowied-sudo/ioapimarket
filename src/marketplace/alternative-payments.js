@@ -64,34 +64,35 @@ export function amountMinorToTokenUnits(amountMinor,decimals) {
  if(!Number.isSafeInteger(amountMinor)||amountMinor<1||!Number.isInteger(decimals)||decimals<2||decimals>18)throw new Error('Invalid amount or token decimals');
  return (BigInt(amountMinor)*10n**BigInt(decimals-2)).toString();
 }
-function paypalBase() {
- return process.env.PAYPAL_ENV==='live'?'https://api-m.paypal.com':'https://api-m.sandbox.paypal.com';
+export function getPayPalApiBase(env=process.env) {
+ const mode=String(env.PAYPAL_ENV||env.PAYPAL_MODE||'sandbox').trim().toLowerCase();
+ return mode==='live'?'https://api-m.paypal.com':'https://api-m.sandbox.paypal.com';
 }
-export async function getPayPalAccessToken({fetchImpl=fetch}={}) {
- const id=process.env.PAYPAL_CLIENT_ID,secret=process.env.PAYPAL_CLIENT_SECRET;
+export async function getPayPalAccessToken({fetchImpl=fetch,env=process.env}={}) {
+ const id=env.PAYPAL_CLIENT_ID,secret=env.PAYPAL_CLIENT_SECRET;
  if(!id||!secret)throw new Error('PayPal credentials are not configured');
- const response=await fetchImpl(paypalBase()+'/v1/oauth2/token',{method:'POST',headers:{Authorization:'Basic '+Buffer.from(id+':'+secret).toString('base64'),'Content-Type':'application/x-www-form-urlencoded'},body:'grant_type=client_credentials',signal:AbortSignal.timeout(12000)});
+ const response=await fetchImpl(getPayPalApiBase(env)+'/v1/oauth2/token',{method:'POST',headers:{Authorization:'Basic '+Buffer.from(id+':'+secret).toString('base64'),'Content-Type':'application/x-www-form-urlencoded'},body:'grant_type=client_credentials',signal:AbortSignal.timeout(12000)});
  const body=await response.json().catch(()=>null);
  if(!response.ok||!body?.access_token)throw new Error('PayPal authentication failed');
  return body.access_token;
 }
-export async function createPayPalOrder({amountMinor,currency='USD',referenceId,fetchImpl=fetch}) {
-  const token=await getPayPalAccessToken({fetchImpl});
+export async function createPayPalOrder({amountMinor,currency='USD',referenceId,fetchImpl=fetch,env=process.env}) {
+  const token=await getPayPalAccessToken({fetchImpl,env});
   const publicUrl=String(process.env.APP_PUBLIC_URL||'').replace(/\/$/,'');
   if(!/^https:\/\//i.test(publicUrl))throw new Error('APP_PUBLIC_URL must be a public HTTPS URL for PayPal return handling');
   const returnUrl=new URL('/marketplace',publicUrl);returnUrl.searchParams.set('paypal','return');returnUrl.searchParams.set('intent',referenceId);
   const cancelUrl=new URL('/marketplace',publicUrl);cancelUrl.searchParams.set('paypal','cancel');cancelUrl.searchParams.set('intent',referenceId);
   const amount=(amountMinor/100).toFixed(2);
-  const response=await fetchImpl(paypalBase()+'/v2/checkout/orders',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','PayPal-Request-Id':referenceId},body:JSON.stringify({intent:'CAPTURE',purchase_units:[{reference_id:referenceId,custom_id:referenceId,invoice_id:referenceId,amount:{currency_code:currency,value:amount}}],application_context:{return_url:returnUrl.toString(),cancel_url:cancelUrl.toString(),user_action:'PAY_NOW',shipping_preference:'NO_SHIPPING'}}),signal:AbortSignal.timeout(12000)});
+  const response=await fetchImpl(getPayPalApiBase(env)+'/v2/checkout/orders',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','PayPal-Request-Id':referenceId},body:JSON.stringify({intent:'CAPTURE',purchase_units:[{reference_id:referenceId,custom_id:referenceId,invoice_id:referenceId,amount:{currency_code:currency,value:amount}}],application_context:{return_url:returnUrl.toString(),cancel_url:cancelUrl.toString(),user_action:'PAY_NOW',shipping_preference:'NO_SHIPPING'}}),signal:AbortSignal.timeout(12000)});
  const body=await response.json().catch(()=>null);
  const approval=body?.links?.find(x=>x.rel==='approve')?.href;
  if(!response.ok||!body?.id||!approval)throw new Error('PayPal order creation failed');
  return {orderId:body.id,approvalUrl:approval};
 }
-export async function capturePayPalOrder(orderId) {
+export async function capturePayPalOrder(orderId,{fetchImpl=fetch,env=process.env}={}) {
  if(!/^[A-Z0-9-]{8,64}$/i.test(orderId))throw new Error('Invalid PayPal order ID');
- const token=await getPayPalAccessToken();
- const response=await fetch(paypalBase()+'/v2/checkout/orders/'+encodeURIComponent(orderId)+'/capture',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','PayPal-Request-Id':'capture-'+orderId},body:'{}',signal:AbortSignal.timeout(15000)});
+ const token=await getPayPalAccessToken({fetchImpl,env});
+ const response=await fetchImpl(getPayPalApiBase(env)+'/v2/checkout/orders/'+encodeURIComponent(orderId)+'/capture',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','PayPal-Request-Id':'capture-'+orderId},body:'{}',signal:AbortSignal.timeout(15000)});
  const body=await response.json().catch(()=>null);
  if(!response.ok)throw new Error('PayPal capture failed');
  const unit=body?.purchase_units?.[0],capture=unit?.payments?.captures?.[0];
