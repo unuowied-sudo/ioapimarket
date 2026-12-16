@@ -17,7 +17,7 @@ async function loadApiLibrary(q=$('api-library-query')?.value||''){
   const result=await api('/api/v1/publisher/api-library?q='+encodeURIComponent(q)+'&limit=50');
   target.innerHTML=result.items.length?result.items.map(x=>{
    const claim=x.claim_approved?'<span class="pill good">Ownership approved</span>':x.claim_pending?'<span class="pill">Claim pending review</span>':'<span class="pill">'+esc(x.status)+'</span>';
-   const action=x.claim_approved?'<button type="button" class="secondary" data-library-import="'+esc(x.id)+'">Import OpenAPI into listings</button>':x.claim_pending?'':'<button type="button" class="secondary" data-library-claim="'+esc(x.id)+'">Claim API ownership</button>';
+   const action=x.claim_approved?'<button type="button" class="secondary" data-library-import="'+esc(x.id)+'">Import OpenAPI into listings</button>':(x.claim_pending||x.status==='claimed')?'':'<button type="button" class="secondary" data-library-claim="'+esc(x.id)+'">Claim API ownership</button>'; 
    return '<article class="item"><div class="row"><h3>'+esc(x.name)+'</h3>'+claim+'</div><p class="muted small">'+esc(x.provider_name||'Public API')+' · '+esc(x.category)+' · '+esc(x.api_version||'Version unspecified')+'</p><p>'+esc(x.description||'No description supplied by source.')+'</p><p class="muted small">'+esc(x.license_name||'License not declared')+' · '+(x.documentation_url?'<a href="'+esc(x.documentation_url)+'" target="_blank" rel="noopener noreferrer">Documentation</a>':'Documentation unavailable')+'</p>'+action+'</article>';
   }).join(''):'<p class="muted small">No matching importable API definitions found.</p>';
  }catch(error){target.innerHTML='<p class="muted small">'+esc(error.message)+'</p>';}
