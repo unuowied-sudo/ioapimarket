@@ -7,11 +7,11 @@ const app=await readFile(new URL('../public/app.js',import.meta.url),'utf8');
 const marketplace=await readFile(new URL('../public/marketplace.js',import.meta.url),'utf8');
 const env=await readFile(new URL('../.env.example',import.meta.url),'utf8');
 
-test('Payoneer Buyer receiving account is gated and disclosed only as an approved-payer manual rail',()=>{
- assert.match(server,/id:'payoneer_transfer',label:'Payoneer \(approved payers\)'/);
- assert.match(server,/PAYONEER_RECEIVING_ACCOUNT_ENABLED==='true'/);
- assert.match(server,/Only Payoneer-approved payers may send/);
- assert.match(marketplace,/Only Payoneer-approved payers may use this receiving account/);
+test('Payoneer is Available Soon and cannot be used for live Buyer funding',()=>{
+ const methods=server.slice(server.indexOf("app.get('/api/v1/customers/wallet/payment-methods'"),server.indexOf("app.post('/api/v1/customers/wallet/alternative-topups'"));
+ assert.doesNotMatch(methods,/payoneer_transfer/);
+ assert.match(server,/Payoneer is coming soon and is not available for live payments yet/);
+ assert.match(marketplace,/Available Soon/);
  assert.match(env,/PAYONEER_RECEIVING_ACCOUNT_ENABLED=false/);
 });
 
