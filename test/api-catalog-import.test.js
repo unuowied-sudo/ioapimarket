@@ -8,16 +8,14 @@ const migration=await readFile(new URL('../sql/migrations/060_unified_api_catalo
 const sellerUi=await readFile(new URL('../public/seller.js',import.meta.url),'utf8');
 
 const directory={
- 'example.com':{
-  'example.com:petstore':{
-   versions:{
-    '1.0.0':{
-     swaggerUrl:'https://api.apis.guru/v2/specs/example.com/petstore/1.0.0/openapi.json',
-     info:{title:'Pet Store API',description:'Public pet inventory API',version:'1.0.0',license:{name:'Apache-2.0',url:'https://example.com/license'}},
-     'x-preferred':true,
-     'x-apisguru-categories':['Developer tools'],
-     'x-origin':[{format:'openapi',url:'https://example.com/openapi.json'}]
-    }
+ 'example.com:petstore':{
+  added:'2026-01-01T00:00:00.000Z',
+  preferred:'1.0.0',
+  versions:{
+   '1.0.0':{
+    swaggerUrl:'https://api.apis.guru/v2/specs/example.com/petstore/1.0.0/openapi.json',
+    info:{title:'Pet Store API',description:'Public pet inventory API',version:'1.0.0',license:{name:'Apache-2.0',url:'https://example.com/license'},'x-providerName':'example.com','x-apisguru-categories':['Developer tools'],'x-origin':{format:'openapi',url:'https://example.com/openapi.json'}},
+    'x-preferred':true
    }
   }
  }
@@ -26,7 +24,8 @@ const directory={
 test('normalizes public APIs.guru entries into safe catalog metadata',()=>{
  const entries=normalizeApisGuruDirectory(directory);
  assert.equal(entries.length,1);
- assert.equal(entries[0].sourceItemKey,'example.com/example.com:petstore/1.0.0');
+ assert.equal(entries[0].sourceItemKey,'example.com:petstore/1.0.0');
+ assert.equal(entries[0].providerName,'example.com');
  assert.equal(entries[0].name,'Pet Store API');
  assert.equal(entries[0].category,'Developer tools');
  assert.equal(entries[0].specUrl,'https://api.apis.guru/v2/specs/example.com/petstore/1.0.0/openapi.json');
@@ -35,8 +34,8 @@ test('normalizes public APIs.guru entries into safe catalog metadata',()=>{
 
 test('imports every valid published API version and excludes non-HTTPS specifications',()=>{
  const input=structuredClone(directory);
- input['example.com']['example.com:petstore'].versions['1.1.0']={swaggerUrl:'https://api.apis.guru/v2/specs/example.com/petstore/1.1.0/openapi.json',info:{title:'Pet Store API',version:'1.1.0'}};
- input['example.com']['example.com:petstore'].versions['2.0.0']={swaggerUrl:'http://internal.example/openapi.json',info:{title:'Bad URL'}};
+ input['example.com:petstore'].versions['1.1.0']={swaggerUrl:'https://api.apis.guru/v2/specs/example.com/petstore/1.1.0/openapi.json',info:{title:'Pet Store API',version:'1.1.0'}};
+ input['example.com:petstore'].versions['2.0.0']={swaggerUrl:'http://internal.example/openapi.json',info:{title:'Bad URL'}};
  const entries=normalizeApisGuruDirectory(input);
  assert.equal(entries.length,2);
  assert.deepEqual(entries.map(x=>x.apiVersion).sort(),['1.0.0','1.1.0']);
