@@ -107,3 +107,8 @@ test('PayPal payout rejects an item whose own batch id differs from the requeste
  const result=await verifyPayPalPayoutBatch({batchId:'BATCH-123456',senderItemId,receiver:'owner@example.com',amountMinor:2500});
  assert.deepEqual(result,{verified:false,reason:'matching_batch_item_not_found'});
 });
+
+test('PayPal payout verification uses PAYPAL_MODE live compatibility',async()=>{
+ const {getPayPalApiBase}=await import('../src/marketplace/alternative-payments.js');
+ assert.equal(getPayPalApiBase({PAYPAL_MODE:'live'}),'https://api-m.paypal.com');
+});
