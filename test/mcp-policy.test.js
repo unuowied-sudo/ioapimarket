@@ -48,5 +48,6 @@ test('IPv6 classification accepts public global unicast and rejects private or s
   assert.equal(validateRemoteEndpoint('https://[2606:4700:10::6814:2d39]/mcp','[2606:4700:10::6814:2d39]').ok,true);
   assert.equal(validateRemoteEndpoint('https://[fc00::1]/mcp','[fc00::1]').ok,false);
   assert.equal(validateRemoteEndpoint('https://[fe80::1]/mcp','[fe80::1]').ok,false);
-  assert.equal(validateRemoteEndpoint('https://[2001:4860:4860::8888]/mcp','[2001:4860:4860::8888]').ok,false);
+  assert.equal(validateRemoteEndpoint('https://[2001:4860:4860::8888]/mcp','[2001:4860:4860::8888]').ok,true);
+  assert.equal(validateRemoteEndpoint('https://[2001:db8::1]/mcp','[2001:db8::1]').ok,false);
 });
