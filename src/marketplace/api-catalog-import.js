@@ -103,12 +103,15 @@ async function readBoundedJson(response) {
   catch { throw new Error('API catalog source returned invalid JSON'); }
 }
 export async function importApisGuruCatalog(pool, actorId) {
-  const response = await fetch(CATALOG_URLS.apis_guru, {
-    headers: { Accept: 'application/json', 'User-Agent': 'IO-API-Market-Catalog-Importer/1.0' },
-    signal: AbortSignal.timeout(45000),
-    redirect: 'error'
-  });
-  const directory = await readBoundedJson(response);
+  const pinned = await createPinnedFetch(CATALOG_URLS.apis_guru, 'api.apis.guru');
+  let directory;
+  try {
+    const response = await pinned.fetch(CATALOG_URLS.apis_guru, {
+      headers: { Accept: 'application/json', 'User-Agent': 'IO-API-Market-Catalog-Importer/1.0' },
+      signal: AbortSignal.timeout(45000)
+    });
+    directory = await readBoundedJson(response);
+  } finally { await pinned.close(); }
   const entries = normalizeApisGuruDirectory(directory);
   const client = await pool.connect();
   let inserted = 0, updated = 0;
@@ -227,7 +230,7 @@ export function normalizeOpenApiCatalogIndex(indexText) {
       description: text(description, 4000),
       category: slugCategory(category),
       apiVersion: '',
-      specFormat: 'openapi',
+      specFormat: /\.proto$/i.test(name) || /-proto(?:-|$)/i.test(slug) ? 'protobuf' : 'openapi',
       specUrl: 'https://openapicatalog.com/apis/' + slug + '/openapi.json',
       documentationUrl: 'https://openapicatalog.com/apis/' + slug,
       sourceUrl: 'https://openapicatalog.com/apis/' + slug,
