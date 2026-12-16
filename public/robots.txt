@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /mcp/
+
+Sitemap: https://ioapimarket.com/sitemap.xml
