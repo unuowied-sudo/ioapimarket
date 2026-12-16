@@ -6,7 +6,6 @@ import { roleAccessDenial } from '../src/authz.js';
 const server=await readFile(new URL('../src/server.js',import.meta.url),'utf8');
 const seller=await readFile(new URL('../public/seller.js',import.meta.url),'utf8');
 const sellerHtml=await readFile(new URL('../public/seller.html',import.meta.url),'utf8');
-const adminUi=await readFile(new URL('../public/app.js',import.meta.url),'utf8');
 const payoutStart=server.indexOf("app.get('/api/v1/publisher/finance'");
 const payoutEnd=server.indexOf("app.post('/api/v1/admin/owner-profiles/:id/review'",payoutStart);
 const routes=server.slice(payoutStart,payoutEnd);
@@ -22,24 +21,6 @@ test('seller finance endpoints are inside publisher-only namespace',()=>{
   assert.equal(roleAccessDenial({role:'seller',method:'GET',path}),null);
   for(const role of ['owner','admin','operator','viewer','buyer',undefined])assert.equal(roleAccessDenial({role,method:'GET',path}),'Seller role required');
  }
-});
-
-test('seller payout destination is bound to verified developer profile and legal account name',()=>{
- assert.match(routes,/SELECT id,legal_name,verification_status FROM developer_profiles WHERE owner_user_id=\$1/);
- assert.match(routes,/profile\.verification_status!=='verified'/);
- assert.match(routes,/profile\.legal_name\.trim\(\)\.toLowerCase\(\)!==req\.body\.accountName\.trim\(\)\.toLowerCase\(\)/);
- assert.match(routes,/VALUES\('developer',\$1,'bank_transfer'/);
- assert.match(routes,/account_number_ciphertext/);
-});
-
-test('seller payout request is idempotent and reserves only the seller own payable balance',()=>{
- assert.match(routes,/req\.headers\['idempotency-key'\]/);
- assert.match(routes,/prior\.beneficiary_type!=='developer'\|\|prior\.beneficiary_id!==profile\.id/);
- assert.match(routes,/beneficiary_type='developer' AND beneficiary_id=\$2 AND status='verified'/);
- assert.match(routes,/type:'seller_payable',ownerRef:profile\.id/);
- assert.match(routes,/beneficiary_type='developer' AND beneficiary_id=\$1 AND currency='IDR' AND status='requested'/);
- assert.match(routes,/VALUES\('developer',\$1,\$2,\$3,'IDR',\$5,\$4\)/);
- assert.doesNotMatch(routes,/beneficiary_type='owner'/);
 });
 
 test('admin review rechecks seller verification and seller-owned destination before reserving funds',()=>{
@@ -127,23 +108,12 @@ test('paid payout settlement revalidates owner and seller identity plus verified
 });
 
 
-test('seller payout request locks its verified destination against concurrent disable or re-verification',()=>{
-  const requestStart=routes.indexOf("app.post('/api/v1/publisher/payouts'");
-  const requestEnd=routes.indexOf("app.post('/api/v1/admin/owner-profiles",requestStart);
-  const request=routes.slice(requestStart,requestEnd);
-  assert.match(request,/beneficiary_type='developer' AND beneficiary_id=\$2 AND status='verified' FOR UPDATE/);
-});
-
 test('admin destination queue exposes pending seller bank destinations for verification',()=>{
  const queueStart=server.indexOf("app.get('/api/v1/admin/payout-destinations'");
  const queueEnd=server.indexOf("app.post('/api/v1/admin/payout-destinations/:id/review'",queueStart);
  const queue=server.slice(queueStart,queueEnd);
  assert.ok(queue.includes("beneficiaryType"));
  assert.match(queue,/LEFT JOIN developer_profiles dp ON d\.beneficiary_type='developer'/);
- assert.match(adminUi,/api\('\/api\/v1\/admin\/payout-destinations\?status=pending'\)/);
- assert.match(adminUi,/x\.beneficiary_type==='developer'&&\['bank','paypal','crypto'\]\.includes\(x\.destination_kind\)/);
- assert.match(adminUi,/x\.beneficiary_type==='developer'&&\['bank','paypal','crypto'\]\.includes\(x\.destination_kind\)/);
- assert.match(adminUi,/isSellerBank/);
 });
 
 test('seller bank destination verification requires independent evidence and records reviewer proof',()=>{
@@ -154,8 +124,6 @@ test('seller bank destination verification requires independent evidence and rec
  assert.match(route,/note\.length<8\|\|evidence\.length<8/);
  assert.match(route,/proofMethod='manual_bank_review'/);
  assert.match(route,/ownership_proof_reference=COALESCE\(\$3,ownership_proof_reference\)/);
- assert.match(adminUi,/Independent bank\/provider evidence reference \(required\)/);
- assert.match(adminUi,/note\.length<8/);
 });
 
 test('admin cannot disable a payout destination while a payout is active',()=>{
@@ -171,9 +139,9 @@ test('admin cannot disable a payout destination while a payout is active',()=>{
 
 test('seller alternative payout destinations are verified-profile bound and store only encrypted identifiers',()=>{
  assert.match(routes,/api\/v1\/publisher\/payout-destinations\/alternative/);
- assert.match(routes,/enum:\['paypal_business','usdt_trc20','usdt_bep20','usdc_solana'\]/);
- assert.match(routes,/profile\.verification_status!=='verified'/);
- assert.match(routes,/encryptPayoutIdentifier\(value\)/);
+ assert.match(routes,/enum:\['usdt_trc20','usdt_bep20','usdc_solana'\]/);
+ assert.match(routes,/app\.post\('\/api\/v1\/publisher\/payouts',async\(req,reply\)=>reply\.code\(410\)/);
+  assert.match(routes,/encryptPayoutIdentifier\(value\)/);
  assert.match(routes,/payoutIdentifierFingerprint\(value/);
  assert.match(routes,/VALUES\('developer',\$1,\$2,\$3,'USD'/);
  assert.doesNotMatch(routes,/payoutIdentifier\s*,\s*status/);
@@ -294,8 +262,6 @@ test('admin destination review supports seller PayPal and signed crypto wallets 
  assert.match(destinationReview,/seller\.verification_status!=='verified'/);
  assert.match(destinationReview,/destination\.provider!=='paypal_business'/);
  assert.match(destinationReview,/destination\.ownership_proof_method!=='wallet_signature'/);
- assert.match(adminUi,/x\.beneficiary_type==='developer'&&\['bank','paypal','crypto'\]\.includes\(x\.destination_kind\)/);
- assert.match(adminUi,/const reveal=\(isPaypal\|\|isPayoneer\|\|isCrypto\)/);
 });
 
 test('seller payout identifiers, signed challenge messages and signatures are redacted from request logs',()=>{

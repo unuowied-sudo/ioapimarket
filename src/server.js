@@ -13,7 +13,7 @@ import path from 'node:path';
 import { pool, initDatabase } from './db.js';
 import { McpRuntime } from './mcp/runtime.js';
 import { encryptMcpCredential, decryptMcpCredential } from './mcp/credentials.js';
-import { validateRemoteEndpoint, validateSecretEnvName } from './mcp/policy.js';
+import { validateRemoteEndpoint, validateSecretEnvName, sellerHostPolicy } from './mcp/policy.js';
 import { hashPassword, verifyPassword, hashToken, createSessionToken } from './auth.js';
 import { bootstrapOwner } from './owner-bootstrap.js';
 import { parseCookies, trustedRequestOrigin } from './http/cookies.js';
@@ -25,7 +25,7 @@ import { scoreCommunityFit, validateResearchUrl } from './marketing/research.js'
 import { calculatePerformance, validateMetricInput } from './analytics/performance.js';
 import { verifyBridgeSignature, validateTelegramBridgeEvent, payloadHash } from './integrations/telegram-bridge.js';
 import { validateClaimRequest, validatePublishResult, deriveClaimToken } from './integrations/telegram-dispatch.js';
-import { openApiTools, callOpenApiTool, validateBuyerToolArgs } from './marketplace/buyer-mcp.js';
+import { openApiTools, callOpenApiTool, validateBuyerToolArgs, classifyUpstreamOutcome, validateUpstreamAuthInput } from './marketplace/buyer-mcp.js';
 import { modernizeOpenApi, diffSpecs } from './marketplace/api-modernizer.js';
 import { importApisGuruCatalog, importOpenApiCatalog, importOpenApiSpecUrl, fetchCatalogOpenApiSpec } from './marketplace/api-catalog-import.js';
 import { encryptBankAccount, decryptBankAccount, bankAccountFingerprint, encryptPayoutIdentifier, decryptPayoutIdentifier, payoutIdentifierFingerprint, ensureBillingAccount, postBalancedTransaction, getBillingBalance, buildUsageLedgerPostings, buildOwnerRevenueAllocationPostings, calculatePayoutRequestAvailability, lockBillingAccounts, providerClearingOwnerRef } from './marketplace/billing.js';
@@ -52,7 +52,7 @@ const app = Fastify({
   redact: {
    paths: ['req.headers.authorization','req.headers.cookie','req.headers.x-callback-token',
     'req.headers.x-platform-signature','req.body.password','req.body.token','req.body.apiKey','req.body.payoutIdentifier','req.body.signature','req.body.message',
-    'req.body.secret','req.body.bearerToken','req.body.webhookSecret'],
+    'req.body.secret','req.body.bearerToken','req.body.webhookSecret','req.body.upstreamSecret'],
    censor: '[REDACTED]'
   }
  },
@@ -223,8 +223,8 @@ async function getBuyerApiKey(req) {
  return key||null;
 }
 async function getBuyerEntitledListings(customerId) {
- const sql="SELECT l.id,l.slug,l.name,l.developer_id,l.description,l.base_url,l.openapi_document,l.upstream_auth_ref,l.timeout_ms,l.rate_limit_per_minute,l.seller_mcp_server_id,e.id AS entitlement_id,e.call_limit,e.calls_used,e.included_calls,e.max_calls,e.overage_enabled,e.overage_price_minor,e.per_call_price_minor,e.charge_model,e.currency,e.expires_at "+
- "FROM api_listings l JOIN LATERAL (SELECT e.id,e.order_item_id,e.call_limit,e.calls_used,CASE WHEN e.charge_model IS NULL THEN e.call_limit ELSE e.included_calls END AS included_calls,CASE WHEN e.charge_model IS NULL THEN e.call_limit ELSE e.max_calls END AS max_calls,e.overage_enabled,e.overage_price_minor,e.per_call_price_minor,COALESCE(e.charge_model,'per_skill') AS charge_model,COALESCE(e.currency,o.currency) AS currency,e.status,e.granted_at FROM api_purchase_entitlements e "+
+ const sql="SELECT l.id,l.slug,l.name,l.developer_id,l.description,l.base_url,l.openapi_document,l.upstream_auth_ref,l.upstream_auth_type,l.upstream_auth_name,l.upstream_credential_ciphertext,l.upstream_credential_nonce,l.upstream_credential_tag,l.upstream_credential_version,l.timeout_ms,l.rate_limit_per_minute,l.seller_mcp_server_id,e.id AS entitlement_id,e.call_limit,e.calls_used,e.included_calls,e.max_calls,e.overage_enabled,e.overage_price_minor,e.per_call_price_minor,e.charge_model,e.currency,e.expires_at "+
+ "FROM api_listings l JOIN LATERAL (SELECT e.id,e.order_item_id,e.call_limit,e.calls_used,CASE WHEN e.charge_model IS NULL THEN e.call_limit ELSE e.included_calls END AS included_calls,CASE WHEN e.charge_model IS NULL THEN e.call_limit ELSE e.max_calls END AS max_calls,e.overage_enabled,e.overage_price_minor,e.per_call_price_minor,COALESCE(e.charge_model,'per_skill') AS charge_model,COALESCE(e.currency,o.currency) AS currency,e.status,e.granted_at,e.expires_at FROM api_purchase_entitlements e "+
  "JOIN marketplace_order_items oi ON oi.id=e.order_item_id JOIN marketplace_orders o ON o.id=oi.order_id "+
  "WHERE e.customer_id=$1 AND e.listing_id=l.id AND e.status='active' AND o.status='paid' AND (e.expires_at IS NULL OR e.expires_at>now()) ORDER BY e.granted_at DESC LIMIT 1) e ON true "+
  "JOIN developer_profiles d ON d.id=l.developer_id WHERE l.status='approved' AND d.verification_status='verified' ORDER BY l.name";
@@ -334,7 +334,7 @@ app.post('/api/v1/customers/orders',{schema:{body:{type:'object',additionalPrope
   let entitlement=(await client.query("INSERT INTO api_purchase_entitlements(customer_id,listing_id,order_item_id) VALUES($1,$2,$3) RETURNING id,call_limit,calls_used,granted_at,expires_at",[customer.id,listing.id,item.id])).rows[0];
   if(pricing.plan_id){
    const expiresAt=subscriptionExpiry(new Date(),pricing.billing_interval);
-   entitlement=(await client.query("UPDATE api_purchase_entitlements SET plan_id=$1,plan_tier=$2,charge_model=$3,included_calls=$4,max_calls=$5,call_limit=COALESCE($5,$4),overage_enabled=$6,overage_price_minor=$7,per_call_price_minor=$8,currency=$9,billing_interval=$10,expires_at=$11,subscription_renews_at=$11 WHERE id=$12 RETURNING id,call_limit,calls_used,granted_at,expires_at,plan_id,plan_tier,charge_model,included_calls,max_calls,overage_enabled,overage_price_minor,per_call_price_minor,currency,billing_interval,subscription_renews_at",[pricing.plan_id,pricing.plan_tier,pricing.charge_model,Number(pricing.included_calls||0),pricing.max_calls,Boolean(pricing.overage_enabled),String(pricing.overage_price_minor||0),String(pricing.price_per_call_minor||0),pricing.currency,pricing.billing_interval,expiresAt,entitlement.id])).rows[0];
+   entitlement=(await client.query("UPDATE api_purchase_entitlements SET plan_id=$1,plan_tier=$2,charge_model=$3,included_calls=$4::bigint,max_calls=$5::bigint,call_limit=COALESCE($5::bigint,$4::bigint),overage_enabled=$6,overage_price_minor=$7::bigint,per_call_price_minor=$8::bigint,currency=$9,billing_interval=$10,expires_at=$11::timestamptz,subscription_renews_at=$11::timestamptz WHERE id=$12 RETURNING id,call_limit,calls_used,granted_at,expires_at,plan_id,plan_tier,charge_model,included_calls,max_calls,overage_enabled,overage_price_minor,per_call_price_minor,currency,billing_interval,subscription_renews_at",[pricing.plan_id,pricing.plan_tier,pricing.charge_model,Number(pricing.included_calls||0),pricing.max_calls,Boolean(pricing.overage_enabled),String(pricing.overage_price_minor||0),String(pricing.price_per_call_minor||0),pricing.currency,pricing.billing_interval,expiresAt,entitlement.id])).rows[0];
   }else if(pricing.model==='subscription'){
    const expiresAt=subscriptionExpiry(new Date(),pricing.billing_interval);
    const updated=(await client.query("UPDATE api_purchase_entitlements SET expires_at=$1 WHERE id=$2 RETURNING id,call_limit,calls_used,granted_at,expires_at",[expiresAt,entitlement.id])).rows[0];Object.assign(entitlement,updated);
@@ -584,21 +584,16 @@ app.post('/mcp/v1',async(req,reply)=>{
   const started=Date.now();let outcome='success',result,unknownReason='';
   try {
    result=tool.remoteConnectionId?await runtime.callTool(tool.remoteConnectionId,tool.remoteToolName,args,{timeoutMs:tool.listing?.timeout_ms}):await callOpenApiTool(tool.listing,tool,args,{observe:event=>app.log.info(event,'OpenAPI upstream call')});
-   // A remote tool's isError response does not prove that no side effect occurred.
-   // Keep the charge unresolved until an operator reconciles the upstream outcome.
-   if(result?.isError){
-    // HTTP/API error responses can follow a committed upstream side effect (for
-    // example, a gateway timeout after the provider completed a POST). Never
-    // auto-refund solely because an outbound provider returned a non-2xx result.
-    outcome='unknown';
-    unknownReason='Upstream API or MCP tool reported an error; side effects cannot be confirmed and require reconciliation.';
-   }
+   // Refund automatically only when the upstream provably did nothing (4xx, failed read-only
+   // call). Anything that may have committed a side effect stays 'unknown' for owner review.
+   outcome=classifyUpstreamOutcome({result,method:tool.method,remote:Boolean(tool.remoteConnectionId)});
+   if(outcome==='unknown')unknownReason='Upstream API or MCP tool reported an error; side effects cannot be confirmed and require reconciliation.';
   } catch(error) {
-   // Transport failures and timeouts are ambiguous for both remote MCP and
-   // OpenAPI calls: the upstream may have committed before the response was lost.
-   outcome='unknown';
+   outcome=classifyUpstreamOutcome({error});
    const timeout=['REQUEST_TIMEOUT','RequestTimeout','UND_ERR_CONNECT_TIMEOUT','UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT','TimeoutError'].includes(String(error?.code||error?.name||''));
-   unknownReason=timeout
+   unknownReason=outcome==='failure'
+    ?'The upstream API could not be reached, so the call was not executed. Your charge and quota have been restored.'
+    :timeout
     ?'Upstream call timed out; outcome requires reconciliation.'
     :'Upstream request failed without a trustworthy execution result; side effects cannot be confirmed.';
    result={isError:true,content:[{type:'text',text:unknownReason+' '+String(error.message||'unknown error').slice(0,300)}]};
@@ -704,12 +699,12 @@ app.post('/api/v1/admin/api-library/claims/:id/review',{schema:{body:{type:'obje
   await client.query('COMMIT');return {id:claim.id,status:decision};
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
-app.post('/api/v1/publisher/api-library/:id/import',{schema:{body:{type:'object',additionalProperties:false,required:['slug','baseUrl','healthCheckUrl','upstreamAuthRef','privacyDeclaration'],properties:{slug:{type:'string',pattern:'^[a-z0-9]+(-[a-z0-9]+)*$',maxLength:100},baseUrl:{type:'string',format:'uri',maxLength:2048},healthCheckUrl:{type:'string',format:'uri',maxLength:2048},upstreamAuthRef:{type:'string',pattern:'^MCP_SECRET_[A-Z0-9_]{1,64}$'},privacyDeclaration:{type:'object'},rateLimitPerMinute:{type:'integer',minimum:1,maximum:100000},timeoutMs:{type:'integer',minimum:1000,maximum:120000}}}}},async(req,reply)=>{
+app.post('/api/v1/publisher/api-library/:id/import',{schema:{body:{type:'object',additionalProperties:false,required:['slug','baseUrl','healthCheckUrl','privacyDeclaration'],properties:{slug:{type:'string',pattern:'^[a-z0-9]+(-[a-z0-9]+)*$',maxLength:100},baseUrl:{type:'string',format:'uri',maxLength:2048},healthCheckUrl:{type:'string',format:'uri',maxLength:2048},upstreamAuthRef:{type:'string',pattern:'^MCP_SECRET_[A-Z0-9_]{1,64}$'},privacyDeclaration:{type:'object'},rateLimitPerMinute:{type:'integer',minimum:1,maximum:100000},timeoutMs:{type:'integer',minimum:1000,maximum:120000}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  const profile=(await pool.query("SELECT id,verification_status FROM developer_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
  if(!profile||profile.verification_status!=='verified')return reply.code(403).send({error:'A verified Seller profile is required'});
  if(!validateSecretEnvName(req.body.upstreamAuthRef))return reply.code(400).send({error:'Invalid upstream secret reference'});
- const base=validateRemoteEndpoint(req.body.baseUrl,process.env.MARKETPLACE_UPSTREAM_ALLOWED_HOSTS||''),health=validateRemoteEndpoint(req.body.healthCheckUrl,process.env.MARKETPLACE_UPSTREAM_ALLOWED_HOSTS||'');
+ const base=validateRemoteEndpoint(req.body.baseUrl,sellerHostPolicy(process.env.MARKETPLACE_UPSTREAM_ALLOWED_HOSTS)),health=validateRemoteEndpoint(req.body.healthCheckUrl,sellerHostPolicy(process.env.MARKETPLACE_UPSTREAM_ALLOWED_HOSTS));
  if(!base.ok||!health.ok)return reply.code(400).send({error:base.error||health.error});
  if(base.url.origin!==health.url.origin)return reply.code(400).send({error:'Health check must use the same upstream origin'});
  const candidate=(await pool.query("SELECT e.* FROM marketplace_api_catalog_entries e WHERE e.id=$1 AND e.status='claimed' AND EXISTS(SELECT 1 FROM marketplace_api_catalog_claims c WHERE c.catalog_entry_id=e.id AND c.developer_id=$2 AND c.status='approved')",[req.params.id,profile.id])).rows[0];
@@ -726,7 +721,7 @@ app.post('/api/v1/publisher/api-library/:id/import',{schema:{body:{type:'object'
   const importedName=String(entry.name||'Imported API').trim().slice(0,160)||'Imported API';
   const rawDescription=String(entry.description||'').trim();
   const importedDescription=(rawDescription.length>=20?rawDescription:'Imported API definition. Seller must complete documentation, verify rights, and configure pricing before review.').slice(0,4000);
-  const listing=(await client.query("INSERT INTO api_listings(developer_id,slug,name,category,description,use_cases,base_url,health_check_url,openapi_document,upstream_auth_ref,rate_limit_per_minute,timeout_ms,privacy_declaration) VALUES($1,$2,$3,$4,$5,'[]'::jsonb,$6,$7,$8::jsonb,$9,$10,$11,$12::jsonb) RETURNING id,slug,name,status,created_at",[profile.id,req.body.slug,importedName,entry.category,importedDescription,base.url.toString(),health.url.toString(),JSON.stringify(modern.transformedSpec),req.body.upstreamAuthRef,req.body.rateLimitPerMinute||60,req.body.timeoutMs||30000,JSON.stringify(req.body.privacyDeclaration)])).rows[0];
+  const listing=(await client.query("INSERT INTO api_listings(developer_id,slug,name,category,description,use_cases,base_url,health_check_url,openapi_document,upstream_auth_ref,upstream_auth_type,rate_limit_per_minute,timeout_ms,privacy_declaration) VALUES($1,$2,$3,$4,$5,'[]'::jsonb,$6,$7,$8::jsonb,$9,CASE WHEN $9::text IS NULL THEN 'none' ELSE 'env_ref' END,$10,$11,$12::jsonb) RETURNING id,slug,name,status,created_at",[profile.id,req.body.slug,importedName,entry.category,importedDescription,base.url.toString(),health.url.toString(),JSON.stringify(modern.transformedSpec),req.body.upstreamAuthRef||null,req.body.rateLimitPerMinute||60,req.body.timeoutMs||30000,JSON.stringify(req.body.privacyDeclaration)])).rows[0];
   await client.query("INSERT INTO marketplace_api_modernizations(listing_id,catalog_entry_id,transform_version,source_format,source_sha256,transformed_sha256,source_spec,transformed_spec,changes,review_items,limitations,metrics,provenance,sdk_metadata,quality_score,security_score,efficiency_score,review_required,review_status) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9::jsonb,$10::jsonb,$11::jsonb,$12::jsonb,$13::jsonb,$14::jsonb,$15,$16,$17,$18,$19)",[listing.id,entry.id,modern.transformVersion,modern.sourceFormat,modern.sourceSha256,modern.transformedSha256,JSON.stringify(spec),JSON.stringify(modern.transformedSpec),JSON.stringify(modern.changes),JSON.stringify(modern.reviewItems),JSON.stringify(modern.limitations),JSON.stringify(modern.metrics),JSON.stringify(modern.provenance),JSON.stringify(modern.sdk),modern.scores.quality,modern.scores.security,modern.scores.efficiency,modern.reviewRequired,modern.reviewRequired?'pending':'not_required']);
   await client.query("UPDATE marketplace_api_catalog_entries SET status='imported',linked_listing_id=$2,updated_at=now() WHERE id=$1",[entry.id,listing.id]);
   await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'marketplace.api_catalog_listing_imported','api_listing',$2,$3::jsonb)",[req.user.id,listing.id,JSON.stringify({catalogEntryId:entry.id,sourceId:entry.source_id})]);
@@ -739,11 +734,11 @@ app.get('/api/v1/publisher/overview',async(req,reply)=>{
  const profile=(await pool.query("SELECT id,legal_name,display_name,technical_email,support_url,documentation_url,verification_status,created_at FROM developer_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0]||null;
  if(!profile)return {profile:null,listings:[],mcpServers:[],summary:{totalListings:0,pendingListings:0,approvedListings:0,mcpServers:0}};
  const [listings,servers]=await Promise.all([
-  pool.query("SELECT l.id,l.slug,l.name,l.category,l.status,l.created_at,l.published_at,COALESCE((SELECT json_agg(json_build_object('id',p.id,'tier',p.tier,'charge_model',p.charge_model,'currency',p.currency,'billing_interval',p.billing_interval,'price_minor',p.price_minor,'included_calls',p.included_calls,'max_calls',p.max_calls,'per_call_price_minor',p.per_call_price_minor,'overage_enabled',p.overage_enabled,'overage_price_minor',p.overage_price_minor) ORDER BY CASE p.tier WHEN 'basic' THEN 1 WHEN 'plus' THEN 2 ELSE 3 END,p.billing_interval) FROM api_listing_plans p WHERE p.listing_id=l.id AND p.is_active=true),'[]'::json) AS plans FROM api_listings l WHERE l.developer_id=$1 ORDER BY l.created_at DESC LIMIT 100",[profile.id]),
+  pool.query("SELECT l.id,l.slug,l.name,l.category,l.status,l.upstream_auth_type,l.seller_mcp_server_id,l.created_at,l.published_at,COALESCE((SELECT json_agg(json_build_object('id',p.id,'tier',p.tier,'charge_model',p.charge_model,'currency',p.currency,'billing_interval',p.billing_interval,'price_minor',p.price_minor,'included_calls',p.included_calls,'max_calls',p.max_calls,'per_call_price_minor',p.per_call_price_minor,'overage_enabled',p.overage_enabled,'overage_price_minor',p.overage_price_minor) ORDER BY CASE p.tier WHEN 'basic' THEN 1 WHEN 'plus' THEN 2 ELSE 3 END,p.billing_interval) FROM api_listing_plans p WHERE p.listing_id=l.id AND p.is_active=true),'[]'::json) AS plans FROM api_listings l WHERE l.developer_id=$1 ORDER BY l.created_at DESC LIMIT 100",[profile.id]),
   pool.query("SELECT id,name,endpoint,status,discovered_tools,last_connected_at,last_error_code,created_at FROM seller_mcp_servers WHERE developer_id=$1 ORDER BY created_at DESC LIMIT 100",[profile.id])
  ]);
  const items=listings.rows;
- return {profile,listings:items,mcpServers:servers.rows,summary:{totalListings:items.length,pendingListings:items.filter(x=>x.status==='pending_review').length,approvedListings:items.filter(x=>x.status==='approved').length,mcpServers:servers.rowCount}};
+ return {profile,listings:items,mcpServers:servers.rows,summary:{totalListings:items.length,pendingListings:items.filter(x=>['submitted','reviewing'].includes(x.status)).length,approvedListings:items.filter(x=>x.status==='approved').length,mcpServers:servers.rowCount}};
 });
 app.post('/api/v1/publisher/profile',{schema:{body:{type:'object',additionalProperties:false,required:['legalName','displayName','technicalEmail'],properties:{legalName:{type:'string',minLength:2,maxLength:200},displayName:{type:'string',minLength:2,maxLength:120},technicalEmail:{type:'string',format:'email',maxLength:254},supportUrl:{type:'string',format:'uri',maxLength:2048},documentationUrl:{type:'string',format:'uri',maxLength:2048}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
@@ -751,17 +746,24 @@ app.post('/api/v1/publisher/profile',{schema:{body:{type:'object',additionalProp
  return reply.code(201).send(rows[0]);
 });
 
-app.post('/api/v1/publisher/apis',{schema:{body:{type:'object',additionalProperties:false,required:['slug','name','category','description','baseUrl','healthCheckUrl','openApiDocument','upstreamAuthRef','rateLimitPerMinute','timeoutMs','privacyDeclaration'],properties:{
+app.post('/api/v1/publisher/apis',{schema:{body:{type:'object',additionalProperties:false,required:['slug','name','category','description','baseUrl','healthCheckUrl','openApiDocument','rateLimitPerMinute','timeoutMs','privacyDeclaration'],properties:{upstreamAuthType:{type:'string',enum:['none','bearer','header','query']},upstreamAuthName:{type:'string',maxLength:64},upstreamSecret:{type:'string',minLength:1,maxLength:4096},
 slug:{type:'string',pattern:'^[a-z0-9]+(-[a-z0-9]+)*$',maxLength:100},name:{type:'string',minLength:2,maxLength:160},category:{type:'string',minLength:2,maxLength:80},description:{type:'string',minLength:20,maxLength:4000},baseUrl:{type:'string',format:'uri',maxLength:2048},healthCheckUrl:{type:'string',format:'uri',maxLength:2048},openApiDocument:{type:'object'},upstreamAuthRef:{type:'string',pattern:'^MCP_SECRET_[A-Z0-9_]{1,64}$'},rateLimitPerMinute:{type:'integer',minimum:1,maximum:100000},timeoutMs:{type:'integer',minimum:1000,maximum:120000},privacyDeclaration:{type:'object'},sellerMcpServerId:{type:'string',format:'uuid'},useCases:{type:'array',maxItems:20,items:{type:'string',maxLength:300}}
 }}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  const profile=(await pool.query("SELECT id FROM developer_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
  if(!profile)return reply.code(409).send({error:'Create a seller profile first'});
- const base=validateRemoteEndpoint(req.body.baseUrl,process.env.MARKETPLACE_UPSTREAM_ALLOWED_HOSTS||'');
- const health=validateRemoteEndpoint(req.body.healthCheckUrl,process.env.MARKETPLACE_UPSTREAM_ALLOWED_HOSTS||'');
+ const base=validateRemoteEndpoint(req.body.baseUrl,sellerHostPolicy(process.env.MARKETPLACE_UPSTREAM_ALLOWED_HOSTS));
+ const health=validateRemoteEndpoint(req.body.healthCheckUrl,sellerHostPolicy(process.env.MARKETPLACE_UPSTREAM_ALLOWED_HOSTS));
  if(!base.ok||!health.ok)return reply.code(400).send({error:base.error||health.error});
  if(base.url.origin!==health.url.origin)return reply.code(400).send({error:'Health check must use the same upstream origin'});
- if(!validateSecretEnvName(req.body.upstreamAuthRef))return reply.code(400).send({error:'Invalid upstream secret reference'});
+ let auth;
+ if(req.body.upstreamAuthRef&&!req.body.upstreamAuthType){
+  if(!validateSecretEnvName(req.body.upstreamAuthRef))return reply.code(400).send({error:'Invalid upstream secret reference'});
+  auth={type:'env_ref',name:null,ref:req.body.upstreamAuthRef,enc:null};
+ }else{
+  auth=sellerUpstreamAuth(req.body);
+  if(auth.error)return reply.code(auth.status||400).send({error:auth.error});
+ }
  if(!req.body.openApiDocument.openapi&&!String(req.body.openApiDocument.swagger||'').startsWith('2.'))return reply.code(400).send({error:'OpenAPI 3.x or Swagger 2.x document is required'});
  let serverId=null;
  if(req.body.sellerMcpServerId){
@@ -769,12 +771,30 @@ slug:{type:'string',pattern:'^[a-z0-9]+(-[a-z0-9]+)*$',maxLength:100},name:{type
   if(!server)return reply.code(400).send({error:'Seller MCP server does not belong to this developer'});
   serverId=server.id;
  }
- const {rows}=await pool.query("INSERT INTO api_listings(developer_id,slug,name,category,description,use_cases,base_url,health_check_url,openapi_document,upstream_auth_ref,rate_limit_per_minute,timeout_ms,privacy_declaration,seller_mcp_server_id) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9::jsonb,$10,$11,$12,$13::jsonb,$14) RETURNING id,slug,name,status,created_at",
- [profile.id,req.body.slug,req.body.name.trim(),req.body.category,req.body.description.trim(),JSON.stringify(req.body.useCases||[]),req.body.baseUrl,req.body.healthCheckUrl,JSON.stringify(req.body.openApiDocument),req.body.upstreamAuthRef,req.body.rateLimitPerMinute,req.body.timeoutMs,JSON.stringify(req.body.privacyDeclaration),serverId]);
+ const {rows}=await pool.query("INSERT INTO api_listings(developer_id,slug,name,category,description,use_cases,base_url,health_check_url,openapi_document,upstream_auth_ref,rate_limit_per_minute,timeout_ms,privacy_declaration,seller_mcp_server_id,upstream_auth_type,upstream_auth_name,upstream_credential_ciphertext,upstream_credential_nonce,upstream_credential_tag,upstream_credential_version) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9::jsonb,$10,$11,$12,$13::jsonb,$14,$15,$16,$17,$18,$19,$20) RETURNING id,slug,name,status,upstream_auth_type,created_at",
+ [profile.id,req.body.slug,req.body.name.trim(),req.body.category,req.body.description.trim(),JSON.stringify(req.body.useCases||[]),req.body.baseUrl,req.body.healthCheckUrl,JSON.stringify(req.body.openApiDocument),auth.ref,req.body.rateLimitPerMinute,req.body.timeoutMs,JSON.stringify(req.body.privacyDeclaration),serverId,auth.type,auth.name,auth.enc?.ciphertext||null,auth.enc?.nonce||null,auth.enc?.tag||null,auth.enc?.version||null]);
  return reply.code(201).send(rows[0]);
 });
 
-app.post('/api/v1/publisher/apis/:id/plans',{schema:{body:{type:'object',additionalProperties:false,required:['plans'],properties:{plans:{type:'array',minItems:6,maxItems:6,items:{type:'object',additionalProperties:false,required:['tier','chargeModel','currency','billingInterval','priceMinor','includedCalls','maxCalls','perCallPriceMinor','overageEnabled','overagePriceMinor'],properties:{tier:{type:'string',enum:['basic','plus','pro']},chargeModel:{type:'string',enum:['per_skill','per_call']},currency:{type:'string',enum:['IDR','USD']},billingInterval:{type:'string',enum:['month','year']},priceMinor:{type:'integer',minimum:0,maximum:100000000000},includedCalls:{type:'integer',minimum:0,maximum:1000000000},maxCalls:{anyOf:[{type:'integer',minimum:1,maximum:1000000000},{type:'null'}]},perCallPriceMinor:{type:'integer',minimum:0,maximum:100000000000},overageEnabled:{type:'boolean'},overagePriceMinor:{type:'integer',minimum:0,maximum:100000000000}}}}}}}},async(req,reply)=>{
+// Sellers enter their own upstream API credential. It is encrypted at rest and only decrypted for a paid Buyer call.
+function sellerUpstreamAuth(body){
+ const type=body.upstreamAuthType||'none',name=type==='header'||type==='query'?String(body.upstreamAuthName||'').trim():null,secret=body.upstreamSecret||null;
+ const error=validateUpstreamAuthInput({type,name,secret});
+ if(error)return {error};
+ if(type==='none')return {type,name:null,ref:null,enc:null};
+ try{return {type,name,ref:null,enc:encryptMcpCredential(secret)};}
+ catch{return {status:503,error:'Secure credential storage is not configured on this environment (MCP_CREDENTIALS_ENCRYPTION_KEY)'};}
+}
+app.post('/api/v1/publisher/apis/:id/credential',{config:{rateLimit:{max:20,timeWindow:'15 minutes'}},schema:{params:{type:'object',properties:{id:{type:'string',format:'uuid'}}},body:{type:'object',additionalProperties:false,required:['upstreamAuthType'],properties:{upstreamAuthType:{type:'string',enum:['none','bearer','header','query']},upstreamAuthName:{type:'string',maxLength:64},upstreamSecret:{type:'string',minLength:1,maxLength:4096}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const auth=sellerUpstreamAuth(req.body);
+ if(auth.error)return reply.code(auth.status||400).send({error:auth.error});
+ const {rows}=await pool.query("UPDATE api_listings l SET upstream_auth_type=$3,upstream_auth_name=$4,upstream_auth_ref=NULL,upstream_credential_ciphertext=$5,upstream_credential_nonce=$6,upstream_credential_tag=$7,upstream_credential_version=$8,updated_at=now() FROM developer_profiles d WHERE l.id=$1 AND d.id=l.developer_id AND d.owner_user_id=$2 AND l.seller_mcp_server_id IS NULL RETURNING l.id,l.upstream_auth_type",[req.params.id,req.user.id,auth.type,auth.name,auth.enc?.ciphertext||null,auth.enc?.nonce||null,auth.enc?.tag||null,auth.enc?.version||null]);
+ if(!rows[0])return reply.code(404).send({error:'API listing not found for this Seller'});
+ await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'marketplace.api_credential_updated','api_listing',$2,$3::jsonb)",[req.user.id,rows[0].id,JSON.stringify({authType:auth.type})]);
+ return {id:rows[0].id,upstreamAuthType:rows[0].upstream_auth_type,saved:true};
+});
+app.post('/api/v1/publisher/apis/:id/plans',{schema:{body:{type:'object',additionalProperties:false,required:['plans'],properties:{plans:{type:'array',minItems:6,maxItems:6,items:{type:'object',additionalProperties:false,required:['tier','chargeModel','currency','billingInterval','priceMinor','includedCalls','maxCalls','perCallPriceMinor','overageEnabled','overagePriceMinor'],properties:{tier:{type:'string',enum:['basic','plus','pro']},chargeModel:{type:'string',enum:['per_skill','per_call']},currency:{type:'string',enum:['USD']},billingInterval:{type:'string',enum:['month','year']},priceMinor:{type:'integer',minimum:0,maximum:100000000000},includedCalls:{type:'integer',minimum:0,maximum:1000000000},maxCalls:{anyOf:[{type:'integer',minimum:1,maximum:1000000000},{type:'null'}]},perCallPriceMinor:{type:'integer',minimum:0,maximum:100000000000},overageEnabled:{type:'boolean'},overagePriceMinor:{type:'integer',minimum:0,maximum:100000000000}}}}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  const profile=(await pool.query("SELECT id FROM developer_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
  if(!profile)return reply.code(409).send({error:'Create a seller profile first'});
@@ -805,7 +825,9 @@ app.post('/api/v1/publisher/apis/:id/plans',{schema:{body:{type:'object',additio
    const row=(await client.query("INSERT INTO api_listing_plans(listing_id,tier,charge_model,currency,billing_interval,price_minor,included_calls,max_calls,per_call_price_minor,overage_enabled,overage_price_minor,is_active) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,true) ON CONFLICT(listing_id,tier,billing_interval,charge_model) DO UPDATE SET currency=EXCLUDED.currency,price_minor=EXCLUDED.price_minor,included_calls=EXCLUDED.included_calls,max_calls=EXCLUDED.max_calls,per_call_price_minor=EXCLUDED.per_call_price_minor,overage_enabled=EXCLUDED.overage_enabled,overage_price_minor=EXCLUDED.overage_price_minor,is_active=true,updated_at=now() RETURNING id,tier,charge_model,currency,billing_interval,price_minor,included_calls,max_calls,per_call_price_minor,overage_enabled,overage_price_minor,is_active",[listing.id,p.tier,p.chargeModel,p.currency,p.billingInterval,p.priceMinor,p.includedCalls,p.maxCalls,p.perCallPriceMinor,p.overageEnabled,p.overagePriceMinor])).rows[0];
    saved.push(row);
   }
-  await client.query('COMMIT');return reply.code(200).send({items:saved});
+  // Saving packages submits a draft (or a listing sent back for changes) to the Owner review queue.
+  const submitted=(await client.query("UPDATE api_listings SET status='submitted',updated_at=now() WHERE id=$1 AND status IN ('draft','reviewing','rejected') RETURNING status",[listing.id])).rows[0];
+  await client.query('COMMIT');return reply.code(200).send({items:saved,listingStatus:submitted?.status||null});
  }catch(error){await client.query('ROLLBACK');req.log.error({err:error},'Seller plan configuration failed');return reply.code(500).send({error:'Could not save plan configuration'});}finally{client.release();}
 });
 app.post('/api/v1/publisher/mcp-servers/:id/listing',{schema:{body:{type:'object',additionalProperties:false,required:['slug','name','category','description','privacyDeclaration'],properties:{slug:{type:'string',pattern:'^[a-z0-9]+(-[a-z0-9]+)*$',maxLength:100},name:{type:'string',minLength:2,maxLength:160},category:{type:'string',minLength:2,maxLength:80},description:{type:'string',minLength:20,maxLength:4000},privacyDeclaration:{type:'object'},useCases:{type:'array',maxItems:20,items:{type:'string',maxLength:300}}}}}},async(req,reply)=>{
@@ -813,8 +835,8 @@ app.post('/api/v1/publisher/mcp-servers/:id/listing',{schema:{body:{type:'object
  const server=(await pool.query("SELECT s.id,s.endpoint,s.secret_ref,s.developer_id FROM seller_mcp_servers s JOIN developer_profiles d ON d.id=s.developer_id WHERE s.id=$1 AND d.owner_user_id=$2",[req.params.id,req.user.id])).rows[0];
  if(!server)return reply.code(404).send({error:'Seller MCP server not found'});
  const emptyOpenApi={openapi:'3.1.0',info:{title:req.body.name,version:'1.0.0'},paths:{}};
- const {rows}=await pool.query("INSERT INTO api_listings(developer_id,slug,name,category,description,use_cases,base_url,health_check_url,openapi_document,upstream_auth_ref,rate_limit_per_minute,timeout_ms,privacy_declaration,seller_mcp_server_id) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$7,$8::jsonb,$9,60,30000,$10::jsonb,$11) RETURNING id,slug,name,status,created_at",
- [server.developer_id,req.body.slug,req.body.name.trim(),req.body.category,req.body.description.trim(),JSON.stringify(req.body.useCases||[]),server.endpoint,JSON.stringify(emptyOpenApi),server.secret_ref||'MCP_SECRET_NOT_USED',JSON.stringify(req.body.privacyDeclaration),server.id]);
+ const {rows}=await pool.query("INSERT INTO api_listings(developer_id,slug,name,category,description,use_cases,base_url,health_check_url,openapi_document,upstream_auth_ref,rate_limit_per_minute,timeout_ms,privacy_declaration,seller_mcp_server_id,upstream_auth_type) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$7,$8::jsonb,$9,60,30000,$10::jsonb,$11,'none') RETURNING id,slug,name,status,created_at",
+ [server.developer_id,req.body.slug,req.body.name.trim(),req.body.category,req.body.description.trim(),JSON.stringify(req.body.useCases||[]),server.endpoint,JSON.stringify(emptyOpenApi),null,JSON.stringify(req.body.privacyDeclaration),server.id]);
  return reply.code(201).send(rows[0]);
 });
 app.get('/api/v1/admin/api-modernizations',async(req,reply)=>{
@@ -840,6 +862,12 @@ app.post('/api/v1/admin/api-modernizations/:id/review',{schema:{body:{type:'obje
  if(!rows[0])return reply.code(409).send({error:'Modernization not found or already reviewed'});
  await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'marketplace.api_modernization_reviewed','api_listing',$2,$3::jsonb)",[req.user.id,rows[0].listing_id,JSON.stringify({decision:req.body.decision,modernizationId:rows[0].id})]);
  return rows[0];
+});
+app.get('/api/v1/admin/apis',async(req,reply)=>{
+ if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin review required'});
+ const status=['submitted','reviewing','approved','rejected','suspended','draft'].includes(req.query?.status)?req.query.status:'submitted';
+ const {rows}=await pool.query("SELECT l.id,l.slug,l.name,l.category,l.description,l.base_url,l.status,l.created_at,l.updated_at,l.seller_mcp_server_id,s.status AS mcp_server_status,s.endpoint AS mcp_endpoint,d.display_name AS seller_name,d.verification_status AS seller_status,(SELECT count(*)::int FROM api_listing_plans p WHERE p.listing_id=l.id AND p.is_active=true) AS active_plans,EXISTS(SELECT 1 FROM marketplace_api_modernizations m WHERE m.listing_id=l.id AND m.review_status IN ('pending','rejected')) AS modernization_blocked FROM api_listings l JOIN developer_profiles d ON d.id=l.developer_id LEFT JOIN seller_mcp_servers s ON s.id=l.seller_mcp_server_id WHERE l.status=$1 ORDER BY l.updated_at ASC LIMIT 100",[status]);
+ return {items:rows};
 });
 app.post('/api/v1/admin/apis/:id/review',{schema:{body:{type:'object',additionalProperties:false,required:['decision','checklist'],properties:{decision:{type:'string',enum:['pass','conditional','fail']},checklist:{type:'object',additionalProperties:false,required:['ssrfEgress','tlsVerification','upstreamAuthentication','healthCheck'],properties:{ssrfEgress:{type:'boolean'},tlsVerification:{type:'boolean'},upstreamAuthentication:{type:'boolean'},healthCheck:{type:'boolean'}}},findings:{type:'array',maxItems:30,items:{type:'string',maxLength:500}},evidenceUrl:{type:'string',format:'uri',maxLength:2048}}}}},async(req,reply)=>{
  if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin review required'});
@@ -911,7 +939,7 @@ app.post('/api/v1/publisher/mcp-servers',{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  const profile=(await pool.query("SELECT id FROM developer_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
  if(!profile)return reply.code(409).send({error:'Create a seller profile first'});
- const endpoint=validateRemoteEndpoint(req.body.endpoint,process.env.MCP_ALLOWED_HOSTS||'');
+ const endpoint=validateRemoteEndpoint(req.body.endpoint,sellerHostPolicy(process.env.MCP_ALLOWED_HOSTS));
  if(!endpoint.ok)return reply.code(400).send({error:endpoint.error});
  const authType=req.body.authType||'none';
  if(!['none','bearer'].includes(authType))return reply.code(400).send({error:'Unsupported MCP authentication type'});
@@ -1802,19 +1830,8 @@ app.get('/api/v1/publisher/finance',async(req,reply)=>{
  const payouts=(await pool.query("SELECT id,amount_minor,currency,payout_asset,payout_network,status,provider_reference,payout_transaction_hash,requested_at,processed_at,failure_code,payout_provider FROM marketplace_payout_requests WHERE beneficiary_type='developer' AND beneficiary_id=$1 ORDER BY requested_at DESC LIMIT 50",[profile.id])).rows;
  return {profile,availableBalanceMinor:balance,currency:'IDR',balances,destinations,payouts};
 });
-app.post('/api/v1/publisher/payout-destinations',{schema:{body:{type:'object',additionalProperties:false,required:['bankCode','accountName','accountNumber'],properties:{bankCode:{type:'string',pattern:'^[A-Z0-9_-]{2,32}$'},accountName:{type:'string',minLength:2,maxLength:160},accountNumber:{type:'string',pattern:'^[0-9]{6,30}$'}}}}},async(req,reply)=>{
- if(!pool)return reply.code(503).send({error:'Database is required'});
- const profile=(await pool.query("SELECT id,legal_name,verification_status FROM developer_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
- if(!profile)return reply.code(409).send({error:'Create a developer profile first'});
- if(profile.verification_status!=='verified')return reply.code(409).send({error:'Seller identity must be verified before adding a payout destination'});
- if(profile.legal_name.trim().toLowerCase()!==req.body.accountName.trim().toLowerCase())return reply.code(400).send({error:'Bank account holder name must match verified seller legal name'});
- let encrypted;try{encrypted=encryptBankAccount(req.body.accountNumber);}catch(error){return reply.code(503).send({error:error.message});}
- const fingerprint=bankAccountFingerprint(req.body.accountNumber);
- const {rows}=await pool.query("INSERT INTO marketplace_payout_destinations(beneficiary_type,beneficiary_id,provider,bank_code,account_name,account_last4,account_number_ciphertext,account_fingerprint,status) VALUES('developer',$1,'bank_transfer',$2,$3,$4,$5,$6,'pending') ON CONFLICT DO NOTHING RETURNING id,bank_code,account_name,account_last4,status,created_at",[profile.id,req.body.bankCode,req.body.accountName.trim(),req.body.accountNumber.slice(-4),encrypted,fingerprint]);
- if(!rows[0])return reply.code(409).send({error:'Payout destination already exists or could not be registered'});
- return reply.code(201).send(rows[0]);
-});
-app.post('/api/v1/publisher/payout-destinations/alternative',{config:{rateLimit:{max:5,timeWindow:'15 minutes'}},schema:{body:{type:'object',additionalProperties:false,required:['provider','payoutIdentifier'],properties:{provider:{type:'string',enum:['paypal_business','usdt_trc20','usdt_bep20','usdc_solana']},payoutIdentifier:{type:'string',minLength:3,maxLength:254}}}}},async(req,reply)=>{
+app.post('/api/v1/publisher/payout-destinations',async(req,reply)=>reply.code(410).send({error:'Bank payouts are no longer offered. Connect a crypto payout wallet instead.'}));
+app.post('/api/v1/publisher/payout-destinations/alternative',{config:{rateLimit:{max:5,timeWindow:'15 minutes'}},schema:{body:{type:'object',additionalProperties:false,required:['provider','payoutIdentifier'],properties:{provider:{type:'string',enum:['usdt_trc20','usdt_bep20','usdc_solana']},payoutIdentifier:{type:'string',minLength:3,maxLength:254}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  const profile=(await pool.query("SELECT id,verification_status FROM developer_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
  if(!profile)return reply.code(409).send({error:'Create a seller profile first'});
@@ -1907,32 +1924,7 @@ if(req.body.feeDisclosureVersion!==PROVIDER_FEE_DISCLOSURE_VERSION)return reply.
   await client.query('COMMIT');return reply.code(201).send(inserted.rows[0]);
  }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Payout request key conflict; retry with the same Idempotency-Key'});throw error;}finally{client.release();}
 });
-app.post('/api/v1/publisher/payouts',{schema:{body:{type:'object',additionalProperties:false,required:['destinationId','amountIdr'],properties:{destinationId:{type:'string',format:'uuid'},amountIdr:{type:'integer',minimum:10000,maximum:1000000000}}}}},async(req,reply)=>{
- if(!pool)return reply.code(503).send({error:'Database is required'});
- const idempotencyKey=String(req.headers['idempotency-key']||'');
- if(!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(idempotencyKey))return reply.code(400).send({error:'A valid UUID Idempotency-Key header is required'});
- const client=await pool.connect();
- try{
-  await client.query('BEGIN');
-  const profile=(await client.query("SELECT id,verification_status FROM developer_profiles WHERE owner_user_id=$1 FOR UPDATE",[req.user.id])).rows[0];
-  if(!profile){await client.query('ROLLBACK');return reply.code(409).send({error:'Create a seller profile first'});}
-  const prior=(await client.query("SELECT id,beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,status,requested_at FROM marketplace_payout_requests WHERE idempotency_key=$1",[idempotencyKey])).rows[0];
-  if(prior){
-   if(prior.beneficiary_type!=='developer'||prior.beneficiary_id!==profile.id||prior.destination_id!==req.body.destinationId||Number(prior.amount_minor)!==req.body.amountIdr||prior.currency!=='IDR'){await client.query('ROLLBACK');return reply.code(409).send({error:'Idempotency-Key was already used for a different payout request'});}
-   await client.query('COMMIT');return reply.code(200).send({...prior,replayed:true});
-  }
-  if(profile.verification_status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Seller identity verification is not complete'});}
-  const destination=(await client.query("SELECT id FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='developer' AND beneficiary_id=$2 AND status='verified' FOR UPDATE",[req.body.destinationId,profile.id])).rows[0];
-  if(!destination){await client.query('ROLLBACK');return reply.code(400).send({error:'Verified seller bank destination required'});}
-  await client.query("SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))",['developer',profile.id]);
-  const balance=BigInt(await getBillingBalance(client,{type:'seller_payable',ownerRef:profile.id,currency:'IDR'}));
-  const pending=(await client.query("SELECT COALESCE(sum(amount_minor),0)::text AS amount FROM marketplace_payout_requests WHERE beneficiary_type='developer' AND beneficiary_id=$1 AND currency='IDR' AND status='requested'",[profile.id])).rows[0];
-  const pendingAmount=BigInt(pending?.amount||'0'),available=calculatePayoutRequestAvailability(balance,pendingAmount);
-  if(available<BigInt(req.body.amountIdr)){await client.query('ROLLBACK');return reply.code(409).send({error:'Insufficient unreserved seller earnings balance',availableMinor:available.toString(),pendingPayoutMinor:pendingAmount.toString()});}
-  const {rows}=await client.query("INSERT INTO marketplace_payout_requests(beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,payout_provider,idempotency_key) VALUES('developer',$1,$2,$3,'IDR',$5,$4) RETURNING id,beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,payout_provider,status,requested_at",[profile.id,destination.id,req.body.amountIdr,idempotencyKey,destination.provider]);
-  await client.query('COMMIT');return reply.code(201).send(rows[0]);
- }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Payout request key conflict; retry with the same Idempotency-Key'});throw error;}finally{client.release();}
-});
+app.post('/api/v1/publisher/payouts',async(req,reply)=>reply.code(410).send({error:'IDR bank payouts are no longer offered. Request a USD payout to your connected wallet instead.'}));
 app.post('/api/v1/admin/owner-profiles/:id/review',{schema:{body:{type:'object',additionalProperties:false,required:['decision'],properties:{decision:{type:'string',enum:['verified','rejected']},note:{type:'string',maxLength:500}}}}},async(req,reply)=>{
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
  const result=await pool.query("UPDATE marketplace_owner_profiles SET payout_kyc_status=$1,merchant_verification_status=$1,updated_at=now() WHERE owner_user_id=$2 RETURNING owner_user_id,payout_kyc_status,merchant_verification_status",[req.body.decision,req.params.id]);
@@ -2195,6 +2187,23 @@ app.post('/api/v1/admin/payouts/:id/review',{schema:{body:{type:'object',additio
   await client.query('COMMIT');return {id:payout.id,status:req.body.decision==='approve'?'approved':'cancelled'};
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
+// Verifies that the configured payout treasury sent exactly expectedUnits of the rail's token to the decrypted destination.
+async function verifyOutgoingCryptoPayoutTransfer({provider,recipientCiphertext,expectedUnits,transactionHash}){
+ const recipient=decryptPayoutIdentifier(recipientCiphertext);
+ if(provider==='usdt_bep20'){
+  if(!/^0x[0-9a-f]{40}$/i.test(process.env.BEP20_PAYOUT_TREASURY_ADDRESS||''))throw new Error('BEP20 payout treasury address is not configured');
+  return verifyBep20Payment(transactionHash,{rpcUrl:process.env.BEP20_RPC_URL||process.env.USDT_BEP20_RPC_URL,contractAddress:OFFICIAL_USDT_BEP20_CONTRACT,recipientAddress:recipient,senderAddress:process.env.BEP20_PAYOUT_TREASURY_ADDRESS,expectedUnits});
+ }
+ if(provider==='usdt_trc20'){
+  if(!process.env.TRON_PAYOUT_TREASURY_ADDRESS||!/^https:\/\//i.test(process.env.TRON_SOLIDITY_API_URL||''))throw new Error('TRON mainnet payout treasury and solidified API must be configured');
+  return verifyTrc20Payment(transactionHash,{apiUrl:process.env.TRON_SOLIDITY_API_URL,contractAddress:'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',recipientAddress:recipient,senderAddress:process.env.TRON_PAYOUT_TREASURY_ADDRESS,expectedUnits});
+ }
+ if(provider==='usdc_solana'){
+  if(!process.env.SOLANA_PAYOUT_TREASURY_OWNER||!SOLANA_ADDRESS_PATTERN.test(process.env.SOLANA_PAYOUT_TREASURY_OWNER))throw new Error('Solana mainnet payout treasury owner is not configured');
+  return verifySolanaPayment(transactionHash,{rpcUrl:process.env.SOLANA_RPC_URL||process.env.USDC_SOLANA_RPC_URL,mintAddress:OFFICIAL_USDC_SOLANA_MINT,recipientOwner:recipient,senderOwner:process.env.SOLANA_PAYOUT_TREASURY_OWNER,expectedUnits});
+ }
+ throw new Error('Unsupported crypto payout rail');
+}
 async function verifyOwnerCryptoPayoutOnChain(payoutId,transactionHash,adminId,allowReconciliationHold=false){
  const payout=(await pool.query("SELECT p.id,p.beneficiary_type,p.beneficiary_id,p.destination_id,p.amount_minor,p.currency,p.payout_asset,p.payout_network,p.payout_amount_units,p.status,p.reviewed_by,p.execution_claimed_by,p.reconciliation_hold_created_by,p.reconciliation_hold_previous_executor,p.reconciliation_resolved_by,p.payout_provider,d.provider,d.destination_kind,d.payout_currency,d.payout_asset AS destination_asset,d.payout_network AS destination_network,d.owner_account_type,d.payout_identifier_ciphertext,d.payout_identifier_fingerprint,d.status AS destination_status,d.ownership_proof_method,d.ownership_proof_verified_at,op.entity_type,op.payout_kyc_status,op.merchant_verification_status,dp.verification_status AS seller_verification_status FROM marketplace_payout_requests p JOIN marketplace_payout_destinations d ON d.id=p.destination_id LEFT JOIN marketplace_owner_profiles op ON p.beneficiary_type='owner' AND op.owner_user_id=p.beneficiary_id LEFT JOIN developer_profiles dp ON p.beneficiary_type='developer' AND dp.id=p.beneficiary_id WHERE p.id=$1",[payoutId])).rows[0];
  if(!payout)return {ok:false,status:404,error:'Payout request not found'};
@@ -2208,20 +2217,9 @@ async function verifyOwnerCryptoPayoutOnChain(payoutId,transactionHash,adminId,a
  const rails={usdt_trc20:{asset:'USDT',network:'TRC20',decimals:6},usdt_bep20:{asset:'USDT',network:'BEP20',decimals:18},usdc_solana:{asset:'USDC',network:'SOLANA',decimals:6}};
  const rail=rails[payout.provider];
  if(!rail||payout.payout_provider!==payout.provider||payout.payout_currency!=='USD'||payout.destination_asset!==rail.asset||payout.destination_network!==rail.network||payout.payout_asset!==rail.asset||payout.payout_network!==rail.network||payout.ownership_proof_method!=='wallet_signature'||!payout.ownership_proof_verified_at||!payout.payout_amount_units||String(payout.payout_amount_units)!==amountMinorToTokenUnits(Number(payout.amount_minor),rail.decimals))return {ok:false,status:409,error:'Crypto payout rail, token amount or wallet ownership proof is invalid'};
- let recipient,verification;const expectedUnits=String(payout.payout_amount_units);
- try{
-  recipient=decryptPayoutIdentifier(payout.payout_identifier_ciphertext);
-  if(payout.provider==='usdt_bep20'){
-   if(!/^0x[0-9a-f]{40}$/i.test(process.env.BEP20_PAYOUT_TREASURY_ADDRESS||''))throw new Error('BEP20 payout treasury address is not configured');
-   verification=await verifyBep20Payment(transactionHash,{rpcUrl:process.env.BEP20_RPC_URL||process.env.USDT_BEP20_RPC_URL,contractAddress:'0x55d398326f99059fF775485246999027B3197955',recipientAddress:recipient,senderAddress:process.env.BEP20_PAYOUT_TREASURY_ADDRESS,expectedUnits});
-  }else if(payout.provider==='usdt_trc20'){
-   if(!process.env.TRON_PAYOUT_TREASURY_ADDRESS||!/^https:\/\//i.test(process.env.TRON_SOLIDITY_API_URL||''))throw new Error('TRON mainnet payout treasury and solidified API must be configured');
-   verification=await verifyTrc20Payment(transactionHash,{apiUrl:process.env.TRON_SOLIDITY_API_URL,contractAddress:'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',recipientAddress:recipient,senderAddress:process.env.TRON_PAYOUT_TREASURY_ADDRESS,expectedUnits});
-  }else{
-   if(!process.env.SOLANA_PAYOUT_TREASURY_OWNER||!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(process.env.SOLANA_PAYOUT_TREASURY_OWNER))throw new Error('Solana mainnet payout treasury owner is not configured');
-   verification=await verifySolanaPayment(transactionHash,{rpcUrl:process.env.SOLANA_RPC_URL||process.env.USDC_SOLANA_RPC_URL,mintAddress:'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGkZwyTDt1v',recipientOwner:recipient,senderOwner:process.env.SOLANA_PAYOUT_TREASURY_OWNER,expectedUnits});
-  }
- }catch(error){return {ok:false,status:503,error:'Blockchain payout verification is unavailable; configure the correct mainnet RPC and treasury addresses'};}
+ let verification;const expectedUnits=String(payout.payout_amount_units);
+ try{verification=await verifyOutgoingCryptoPayoutTransfer({provider:payout.provider,recipientCiphertext:payout.payout_identifier_ciphertext,expectedUnits,transactionHash});}
+ catch(error){return {ok:false,status:503,error:'Blockchain payout verification is unavailable; configure the correct mainnet RPC and treasury addresses'};}
  if(!verification?.verified)return {ok:false,status:409,error:'Blockchain transaction does not prove the exact outgoing payout',reason:verification?.reason||'verification_failed'};
  return {ok:true,transactionHash,destinationId:payout.destination_id,destinationFingerprint:payout.payout_identifier_fingerprint,beneficiaryId:payout.beneficiary_id,beneficiaryType:payout.beneficiary_type,provider:payout.provider,amountMinor:String(payout.amount_minor),currency:payout.currency,payoutAsset:payout.payout_asset,payoutNetwork:payout.payout_network,payoutAmountUnits:String(payout.payout_amount_units)};
 }
@@ -2576,7 +2574,7 @@ app.post('/api/v1/admin/wallet-payment-holds/:id/release',{schema:{params:{type:
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
 app.get('/api/v1/admin/marketplace-refunds',async(req,reply)=>{
- if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
+ if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin review required'});
  const jobs=(await pool.query(
   "SELECT u.id AS usage_id,COALESCE(j.entitlement_id,u.entitlement_id) AS entitlement_id,j.amount_minor,j.currency, " +
   "CASE WHEN j.status='manual_review' THEN j.status ELSE 'manual_review' END AS status, " +
@@ -2591,7 +2589,7 @@ app.get('/api/v1/admin/marketplace-refunds',async(req,reply)=>{
  return {jobs};
 });
 app.post('/api/v1/admin/marketplace-refunds/:usageId/resolve',{schema:{body:{type:'object',additionalProperties:false,required:['decision','note'],properties:{decision:{type:'string',enum:['refund','no_refund','failure','success']},note:{type:'string',minLength:8,maxLength:500}}}}},async(req,reply)=>{
- if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
+ if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin review required'});
  const client=await pool.connect();
  try{
   await client.query('BEGIN');
@@ -2640,6 +2638,61 @@ app.post('/api/v1/admin/marketplace-refunds/:usageId/resolve',{schema:{body:{typ
   if(status==='pending')processDueMarketplaceRefunds(pool,req.log,{limit:1}).catch(error=>req.log.error({err:error,usageId:usage.id},'Admin-approved refund attempt failed'));
   return {usageId:usage.id,status,outcome,billable};
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+});
+// Owner console: pay Seller payout requests. The platform is run by one Owner, so the Owner
+// approves and settles Seller payouts in one step. Funds only move after the Owner's own
+// treasury transfer is verified on-chain to the Seller's signed wallet for the exact amount.
+const SELLER_CRYPTO_RAILS={usdt_trc20:{asset:'USDT',network:'TRC20',decimals:6},usdt_bep20:{asset:'USDT',network:'BEP20',decimals:18},usdc_solana:{asset:'USDC',network:'SOLANA',decimals:6}};
+app.get('/api/v1/owner/seller-payouts',async(req,reply)=>{
+ if(req.user?.role!=='owner')return reply.code(403).send({error:'Owner role required'});
+ const {rows}=await pool.query("SELECT p.id,p.amount_minor,p.currency,p.payout_provider,p.payout_asset,p.payout_network,p.payout_amount_units,p.status,p.requested_at,dp.display_name AS seller_name,dp.verification_status AS seller_status,d.provider,d.destination_kind,d.status AS destination_status,d.payout_identifier_ciphertext FROM marketplace_payout_requests p JOIN developer_profiles dp ON dp.id=p.beneficiary_id JOIN marketplace_payout_destinations d ON d.id=p.destination_id WHERE p.beneficiary_type='developer' AND p.status='requested' ORDER BY p.requested_at ASC LIMIT 100");
+ const items=rows.map(({payout_identifier_ciphertext,...row})=>{let address=null;try{address=row.destination_kind==='crypto'?decryptPayoutIdentifier(payout_identifier_ciphertext):null;}catch{}return {...row,destination_address:address,treasury_ready:cryptoPayoutRailConfigReady(row.provider)};});
+ if(items.length)await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.seller_payout_queue_viewed','payout_request',NULL,$2::jsonb)",[req.user.id,JSON.stringify({count:items.length})]);
+ return {items};
+});
+app.post('/api/v1/owner/seller-payouts/:id/pay',{schema:{params:{type:'object',properties:{id:{type:'string',format:'uuid'}}},body:{type:'object',additionalProperties:false,required:['transactionHash'],properties:{transactionHash:{type:'string',minLength:32,maxLength:120}}}}},async(req,reply)=>{
+ if(req.user?.role!=='owner')return reply.code(403).send({error:'Owner role required'});
+ const snapshot=(await pool.query("SELECT p.*,d.provider,d.destination_kind,d.payout_currency AS destination_currency,d.payout_asset AS destination_asset,d.payout_network AS destination_network,d.payout_identifier_ciphertext,d.payout_identifier_fingerprint,d.ownership_proof_method,d.ownership_proof_verified_at,d.status AS destination_status,dp.verification_status AS seller_status FROM marketplace_payout_requests p JOIN marketplace_payout_destinations d ON d.id=p.destination_id JOIN developer_profiles dp ON dp.id=p.beneficiary_id WHERE p.id=$1 AND p.beneficiary_type='developer'",[req.params.id])).rows[0];
+ if(!snapshot)return reply.code(404).send({error:'Seller payout request not found'});
+ if(snapshot.status!=='requested')return reply.code(409).send({error:'Only open payout requests can be paid'});
+ if(snapshot.seller_status!=='verified')return reply.code(409).send({error:'Verify the Seller before paying out'});
+ const rail=SELLER_CRYPTO_RAILS[snapshot.provider];
+ if(!rail||snapshot.destination_kind!=='crypto'||snapshot.destination_status!=='verified'||snapshot.payout_provider!==snapshot.provider||snapshot.currency!=='USD'||snapshot.destination_currency!=='USD'||snapshot.destination_asset!==rail.asset||snapshot.destination_network!==rail.network||snapshot.payout_asset!==rail.asset||snapshot.payout_network!==rail.network||snapshot.ownership_proof_method!=='wallet_signature'||!snapshot.ownership_proof_verified_at||String(snapshot.payout_amount_units)!==amountMinorToTokenUnits(Number(snapshot.amount_minor),rail.decimals))return reply.code(409).send({error:'Seller wallet, rail or token amount is no longer valid'});
+ if(!cryptoPayoutRailConfigReady(snapshot.provider))return reply.code(503).send({error:'Set the payout treasury address for this network first (BEP20_PAYOUT_TREASURY_ADDRESS, TRON_PAYOUT_TREASURY_ADDRESS or SOLANA_PAYOUT_TREASURY_OWNER)'});
+ const transactionHash=['usdt_bep20','usdt_trc20'].includes(snapshot.provider)?req.body.transactionHash.trim().toLowerCase():req.body.transactionHash.trim();
+ let verification;
+ try{verification=await verifyOutgoingCryptoPayoutTransfer({provider:snapshot.provider,recipientCiphertext:snapshot.payout_identifier_ciphertext,expectedUnits:String(snapshot.payout_amount_units),transactionHash});}
+ catch(error){req.log.warn({err:error},'Seller payout verification unavailable');return reply.code(503).send({error:'Blockchain verification is unavailable right now; try again shortly'});}
+ if(!verification?.verified){
+  if(['confirmations_pending','not_found','not_finalized_or_not_found','not_solidified_or_not_found'].includes(verification?.reason))return reply.code(202).send({status:'pending_chain_confirmation',reason:verification.reason});
+  return reply.code(409).send({error:'This transaction is not a transfer of the exact amount from your payout treasury to the Seller wallet',reason:verification?.reason||'verification_failed'});
+ }
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const payout=(await client.query("SELECT * FROM marketplace_payout_requests WHERE id=$1 FOR UPDATE",[snapshot.id])).rows[0];
+  if(!payout||payout.status!=='requested'||payout.destination_id!==snapshot.destination_id||String(payout.amount_minor)!==String(snapshot.amount_minor)||String(payout.payout_amount_units)!==String(snapshot.payout_amount_units)){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout request changed during verification; reload and retry'});}
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('developer'),hashtext($1))",[payout.beneficiary_id]);
+  const accountId=await ensureBillingAccount(client,{type:'seller_payable',ownerRef:payout.beneficiary_id,currency:payout.currency,normalBalance:'credit'});
+  const clearingId=await ensureBillingAccount(client,{type:'payout_clearing',currency:payout.currency,normalBalance:'credit'});
+  const cashId=await ensureBillingAccount(client,{type:'psp_clearing',ownerRef:providerClearingOwnerRef(payout.payout_provider),currency:payout.currency,normalBalance:'debit'});
+  await lockBillingAccounts(client,[accountId,clearingId]);
+  const balance=BigInt(await getBillingBalance(client,{type:'seller_payable',ownerRef:payout.beneficiary_id,currency:payout.currency}));
+  if(balance<BigInt(payout.amount_minor)){await client.query('ROLLBACK');return reply.code(409).send({error:'Seller earnings balance is lower than this payout'});}
+  await postBalancedTransaction(client,{idempotencyKey:'payout-reserve:'+payout.id,source:'seller_payout',description:'Reserve payout '+payout.id,createdBy:req.user.id,postings:[{accountId,debit:payout.amount_minor},{accountId:clearingId,credit:payout.amount_minor}]});
+  await postBalancedTransaction(client,{idempotencyKey:'payout-paid:'+payout.id,source:'seller_payout',description:'Payout settled '+payout.id,metadata:{providerReference:transactionHash,payoutAsset:payout.payout_asset,payoutNetwork:payout.payout_network,transactionHash},createdBy:req.user.id,postings:[{accountId:clearingId,debit:payout.amount_minor},{accountId:cashId,credit:payout.amount_minor}]});
+  await client.query("UPDATE marketplace_payout_requests SET status='paid',reviewed_by=$1,execution_claimed_by=$1,execution_claimed_at=now(),settled_by=$1,provider_reference=$2,payout_transaction_hash=$2,payout_transaction_verified_at=now(),settlement_evidence_reference=$3,processed_at=now() WHERE id=$4",[req.user.id,transactionHash,'owner-console:on-chain-verified',payout.id]);
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_settled','payout_request',$2,$3::jsonb)",[req.user.id,payout.id,JSON.stringify({status:'paid',via:'owner_console',transactionHash,provider:payout.payout_provider})]);
+  await client.query('COMMIT');
+  return {id:payout.id,status:'paid',transactionHash};
+ }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'This transaction hash has already been used for another payout'});throw error;}finally{client.release();}
+});
+app.post('/api/v1/owner/seller-payouts/:id/reject',{schema:{params:{type:'object',properties:{id:{type:'string',format:'uuid'}}},body:{type:'object',additionalProperties:false,properties:{note:{type:'string',maxLength:500}}}}},async(req,reply)=>{
+ if(req.user?.role!=='owner')return reply.code(403).send({error:'Owner role required'});
+ const result=await pool.query("UPDATE marketplace_payout_requests SET status='cancelled',reviewed_by=$1,review_note=$2,processed_at=now() WHERE id=$3 AND beneficiary_type='developer' AND status='requested' RETURNING id,status",[req.user.id,req.body?.note||null,req.params.id]);
+ if(!result.rowCount)return reply.code(409).send({error:'Only open Seller payout requests can be rejected'});
+ await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_reviewed','payout_request',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({decision:'cancel',via:'owner_console',note:req.body?.note||null})]);
+ return result.rows[0];
 });
 app.setNotFoundHandler((req,reply)=>req.url.startsWith('/api/')?reply.code(404).send({error:'Not found'}):reply.code(404).type('text/plain').send('Not found'));
 app.addHook('onClose', async()=>{ if(refundWorkerTimer)clearInterval(refundWorkerTimer); await runtime.closeAll(); if(pool) await pool.end(); });

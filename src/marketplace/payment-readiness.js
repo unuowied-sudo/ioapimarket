@@ -2,7 +2,7 @@ import { createPinnedFetch } from '../mcp/policy.js';
 
 const BEP20_CHAIN_ID='0x38';
 const USDT_BEP20='0x55d398326f99059ff775485246999027b3197955';
-const USDC_SOLANA='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTD1v';
+const USDC_SOLANA='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const SOLANA_MAINNET_GENESIS='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
 const SAFE_REASONS=new Set(['not_configured','invalid_configuration','provider_unreachable','provider_rejected_request','wrong_network','contract_mismatch','token_mismatch','decimals_mismatch','authentication_failed']);
 

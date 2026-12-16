@@ -55,6 +55,15 @@ function isPrivateIPv6(ip) {
 
 const isNonPublicIP = ip => isIP(ip) === 4 ? isPrivateIPv4(ip) : isIP(ip) === 6 ? isPrivateIPv6(ip) : true;
 
+/**
+ * Host policy for Seller-supplied APIs and MCP servers: an explicit operator allowlist when one is
+ * configured, otherwise any public HTTPS host (no manual allowlisting per Seller).
+ */
+export function sellerHostPolicy(value) {
+  const configured = String(value || '').trim();
+  return configured || '*';
+}
+
 export function validateSecretEnvName(name) {
   return typeof name === 'string' && /^MCP_SECRET_[A-Z0-9_]{1,64}$/.test(name);
 }
@@ -68,7 +77,12 @@ export function validateRemoteEndpoint(value, allowlist = '') {
     }
     if (url.username || url.password || url.hash) return { ok: false, error: 'Endpoint credentials and fragments are not permitted' };
     const hosts = allowlist.split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
-    if (!hosts.includes(url.hostname.toLowerCase())) return { ok: false, error: 'Endpoint hostname is not allowlisted' };
+    // '*' admits any public HTTPS host; DNS answers are still checked and pinned to public
+    // addresses by createPinnedFetch/assertPublicEndpoint before any request is sent.
+    const anyPublicHost = hosts.length === 1 && hosts[0] === '*';
+    if (anyPublicHost && url.protocol !== 'https:') return { ok: false, error: 'HTTPS is required' };
+    if (anyPublicHost && (url.hostname === 'localhost' || url.hostname.endsWith('.localhost') || url.hostname.endsWith('.local') || url.hostname.endsWith('.internal') || !url.hostname.includes('.'))) return { ok: false, error: 'Endpoint must be a public internet hostname' };
+    if (!anyPublicHost && !hosts.includes(url.hostname.toLowerCase())) return { ok: false, error: 'Endpoint hostname is not allowlisted' };
     const ip = url.hostname.replace(/^\[|\]$/g, '');
     if (isIP(ip) && isNonPublicIP(ip)) return { ok: false, error: 'Private or reserved IP addresses are not permitted' };
     return { ok: true, url };

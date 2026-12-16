@@ -1,5 +1,5 @@
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { createPinnedFetch } from './policy.js';
+import { createPinnedFetch, sellerHostPolicy } from './policy.js';
 
 export class McpRuntime {
   #connections = new Map();
@@ -69,7 +69,9 @@ export class McpRuntime {
       if (typeof secret !== 'string' || !secret.length) throw new Error('MCP server secret reference is not configured');
       headers.set('Authorization', `Bearer ${secret}`);
     }
-    const pinned = await createPinnedFetch(item.endpoint, process.env.MCP_ALLOWED_HOSTS || '');
+    // Seller MCP servers may live on any public HTTPS host; platform connections keep the operator allowlist.
+    const sellerConnection = String(id).startsWith('seller-mcp:') || String(id).startsWith('seller-mcp-test:');
+    const pinned = await createPinnedFetch(item.endpoint, sellerConnection ? sellerHostPolicy(process.env.MCP_ALLOWED_HOSTS) : (process.env.MCP_ALLOWED_HOSTS || ''));
     let client;
     try {
       const transport = new StreamableHTTPClientTransport(pinned.url, {

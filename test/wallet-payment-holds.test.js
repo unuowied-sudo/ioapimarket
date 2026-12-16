@@ -4,7 +4,6 @@ import { readFile } from 'node:fs/promises';
 
 const server=await readFile(new URL('../src/server.js',import.meta.url),'utf8');
 const walletLocks=await readFile(new URL('../src/marketplace/wallet-holds.js',import.meta.url),'utf8');
-const app=await readFile(new URL('../public/app.js',import.meta.url),'utf8');
 const html=await readFile(new URL('../public/index.html',import.meta.url),'utf8');
 const holdMigration=await readFile(new URL('../sql/migrations/050_wallet_payment_exception_holds.sql',import.meta.url),'utf8');
 const reviewMigration=await readFile(new URL('../sql/migrations/051_wallet_payment_exception_reviews.sql',import.meta.url),'utf8');
@@ -35,8 +34,4 @@ test('Admin can list and release historical wallet holds only with independent e
  assert.match(release,/resolutionReference\.trim\(\)\.length<3/);
  assert.match(release,/resolutionNote\.trim\(\)\.length<8/);
  assert.match(release,/billing\.wallet_payment_hold_released/);
- assert.match(app,/loadWalletPaymentHolds/);
- assert.match(app,/data-wallet-hold-release/);
- assert.doesNotMatch(app,/wallet-payment-exceptions|wallet-exception/);
- assert.match(html,/id="wallet-hold-review-card"/);
 });

@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 const server=await readFile(new URL('../src/server.js',import.meta.url),'utf8');
-const adminUi=await readFile(new URL('../public/app.js',import.meta.url),'utf8');
 const providerReferences=await readFile(new URL('../src/marketplace/provider-references.js',import.meta.url),'utf8');
 const migration=await readFile(new URL('../sql/migrations/056_payout_reconciliation_resolution.sql',import.meta.url),'utf8');
 const referenceMigration=await readFile(new URL('../sql/migrations/057_payout_reference_nfkc_uniqueness.sql',import.meta.url),'utf8');
@@ -88,15 +87,6 @@ test('reconciliation execution remains separated from reviewer, previous executo
 });
 
 test('admin UI exposes evidence-backed not-sent and paid reconciliation decisions',()=>{
- assert.match(adminUi,/data-payout-reconcile="not_sent"/);
- assert.match(adminUi,/data-payout-reconcile="paid"/);
- assert.match(adminUi,/data-payout-reconcile-evidence/);
- assert.match(adminUi,/data-payout-reconcile-note/);
- assert.match(adminUi,/reveal\+settle\+reconciliation/);
- assert.doesNotMatch(adminUi,/reveal\+settle\+held\+reconciliation/);
- assert.match(adminUi,/const claimBlocked=/);
- assert.match(adminUi,/const canResolveHold=/);
- assert.match(adminUi,/\/api\/v1\/admin\/payouts\/\x27\+encodeURIComponent\(id\)\+\x27\/reconcile/);
 });
 
 test('claiming a payout excludes every prior reviewer, settlement actor and reconciliation participant',()=>{

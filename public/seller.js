@@ -6,8 +6,8 @@ async function api(path,opts={}){const headers={'Content-Type':'application/json
 function money(minor,currency='IDR'){return new Intl.NumberFormat('en-US',{style:'currency',currency,maximumFractionDigits:currency==='IDR'?0:2}).format(Number(minor||0)/(currency==='IDR'?1:100))}
 async function load(){const [d,finance]=await Promise.all([api('/api/v1/publisher/overview'),api('/api/v1/publisher/finance')]);const p=d.profile;renderSellerFinance(finance);if(!p){$('verification').textContent='Create your profile';$('listings').innerHTML='<p class="muted small">Create a developer profile to start submitting APIs.</p>';}else{$('legal-name').value=p.legal_name||'';$('display-name').value=p.display_name||'';$('technical-email').value=p.technical_email||'';$('support-url').value=p.support_url||'';$('docs-url').value=p.documentation_url||'';$('verification').textContent='Verification: '+p.verification_status;}
 if(p)await loadApiLibrary();$('total-listings').textContent=d.summary.totalListings;$('pending-listings').textContent=d.summary.pendingListings;$('approved-listings').textContent=d.summary.approvedListings;$('mcp-count').textContent=d.summary.mcpServers;
-$('listings').innerHTML=d.listings.length?d.listings.map(x=>{const plans=Array.isArray(x.plans)?x.plans:[];const summary=plans.map(p=>p.tier.toUpperCase()+' '+(p.charge_model==='per_skill'?money(p.price_minor,p.currency)+' / '+p.billing_interval:money(p.per_call_price_minor,p.currency)+' / call')).join(' · ');return '<article class="item"><div class="row"><h3>'+esc(x.name)+'</h3><span class="pill">'+esc(x.status)+'</span></div><p class="muted small">'+esc(x.slug)+' · '+esc(x.category)+' · '+new Date(x.created_at).toLocaleDateString()+'</p><p class="muted small">'+(summary?esc(summary):'No active packages configured')+'</p></article>'}).join(''):'<p class="muted small">No API listings submitted yet.</p>';
-$('servers').innerHTML=d.mcpServers.length?d.mcpServers.map(x=>{const tools=Array.isArray(x.discovered_tools)?x.discovered_tools:[];const connected=Boolean(x.last_connected_at)&&!x.last_error_code;const label=connected?(x.status==='approved'?'Connected':'Connected · pending review'):x.status;return '<article class="item"><div class="row"><h3>'+esc(x.name)+'</h3><span class="pill '+(connected?'good':'')+'">'+esc(label)+'</span></div><p class="muted small">'+esc(x.endpoint)+' · '+tools.length+' tools discovered</p>'+(tools.length?'<ul class="mcp-tool-list">'+tools.map(t=>'<li><code>'+esc(t.name)+'</code></li>').join('')+'</ul>':'')+'<button class="secondary" data-test="'+esc(x.id)+'">Connect / refresh tools</button></article>'}).join(''):'<p class="muted small">No AI agent connections yet.</p>';
+$('listings').innerHTML=d.listings.length?d.listings.map(x=>{const plans=Array.isArray(x.plans)?x.plans:[];const summary=plans.map(p=>p.tier.toUpperCase()+' '+(p.charge_model==='per_skill'?money(p.price_minor,p.currency)+' / '+p.billing_interval:money(p.per_call_price_minor,p.currency)+' / call')).join(' · ');return '<article class="item"><div class="row"><h3>'+esc(x.name)+'</h3><span class="pill">'+esc({submitted:'Waiting for review',reviewing:'Changes requested',rejected:'Sent back',approved:'Live',draft:'Draft'}[x.status]||x.status)+'</span></div><p class="muted small">'+esc(x.slug)+' · '+esc(x.category)+' · '+new Date(x.created_at).toLocaleDateString()+'</p><p class="muted small">'+(summary?esc(summary):'No active packages configured')+'</p><p class="muted small">'+(x.seller_mcp_server_id?'Uses your connected MCP server':(x.upstream_auth_type==='none'?'No API key needed':x.upstream_auth_type==='env_ref'?'API key: platform-managed (legacy). Press Set API key to use your own.':'API key saved (encrypted)'))+'</p><div class="row" style="justify-content:flex-start;gap:8px">'+(x.seller_mcp_server_id?'':'<button type="button" class="secondary" data-listing-key="'+esc(x.id)+'">Set API key</button>')+'<button type="button" class="secondary" data-listing-packages="'+esc(x.id)+'">Save packages from the form</button></div></article>'}).join(''):'<p class="muted small">No API listings submitted yet.</p>';
+$('servers').innerHTML=d.mcpServers.length?d.mcpServers.map(x=>{const tools=Array.isArray(x.discovered_tools)?x.discovered_tools:[];const connected=Boolean(x.last_connected_at)&&!x.last_error_code;const label=connected?(x.status==='approved'?'Connected':'Connected · pending review'):x.status;return '<article class="item"><div class="row"><h3>'+esc(x.name)+'</h3><span class="pill '+(connected?'good':'')+'">'+esc(label)+'</span></div><p class="muted small">'+esc(x.endpoint)+' · '+tools.length+' tools discovered</p>'+(tools.length?'<ul class="mcp-tool-list">'+tools.map(t=>'<li><code>'+esc(t.name)+'</code></li>').join('')+'</ul>':'')+'<button class="secondary" data-test="'+esc(x.id)+'">Connect / refresh tools</button>'+(connected?' <button type="button" class="secondary" data-mcp-sell="'+esc(x.id)+'">Sell on Marketplace</button>':'')+'</article>'}).join(''):'<p class="muted small">No AI agent connections yet.</p>';
 $('servers').querySelectorAll('[data-test]').forEach(b=>b.onclick=async()=>{try{const x=await api('/api/v1/publisher/mcp-servers/'+b.dataset.test+'/test',{method:'POST',body:'{}'});notice('MCP connected. Discovered '+x.toolCount+' tools.');await load()}catch(e){notice(e.message)}});
 }
 async function loadApiLibrary(q=$('api-library-query')?.value||''){
@@ -24,14 +24,14 @@ async function loadApiLibrary(q=$('api-library-query')?.value||''){
 }
 function payoutRetryStorageKey(){return 'ioam-seller-payout-retry:'+String(user?.id||'seller');}
 function renderSellerFinance(data){
- const p=data.profile;$('seller-balance').textContent=money(data.availableBalanceMinor||0,'IDR');
+ const p=data.profile;$('seller-balance').textContent=money(data.balances?.USD||0,'USD');
  $('seller-verification').textContent='Verification: '+(p?.verification_status||'profile required');
- $('seller-balance-currencies').textContent=Object.entries(data.balances||{}).filter(([currency])=>currency!=='IDR').map(([currency,value])=>currency+' '+money(value,currency)).join(' · ')||'No other currency balances';
+ $('seller-balance-currencies').textContent=Object.entries(data.balances||{}).filter(([currency,value])=>currency!=='USD'&&BigInt(String(value||'0'))!==0n).map(([currency,value])=>currency+' '+money(value,currency)).join(' · ')||'No other currency balances';
  const destinations=Array.isArray(data.destinations)?data.destinations:[];
  const approved=p?.verification_status==='verified';
  const usdWallets=destinations.filter(x=>x.destination_kind!=='bank'&&x.status!=='disabled');
  $('seller-destinations').innerHTML=usdWallets.length?usdWallets.map(x=>{const label=x.provider.replace('usdt_','USDT ').replace('usdc_','USDC ').replace('_business','').toUpperCase()+' · '+(x.payout_identifier_masked||'protected');const walletOk=x.status==='verified';const walletPill='<span class="pill '+(walletOk?'good':'warn')+'">'+(walletOk?'Wallet verified':(x.destination_kind==='crypto'?'Not signed yet':'Under review'))+'</span>';const ownerPill='<span class="pill '+(approved?'good':'warn')+'">'+(approved?'Approved':'Waiting approval')+'</span>';return '<article class="item"><strong>'+esc(label)+'</strong><div class="row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap;margin-top:6px">'+walletPill+ownerPill+'</div>'+(x.destination_kind==='crypto'&&!walletOk?'<p class="muted small">Enter this full address above and press Connect wallet to sign. On a phone, use the Open in wallet app button.</p>':'')+'</article>'}).join(''):'<p class="muted small">No payout wallet connected yet.</p>';
- const altSelect=$('seller-alt-payout-destination'),altPrevious=altSelect.value,usdDestinations=destinations.filter(x=>x.status==='verified'&&x.payout_currency==='USD'&&['paypal','crypto'].includes(x.destination_kind));
+ const altSelect=$('seller-alt-payout-destination'),altPrevious=altSelect.value,usdDestinations=destinations.filter(x=>x.status==='verified'&&x.payout_currency==='USD'&&x.destination_kind==='crypto');
  altSelect.innerHTML='<option value="">Select a verified USD destination</option>'+usdDestinations.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.provider)+' · '+esc(x.payout_identifier_masked||'protected')+'</option>').join('');
  if(usdDestinations.some(x=>x.id===altPrevious))altSelect.value=altPrevious;
  const verified=p?.verification_status==='verified';
@@ -41,7 +41,7 @@ function renderSellerFinance(data){
  $('seller-payout-history').innerHTML=data.payouts?.length?data.payouts.map(x=>'<article class="item"><div class="row"><strong>'+money(x.amount_minor,x.currency)+'</strong><span class="pill '+(x.status==='paid'?'good':x.status==='failed'?'warn':'')+'">'+esc(x.status)+'</span></div><p class="muted small">'+new Date(x.requested_at).toLocaleString()+(x.provider_reference?' · '+esc(x.provider_reference):'')+'</p></article>').join(''):'<p class="muted small">No payout requests yet.</p>';
 }
 $('refresh-finance').onclick=()=>api('/api/v1/publisher/finance').then(renderSellerFinance).catch(e=>notice(e.message));
-$('seller-alt-payout-form').onsubmit=async e=>{e.preventDefault();const button=e.target.querySelector('button[type="submit"]'),destinationId=$('seller-alt-payout-destination').value,amountMinor=Number($('seller-alt-payout-amount').value);if(!destinationId||!Number.isSafeInteger(amountMinor)||amountMinor<100){notice('Choose a verified USD destination and enter at least USD 1.00.');return;}if(!$('seller-alt-payout-fee-ack').checked){notice('Acknowledge the provider and network fee notice first.');return;}const keyStore=payoutRetryStorageKey()+':usd',payload={destinationId,amountMinor};let saved=null;try{saved=JSON.parse(localStorage.getItem(keyStore)||'null')}catch{}const key=saved&&saved.destinationId===destinationId&&saved.amountMinor===amountMinor?saved.key:crypto.randomUUID();try{localStorage.setItem(keyStore,JSON.stringify({...payload,key}));}catch{notice('Payout retry protection needs browser storage. Enable local storage before submitting.');return;}button.disabled=true;try{const result=await api('/api/v1/publisher/payouts/alternative',{method:'POST',headers:{'Idempotency-Key':key},body:JSON.stringify({...payload,providerFeeAcknowledged:true,feeDisclosureVersion:'provider-fee-2026-12'})});try{localStorage.removeItem(keyStore)}catch{}notice(result.replayed?'Existing USD payout request recovered.':'USD payout request submitted for independent review.');try{await load()}catch{notice('Payout request was created, but balance refresh failed. Reload to update its status; do not submit a new request.');}}catch(error){notice(error.message+' Retry with the same amount and destination to safely reuse the request key.');}finally{button.disabled=false;}};
+$('seller-alt-payout-form').onsubmit=async e=>{e.preventDefault();const button=e.target.querySelector('button[type="submit"]'),destinationId=$('seller-alt-payout-destination').value,amountMinor=Math.round(Number($('seller-alt-payout-amount').value)*100);if(!destinationId||!Number.isSafeInteger(amountMinor)||amountMinor<100){notice('Choose a verified wallet and enter at least USD 1.00.');return;}if(!$('seller-alt-payout-fee-ack').checked){notice('Acknowledge the provider and network fee notice first.');return;}const keyStore=payoutRetryStorageKey()+':usd',payload={destinationId,amountMinor};let saved=null;try{saved=JSON.parse(localStorage.getItem(keyStore)||'null')}catch{}const key=saved&&saved.destinationId===destinationId&&saved.amountMinor===amountMinor?saved.key:crypto.randomUUID();try{localStorage.setItem(keyStore,JSON.stringify({...payload,key}));}catch{notice('Payout retry protection needs browser storage. Enable local storage before submitting.');return;}button.disabled=true;try{const result=await api('/api/v1/publisher/payouts/alternative',{method:'POST',headers:{'Idempotency-Key':key},body:JSON.stringify({...payload,providerFeeAcknowledged:true,feeDisclosureVersion:'provider-fee-2026-12'})});try{localStorage.removeItem(keyStore)}catch{}notice(result.replayed?'Existing USD payout request recovered.':'USD payout request submitted for independent review.');try{await load()}catch{notice('Payout request was created, but balance refresh failed. Reload to update its status; do not submit a new request.');}}catch(error){notice(error.message+' Retry with the same amount and destination to safely reuse the request key.');}finally{button.disabled=false;}};
 async function restoreSeller(){try{const d=await api('/api/v1/auth/me');if(d.user?.role!=='seller')return;user=d.user;$('login-card').classList.add('hidden');$('workspace').classList.remove('hidden');$('logout').classList.remove('hidden');$('current-account').classList.remove('hidden');$('current-account-email').textContent=user.email;await load();}catch{}}
 $('logout').onclick=async()=>{const button=$('logout');button.disabled=true;try{await api('/api/v1/auth/logout',{method:'POST',body:'{}'})}catch{}token=null;user=null;window.location.replace('/');};
 $('refresh').onclick=()=>load().catch(e=>notice(e.message));
@@ -51,9 +51,10 @@ function buildListingPlans(){
  for(const tier of ['basic','plus','pro']){
   const model=$('plan-'+tier+'-model').value,currency=$('plan-'+tier+'-currency').value;
   const includedCalls=model==='per_call'?0:Number($('plan-'+tier+'-included').value||0),rawMax=$('plan-'+tier+'-max').value.trim(),maxCalls=rawMax?Number(rawMax):null;
-  const perCallPriceMinor=Number($('plan-'+tier+'-percall').value||0),overageEnabled=model==='per_skill'&&$('plan-'+tier+'-overage-on').checked,overagePriceMinor=Number($('plan-'+tier+'-overage').value||0);
+  const cents=id=>Math.round(Number($(id).value||0)*100);
+  const perCallPriceMinor=cents('plan-'+tier+'-percall'),overageEnabled=model==='per_skill'&&$('plan-'+tier+'-overage-on').checked,overagePriceMinor=cents('plan-'+tier+'-overage');
   for(const interval of ['month','year']){
-   const priceMinor=Number($('plan-'+tier+'-'+interval).value||0);
+   const priceMinor=cents('plan-'+tier+'-'+interval);
    if(model==='per_skill'&&priceMinor<=0)throw new Error(tier.toUpperCase()+' needs a positive monthly and yearly per-skill price.');
    if(model==='per_call'&&perCallPriceMinor<=0)throw new Error(tier.toUpperCase()+' needs a positive per-call price.');
    if(maxCalls!==null&&maxCalls<includedCalls)throw new Error(tier.toUpperCase()+' maximum calls cannot be below included calls.');
@@ -76,12 +77,11 @@ $('api-library-results').addEventListener('click',async e=>{
   const slug=window.prompt('Unique listing slug (lowercase letters, numbers and hyphens):');if(!slug)return;
   const baseUrl=window.prompt('Upstream API base URL (HTTPS):');if(!baseUrl)return;
   const healthCheckUrl=window.prompt('Health-check URL on the same upstream origin:');if(!healthCheckUrl)return;
-  const upstreamAuthRef=window.prompt('Existing server secret reference (e.g. MCP_SECRET_VENDOR_API):');if(!upstreamAuthRef)return;
   const privacyRaw=window.prompt('Privacy declaration JSON:',JSON.stringify({storesSensitiveData:false,usesThirdParties:true,prohibitedUseAttested:true}));if(!privacyRaw)return;
   try{
    const privacyDeclaration=JSON.parse(privacyRaw);
-   const result=await api('/api/v1/publisher/api-library/'+encodeURIComponent(imp.dataset.libraryImport)+'/import',{method:'POST',body:JSON.stringify({slug,baseUrl,healthCheckUrl,upstreamAuthRef,privacyDeclaration,rateLimitPerMinute:60,timeoutMs:30000})});
-   notice('API imported as '+result.listing.status+' draft. Configure all six Basic/Plus/Pro plans, then submit for security review.');
+   const result=await api('/api/v1/publisher/api-library/'+encodeURIComponent(imp.dataset.libraryImport)+'/import',{method:'POST',body:JSON.stringify({slug,baseUrl,healthCheckUrl,privacyDeclaration,rateLimitPerMinute:60,timeoutMs:30000})});
+   notice('API imported as a draft. In Listings, press Set API key, then fill the packages and press Save packages to send it for review.');
    document.querySelector('[data-tab="listings"]').click();await load();
   }catch(error){notice(error instanceof SyntaxError?'Privacy declaration must be valid JSON.':error.message)}
  }
@@ -89,7 +89,7 @@ $('api-library-results').addEventListener('click',async e=>{
 $('api-form').onsubmit=async e=>{e.preventDefault();try{
  const openApiDocument=JSON.parse($('openapi').value),privacyDeclaration=JSON.parse($('privacy').value);
  const plans=buildListingPlans();
- const created=await api('/api/v1/publisher/apis',{method:'POST',body:JSON.stringify({slug:$('slug').value,name:$('api-name').value,category:$('category').value,description:$('description').value,baseUrl:$('base-url').value,healthCheckUrl:$('health-url').value,openApiDocument,upstreamAuthRef:$('secret-ref').value,rateLimitPerMinute:Number($('rate-limit').value),timeoutMs:Number($('timeout').value),privacyDeclaration})});
+ const created=await api('/api/v1/publisher/apis',{method:'POST',body:JSON.stringify({slug:$('slug').value,name:$('api-name').value,category:$('category').value,description:$('description').value,baseUrl:$('base-url').value,healthCheckUrl:$('health-url').value,openApiDocument,...upstreamAuthPayload(),rateLimitPerMinute:Number($('rate-limit').value),timeoutMs:Number($('timeout').value),privacyDeclaration})});
  await api('/api/v1/publisher/apis/'+created.id+'/plans',{method:'POST',body:JSON.stringify({plans})});
  notice('API listing and Basic, Plus, Pro monthly/yearly packages submitted for review.');e.target.reset();await load();
 }catch(e){notice(e instanceof SyntaxError?'OpenAPI and privacy declaration must be valid JSON.':e.message)}};
@@ -170,3 +170,32 @@ $('seller-alternative-destination-form').onsubmit=async e=>{
   try{await load()}catch{}
  }finally{button.disabled=false;button.textContent=label;syncPayoutMethod();}
 };
+
+// Seller-entered upstream credential (encrypted server-side).
+function syncUpstreamAuth(){const type=$('upstream-auth-type').value;$('upstream-auth-name-field').classList.toggle('hidden',!['header','query'].includes(type));$('upstream-secret-field').classList.toggle('hidden',type==='none');$('upstream-auth-name').placeholder=type==='query'?'api_key':'X-API-Key';}
+$('upstream-auth-type').addEventListener('change',syncUpstreamAuth);syncUpstreamAuth();
+function upstreamAuthPayload(){const type=$('upstream-auth-type').value;if(type==='none')return {upstreamAuthType:'none'};const secret=$('upstream-secret').value;if(!secret)throw new Error('Enter your API key, or choose No key needed.');const out={upstreamAuthType:type,upstreamSecret:secret};if(type==='header'||type==='query'){const name=$('upstream-auth-name').value.trim();if(!name)throw new Error('Enter the header or query parameter name your API expects.');out.upstreamAuthName=name;}return out;}
+async function setListingKey(id){
+ const type=(window.prompt('How does your API check the key? Type: bearer, header, query or none','bearer')||'').trim().toLowerCase();if(!type)return;
+ if(!['bearer','header','query','none'].includes(type)){notice('Choose bearer, header, query or none.');return;}
+ const body={upstreamAuthType:type};
+ if(type==='header'||type==='query'){const name=(window.prompt(type==='header'?'Header name (e.g. X-API-Key):':'Query parameter name (e.g. api_key):')||'').trim();if(!name)return;body.upstreamAuthName=name;}
+ if(type!=='none'){const secret=window.prompt('Paste your API key. It is encrypted and never shown again:')||'';if(!secret)return;body.upstreamSecret=secret;}
+ try{await api('/api/v1/publisher/apis/'+encodeURIComponent(id)+'/credential',{method:'POST',body:JSON.stringify(body)});notice('API key saved.');await load();}catch(e){notice(e.message)}
+}
+async function saveListingPackages(id){
+ try{const plans=buildListingPlans();const r=await api('/api/v1/publisher/apis/'+encodeURIComponent(id)+'/plans',{method:'POST',body:JSON.stringify({plans})});notice(r.listingStatus==='submitted'?'Packages saved and listing sent for review.':'Packages saved.');await load();}catch(e){notice(e.message)}
+}
+async function sellMcpServer(id){
+ const slug=(window.prompt('Listing slug (lowercase letters, numbers and hyphens):')||'').trim();if(!slug)return;
+ const name=(window.prompt('Listing name:')||'').trim();if(!name)return;
+ const category=(window.prompt('Category:','AI Tools')||'').trim();if(!category)return;
+ const description=(window.prompt('Description for Buyers (at least 20 characters):')||'').trim();if(!description)return;
+ try{await api('/api/v1/publisher/mcp-servers/'+encodeURIComponent(id)+'/listing',{method:'POST',body:JSON.stringify({slug,name,category,description,privacyDeclaration:{storesSensitiveData:false,usesThirdParties:true,prohibitedUseAttested:true}})});notice('Listing created. Fill the packages in Listings and press Save packages to send it for review.');await load();}catch(e){notice(e.message)}
+}
+document.addEventListener('click',e=>{
+ const key=e.target.closest('[data-listing-key]'),pkg=e.target.closest('[data-listing-packages]'),sell=e.target.closest('[data-mcp-sell]');
+ if(key)setListingKey(key.dataset.listingKey);
+ if(pkg)saveListingPackages(pkg.dataset.listingPackages);
+ if(sell)sellMcpServer(sell.dataset.mcpSell);
+});
