@@ -36,10 +36,37 @@ function renderCards(items){
   '<div class="meta"><span class="stars">★ '+Number(item.average_rating||0).toFixed(1)+'</span><span>'+Number(item.review_count||0)+' reviews</span></div>'+
   '<div class="card-bottom"><span class="price">'+escapeHtml(priceLabel(item))+'</span><button class="secondary" data-open="'+escapeHtml(item.slug)+'">Details</button></div></article>').join('');
 }
+async function loadImportedCatalog(){
+ const query=new URLSearchParams({q:$('search').value.trim(),category:$('category').value,limit:'100',offset:'0'});
+ const first=await api('/api/v1/storefront/imported-apis?'+query.toString());
+ const items=[...(first.items||[])],total=Number(first.total||0);
+ // Keep requests bounded: fetch remaining pages in small batches, not one unbounded fan-out.
+ for(let offset=100;offset<total;offset+=400){
+  const offsets=Array.from({length:Math.min(4,Math.ceil((total-offset)/100))},(_,i)=>offset+i*100);
+  const pages=await Promise.all(offsets.map(pageOffset=>{
+   const params=new URLSearchParams(query);params.set('offset',String(pageOffset));
+   return api('/api/v1/storefront/imported-apis?'+params.toString());
+  }));
+  for(const page of pages)items.push(...(page.items||[]));
+ }
+ $('imported-count').textContent=total.toLocaleString()+' imported';
+ if(!items.length){$('imported-grid').innerHTML='<div class="empty">No imported APIs match this search.</div>';return;}
+ $('imported-grid').innerHTML=items.map(item=>{
+  const docs=String(item.documentation_url||item.source_url||'');
+  const safeDocs=/^https:\/\//i.test(docs)?docs:'';
+  const status=item.linked_listing_id?'Linked to marketplace':String(item.status||'catalog').replaceAll('_',' ');
+  return '<article class="imported-card"><div class="row"><span class="tag">'+escapeHtml(item.category||'General')+'</span><span class="catalog-status">'+escapeHtml(status)+'</span></div><div><h3>'+escapeHtml(item.name)+'</h3><div class="muted small">'+escapeHtml(item.provider_name||'Unknown provider')+'</div></div><p class="imported-description">'+escapeHtml(item.description||'Imported API catalog entry. Details are being reviewed.')+'</p><div class="imported-meta"><span>'+escapeHtml(item.spec_format||'API spec')+'</span>'+(item.api_version?'<span>v'+escapeHtml(item.api_version)+'</span>':'')+'</div><div class="card-bottom"><span class="muted small">Imported catalog</span>'+(safeDocs?'<a href="'+escapeHtml(safeDocs)+'" target="_blank" rel="noopener noreferrer">Documentation ↗</a>':'<span class="muted small">No docs link</span>')+'</div></article>';
+ }).join('');
+}
 async function loadListings(){
  const query=new URLSearchParams();
- query.set('q',$('search').value.trim());query.set('category',$('category').value);query.set('sort',$('sort').value);query.set('limit','48');
- const data=activeTab==='popular'?await api('/api/v1/storefront/apis/popular?limit=48'):await api('/api/v1/storefront/apis?'+query.toString());
+ query.set('q',$('search').value.trim());query.set('category',$('category').value);query.set('sort',$('sort').value);query.set('limit','100');
+ const listingPromise=activeTab==='popular'?api('/api/v1/storefront/apis/popular?limit=48'):api('/api/v1/storefront/apis?'+query.toString());
+ const [data]=await Promise.all([listingPromise,loadImportedCatalog().catch(error=>{
+  $('imported-count').textContent='Unavailable';
+  $('imported-grid').innerHTML='<div class="empty">Imported catalog could not be loaded. Published APIs remain available. Please retry.</div>';
+  console.error('Imported API catalog load failed',error);
+ })]);
  renderCards(data.items||[]);$('total-count').textContent=(data.total??data.items?.length??0).toLocaleString();
 }
 async function loadPopular(){activeTab='popular';$('tab-popular').classList.add('active');$('tab-browse').classList.remove('active');await loadListings();}
