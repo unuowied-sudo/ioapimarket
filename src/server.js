@@ -26,7 +26,7 @@ import { calculatePerformance, validateMetricInput } from './analytics/performan
 import { verifyBridgeSignature, validateTelegramBridgeEvent, payloadHash } from './integrations/telegram-bridge.js';
 import { validateClaimRequest, validatePublishResult, deriveClaimToken } from './integrations/telegram-dispatch.js';
 import { openApiTools, callOpenApiTool, validateBuyerToolArgs } from './marketplace/buyer-mcp.js';
-import { importApisGuruCatalog, importOpenApiCatalog, fetchCatalogOpenApiSpec } from './marketplace/api-catalog-import.js';
+import { importApisGuruCatalog, importOpenApiCatalog, importOpenApiSpecUrl, fetchCatalogOpenApiSpec } from './marketplace/api-catalog-import.js';
 import { encryptBankAccount, decryptBankAccount, bankAccountFingerprint, encryptPayoutIdentifier, decryptPayoutIdentifier, payoutIdentifierFingerprint, ensureBillingAccount, postBalancedTransaction, getBillingBalance, buildUsageLedgerPostings, buildOwnerRevenueAllocationPostings, calculatePayoutRequestAvailability, lockBillingAccounts, providerClearingOwnerRef } from './marketplace/billing.js';
 import { createPayPalOrder, capturePayPalOrder, verifyBep20Payment, verifySolanaPayment, verifyTrc20Payment, amountMinorToTokenUnits, tronAddressHex, uniqueStablecoinAmount } from './marketplace/alternative-payments.js';
 import { verifyOwnerPayoutWalletSignature } from './marketplace/payout-ownership.js';
@@ -615,6 +615,12 @@ app.post('/api/v1/admin/api-library/import',{schema:{body:{type:'object',additio
  if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin access required'});
  try{return req.body.source==='apis_guru'?await importApisGuruCatalog(pool,req.user.id):await importOpenApiCatalog(pool,req.user.id);}
  catch(error){req.log.error({err:error},'API catalog import failed');await pool.query("UPDATE marketplace_api_catalog_sources SET last_error_code='SOURCE_IMPORT_FAILED',updated_at=now() WHERE source_key=$1",[req.body.source]).catch(()=>{});return reply.code(502).send({error:'API catalog source could not be imported'});}
+});
+app.post('/api/v1/admin/api-library/import-url',{schema:{body:{type:'object',additionalProperties:false,required:['specUrl'],properties:{specUrl:{type:'string',format:'uri',maxLength:2048},providerName:{type:'string',maxLength:160},category:{type:'string',maxLength:80}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin access required'});
+ try{return reply.code(201).send(await importOpenApiSpecUrl(pool,req.user.id,req.body));}
+ catch(error){req.log.warn({err:error},'Direct OpenAPI catalog import failed');return reply.code(422).send({error:'The OpenAPI specification could not be safely imported. Check the URL and allowed-host configuration.'});}
 });
 app.get('/api/v1/admin/api-library',async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
@@ -2542,6 +2548,26 @@ app.post('/api/v1/admin/marketplace-refunds/:usageId/resolve',{schema:{body:{typ
 });
 app.setNotFoundHandler((req,reply)=>req.url.startsWith('/api/')?reply.code(404).send({error:'Not found'}):reply.code(404).type('text/plain').send('Not found'));
 app.addHook('onClose', async()=>{ if(refundWorkerTimer)clearInterval(refundWorkerTimer); await runtime.closeAll(); if(pool) await pool.end(); });
+async function syncApiCatalogSourcesIfStale(){
+ if(!pool)return;
+ const lock=await pool.connect();
+ let acquired=false;
+ try{
+  acquired=Boolean((await lock.query("SELECT pg_try_advisory_lock(hashtext('marketplace-api-catalog-sync')) AS locked")).rows[0]?.locked);
+  if(!acquired)return;
+  const stale=(await lock.query("SELECT source_key FROM marketplace_api_catalog_sources WHERE enabled=true AND (last_imported_at IS NULL OR last_imported_at<now()-interval '7 days') ORDER BY source_key")).rows;
+  for(const item of stale){
+   try{
+    const result=item.source_key==='apis_guru'?await importApisGuruCatalog(pool,null):item.source_key==='openapi_catalog'?await importOpenApiCatalog(pool,null):null;
+    if(result)app.log.info({source:result.source,discovered:result.discovered,inserted:result.inserted,updated:result.updated},'API catalog source synchronized');
+   }catch(error){app.log.warn({err:error,source:item.source_key},'API catalog background synchronization failed');}
+  }
+ }finally{
+  if(acquired)await lock.query("SELECT pg_advisory_unlock(hashtext('marketplace-api-catalog-sync'))").catch(()=>{});
+  lock.release();
+ }
+}
+
 try {
   if (pool) {
     await initDatabase();
