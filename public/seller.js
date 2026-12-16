@@ -5,10 +5,22 @@ function notice(msg){$('notice').textContent=msg;$('notice').style.display='bloc
 async function api(path,opts={}){const headers={'Content-Type':'application/json',...(opts.headers||{})};const csrf=cookieValue('iom_csrf');if(csrf&&opts.method&&opts.method!=='GET')headers['x-csrf-token']=csrf;const r=await fetch(path,{...opts,headers,credentials:'same-origin'});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Request failed');return d;}
 function money(minor,currency='IDR'){return new Intl.NumberFormat('en-US',{style:'currency',currency,maximumFractionDigits:currency==='IDR'?0:2}).format(Number(minor||0)/(currency==='IDR'?1:100))}
 async function load(){const [d,finance]=await Promise.all([api('/api/v1/publisher/overview'),api('/api/v1/publisher/finance')]);const p=d.profile;renderSellerFinance(finance);if(!p){$('verification').textContent='Create your profile';$('listings').innerHTML='<p class="muted small">Create a developer profile to start submitting APIs.</p>';}else{$('legal-name').value=p.legal_name||'';$('display-name').value=p.display_name||'';$('technical-email').value=p.technical_email||'';$('support-url').value=p.support_url||'';$('docs-url').value=p.documentation_url||'';$('verification').textContent='Verification: '+p.verification_status;}
-$('total-listings').textContent=d.summary.totalListings;$('pending-listings').textContent=d.summary.pendingListings;$('approved-listings').textContent=d.summary.approvedListings;$('mcp-count').textContent=d.summary.mcpServers;
+if(p)await loadApiLibrary();$('total-listings').textContent=d.summary.totalListings;$('pending-listings').textContent=d.summary.pendingListings;$('approved-listings').textContent=d.summary.approvedListings;$('mcp-count').textContent=d.summary.mcpServers;
 $('listings').innerHTML=d.listings.length?d.listings.map(x=>{const plans=Array.isArray(x.plans)?x.plans:[];const summary=plans.map(p=>p.tier.toUpperCase()+' '+(p.charge_model==='per_skill'?money(p.price_minor,p.currency)+' / '+p.billing_interval:money(p.per_call_price_minor,p.currency)+' / call')).join(' · ');return '<article class="item"><div class="row"><h3>'+esc(x.name)+'</h3><span class="pill">'+esc(x.status)+'</span></div><p class="muted small">'+esc(x.slug)+' · '+esc(x.category)+' · '+new Date(x.created_at).toLocaleDateString()+'</p><p class="muted small">'+(summary?esc(summary):'No active packages configured')+'</p></article>'}).join(''):'<p class="muted small">No API listings submitted yet.</p>';
 $('servers').innerHTML=d.mcpServers.length?d.mcpServers.map(x=>{const tools=Array.isArray(x.discovered_tools)?x.discovered_tools:[];const connected=Boolean(x.last_connected_at)&&!x.last_error_code;const label=connected?(x.status==='approved'?'Connected':'Connected · pending review'):x.status;return '<article class="item"><div class="row"><h3>'+esc(x.name)+'</h3><span class="pill '+(connected?'good':'')+'">'+esc(label)+'</span></div><p class="muted small">'+esc(x.endpoint)+' · '+tools.length+' tools discovered</p>'+(tools.length?'<ul class="mcp-tool-list">'+tools.map(t=>'<li><code>'+esc(t.name)+'</code></li>').join('')+'</ul>':'')+'<button class="secondary" data-test="'+esc(x.id)+'">Connect / refresh tools</button></article>'}).join(''):'<p class="muted small">No AI agent connections yet.</p>';
 $('servers').querySelectorAll('[data-test]').forEach(b=>b.onclick=async()=>{try{const x=await api('/api/v1/publisher/mcp-servers/'+b.dataset.test+'/test',{method:'POST',body:'{}'});notice('MCP connected. Discovered '+x.toolCount+' tools.');await load()}catch(e){notice(e.message)}});
+}
+async function loadApiLibrary(q=$('api-library-query')?.value||''){
+ const target=$('api-library-results');if(!target)return;
+ target.innerHTML='<p class="muted small">Loading API catalogue…</p>';
+ try{
+  const result=await api('/api/v1/publisher/api-library?q='+encodeURIComponent(q)+'&limit=50');
+  target.innerHTML=result.items.length?result.items.map(x=>{
+   const claim=x.claim_approved?'<span class="pill good">Ownership approved</span>':x.claim_pending?'<span class="pill">Claim pending review</span>':'<span class="pill">'+esc(x.status)+'</span>';
+   const action=x.claim_approved?'<button type="button" class="secondary" data-library-import="'+esc(x.id)+'">Import OpenAPI into listings</button>':x.claim_pending?'':'<button type="button" class="secondary" data-library-claim="'+esc(x.id)+'">Claim API ownership</button>';
+   return '<article class="item"><div class="row"><h3>'+esc(x.name)+'</h3>'+claim+'</div><p class="muted small">'+esc(x.provider_name||'Public API')+' · '+esc(x.category)+' · '+esc(x.api_version||'Version unspecified')+'</p><p>'+esc(x.description||'No description supplied by source.')+'</p><p class="muted small">'+esc(x.license_name||'License not declared')+' · '+(x.documentation_url?'<a href="'+esc(x.documentation_url)+'" target="_blank" rel="noopener noreferrer">Documentation</a>':'Documentation unavailable')+'</p>'+action+'</article>';
+  }).join(''):'<p class="muted small">No matching importable API definitions found.</p>';
+ }catch(error){target.innerHTML='<p class="muted small">'+esc(error.message)+'</p>';}
 }
 function payoutRetryStorageKey(){return 'ioam-seller-payout-retry:'+String(user?.id||'seller');}
 function renderSellerFinance(data){
@@ -70,6 +82,29 @@ function buildListingPlans(){
  }
  return plans;
 }
+$('api-library-search').onsubmit=async e=>{e.preventDefault();await loadApiLibrary($('api-library-query').value)};
+$('api-library-refresh').onclick=()=>loadApiLibrary().catch(e=>notice(e.message));
+$('api-library-results').addEventListener('click',async e=>{
+ const claim=e.target.closest('[data-library-claim]'),imp=e.target.closest('[data-library-import]');
+ if(claim){
+  const evidenceUrl=window.prompt('Public HTTPS URL proving API ownership or distribution authorization:');if(!evidenceUrl)return;
+  const attestation=window.prompt('Attest that you own or are authorized to distribute this API, including evidence details (minimum 30 characters):');if(!attestation)return;
+  try{await api('/api/v1/publisher/api-library/'+encodeURIComponent(claim.dataset.libraryClaim)+'/claim',{method:'POST',body:JSON.stringify({evidenceUrl,attestation})});notice('Ownership claim submitted for independent Admin review.');await loadApiLibrary();}catch(error){notice(error.message)}
+ }
+ if(imp){
+  const slug=window.prompt('Unique listing slug (lowercase letters, numbers and hyphens):');if(!slug)return;
+  const baseUrl=window.prompt('Upstream API base URL (HTTPS):');if(!baseUrl)return;
+  const healthCheckUrl=window.prompt('Health-check URL on the same upstream origin:');if(!healthCheckUrl)return;
+  const upstreamAuthRef=window.prompt('Existing server secret reference (e.g. MCP_SECRET_VENDOR_API):');if(!upstreamAuthRef)return;
+  const privacyRaw=window.prompt('Privacy declaration JSON:',JSON.stringify({storesSensitiveData:false,usesThirdParties:true,prohibitedUseAttested:true}));if(!privacyRaw)return;
+  try{
+   const privacyDeclaration=JSON.parse(privacyRaw);
+   const result=await api('/api/v1/publisher/api-library/'+encodeURIComponent(imp.dataset.libraryImport)+'/import',{method:'POST',body:JSON.stringify({slug,baseUrl,healthCheckUrl,upstreamAuthRef,privacyDeclaration,rateLimitPerMinute:60,timeoutMs:30000})});
+   notice('API imported as '+result.listing.status+' draft. Configure all six Basic/Plus/Pro plans, then submit for security review.');
+   document.querySelector('[data-tab="listings"]').click();await load();
+  }catch(error){notice(error instanceof SyntaxError?'Privacy declaration must be valid JSON.':error.message)}
+ }
+});
 $('api-form').onsubmit=async e=>{e.preventDefault();try{
  const openApiDocument=JSON.parse($('openapi').value),privacyDeclaration=JSON.parse($('privacy').value);
  const plans=buildListingPlans();
