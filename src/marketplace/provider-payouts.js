@@ -9,7 +9,7 @@ export async function verifyPayPalPayoutBatch({batchId,senderItemId,receiver,amo
     typeof senderItemId!=='string'||!/^[A-Za-z0-9._:-]{8,128}$/.test(senderItemId)||
     typeof receiver!=='string'||!/^\S+@\S+\.\S+$/.test(receiver)||
     currency!=='USD'||!Number.isSafeInteger(amountMinor)||amountMinor<1)return {verified:false,reason:'invalid_payout_reference'};
- const token=await getPayPalAccessToken({fetchImpl});
+ const token=await getPayPalAccessToken({fetchImpl,env});
  const base=getPayPalApiBase(env),items=[];
  let totalPages=1;
  for(let page=1;page<=totalPages;page++){
