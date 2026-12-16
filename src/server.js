@@ -38,6 +38,7 @@ import { normalizeExternalReference } from './marketplace/provider-references.js
 import { verifyPayPalPayoutBatch } from './marketplace/provider-payouts.js';
 import { getPayoneerMassPayoutConfig } from './integrations/payoneer.js';
 import { runPaymentRuntimeReadiness } from './marketplace/payment-readiness.js';
+import { listSellerProfiles } from './marketplace/seller-profiles.js';
 const MARKETPLACE_COMMISSION_BPS=1500;
 const OFFICIAL_USDT_BEP20_CONTRACT='0x55d398326f99059ff775485246999027b3197955';
 const OFFICIAL_USDC_SOLANA_MINT='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
@@ -856,6 +857,11 @@ app.post('/api/v1/admin/apis/:id/review',{schema:{body:{type:'object',additional
   await client.query('COMMIT');
   return {id:listing.id,status,decision:req.body.decision};
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+});
+app.get('/api/v1/admin/publisher-profiles',async(req,reply)=>{
+ if(!['owner','admin'].includes(req.user?.role))return reply.code(403).send({error:'Owner/admin review required'});
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ return {profiles:await listSellerProfiles(pool,{status:req.query?.status,limit:req.query?.limit})};
 });
 app.post('/api/v1/admin/publisher-profiles/:id/review',{schema:{body:{type:'object',additionalProperties:false,required:['decision'],properties:{decision:{type:'string',enum:['verified','rejected','suspended']},notes:{type:'string',maxLength:1000}}}}},async(req,reply)=>{
  if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin review required'});

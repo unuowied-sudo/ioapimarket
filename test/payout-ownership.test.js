@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign, createHash } from 'node:crypto';
-import { Wallet } from 'ethers';
-import { verifyOwnerPayoutWalletSignature } from '../src/marketplace/payout-ownership.js';
+import { Wallet, SigningKey } from 'ethers';
+import { verifyOwnerPayoutWalletSignature, hashTronMessage } from '../src/marketplace/payout-ownership.js';
 
 function base58Encode(bytes) {
  const alphabet='123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
@@ -63,4 +63,19 @@ test('payout addresses are checksum-validated, not just shape-matched', () => {
   assert.equal(isValidPayoutAddress('usdc_solana', 'abc'), false);
   assert.equal(isValidPayoutAddress('usdc_solana', '1'.repeat(44)), false);
   assert.equal(isValidPayoutAddress('paypal_business', 'a@b.co'), false);
+});
+
+test('TRC20 payout wallet ownership accepts TronLink signMessageV2 (TRON-prefixed) signatures from the exact address',()=>{
+ const wallet=Wallet.createRandom(),payload=Buffer.concat([Buffer.from([0x41]),Buffer.from(wallet.address.slice(2),'hex')]);
+ const checksum=createHash('sha256').update(createHash('sha256').update(payload).digest()).digest().subarray(0,4);
+ const tronAddress=base58Encode(Buffer.concat([payload,checksum]));
+ const message='IO API Market payout address ownership verification\nChallenge: tronlink-v2-123456789';
+ const signature=new SigningKey(wallet.privateKey).sign(hashTronMessage(message)).serialized;
+ assert.equal(verifyOwnerPayoutWalletSignature({provider:'usdt_trc20',address:tronAddress,message,signature}),true);
+ const other=Wallet.createRandom();
+ const otherSig=new SigningKey(other.privateKey).sign(hashTronMessage(message)).serialized;
+ assert.equal(verifyOwnerPayoutWalletSignature({provider:'usdt_trc20',address:tronAddress,message,signature:otherSig}),false);
+ assert.equal(verifyOwnerPayoutWalletSignature({provider:'usdt_trc20',address:tronAddress,message:message+'x',signature}),false);
+ // A TRON-prefixed signature must not validate for the BEP-20 (Ethereum-prefix) rail.
+ assert.equal(verifyOwnerPayoutWalletSignature({provider:'usdt_bep20',address:wallet.address,message,signature}),false);
 });

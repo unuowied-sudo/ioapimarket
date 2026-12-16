@@ -40,7 +40,7 @@ function renderSellerFinance(data){
  if(pendingWallets.some(x=>x.id===challengePrevious))challengeSelect.value=challengePrevious;
  const verified=p?.verification_status==='verified';
  $('seller-destination-form').querySelector('button[type="submit"]').disabled=!verified;
- $('seller-alternative-destination-form').querySelector('button[type="submit"]').disabled=!verified;
+ $('seller-alternative-destination-form').querySelector('button[type="submit"]').disabled=!verified;$('seller-connect-wallet').disabled=!verified;
  $('seller-payout-form').querySelector('button[type="submit"]').disabled=!verified||!bankDestinations.length;
  $('seller-alt-payout-form').querySelector('button[type="submit"]').disabled=!verified||!usdDestinations.length;
  $('seller-create-challenge').disabled=!verified||!pendingWallets.length;
@@ -124,3 +124,26 @@ document.querySelectorAll('[data-tab]').forEach(tab=>tab.addEventListener('click
  document.querySelectorAll('.workspace-tab-panel').forEach(panel=>panel.classList.toggle('hidden',panel.id!=='tab-'+target));
 }));
 const params=new URLSearchParams(location.search);if(params.get('login')==='success'){history.replaceState({},'',location.pathname);notice('Google sign-in successful.');}restoreSeller();
+$('seller-connect-wallet').onclick=async()=>{
+ const provider=$('seller-alt-provider').value,button=$('seller-connect-wallet'),W=window.IOMWallet;
+ if(!W||!W.supports(provider)){notice('Automatic wallet connection is for USDT TRC-20, USDT BEP-20 and USDC Solana. For PayPal, type the email and press Add USD destination.');return;}
+ if(!W.available(provider)){notice('No '+W.walletName(provider)+' was found in this browser. Install it, or on a phone open this page inside the wallet app\'s browser.');return;}
+ button.disabled=true;const label=button.textContent;
+ try{
+  button.textContent='Connecting wallet…';
+  const address=await W.connect(provider);
+  $('seller-alt-identifier').value=address;
+  button.textContent='Registering address…';
+  const destination=await api('/api/v1/publisher/payout-destinations/alternative',{method:'POST',body:JSON.stringify({provider,payoutIdentifier:address})});
+  button.textContent='Requesting challenge…';
+  const challenge=await api('/api/v1/publisher/payout-destinations/'+encodeURIComponent(destination.id)+'/ownership-challenge',{method:'POST',body:'{}'});
+  button.textContent='Approve the signature in your wallet…';
+  const signature=await W.sign(provider,address,challenge.message);
+  button.textContent='Verifying…';
+  await api('/api/v1/publisher/payout-destinations/'+encodeURIComponent(destination.id)+'/verify-signature',{method:'POST',body:JSON.stringify({message:challenge.message,signature:String(signature).trim()})});
+  $('seller-alt-identifier').value='';
+  notice('Wallet connected and ownership proved. It is now waiting for admin review before payouts can use it.');
+  await load();
+ }catch(error){notice((error?.message||'Wallet connection failed')+' If the address was registered, you can finish with "Generate ownership challenge" below.');try{await load()}catch{}}
+ finally{button.disabled=false;button.textContent=label;}
+};

@@ -1,5 +1,5 @@
 import { createPublicKey, verify as verifyEd25519 } from 'node:crypto';
-import { verifyMessage, getAddress } from 'ethers';
+import { verifyMessage, getAddress, keccak256, concat, toUtf8Bytes, recoverAddress } from 'ethers';
 import { tronAddressHex } from './alternative-payments.js';
 
 function base58Decode(value) {
@@ -14,6 +14,11 @@ function base58Decode(value) {
  return bytes;
 }
 
+// TronLink signMessageV2 (TIP-191) signs keccak256("\x19TRON Signed Message:\n" + byteLength + message).
+const TRON_MESSAGE_PREFIX='\x19TRON Signed Message:\n';
+export function hashTronMessage(message){const bytes=toUtf8Bytes(message);return keccak256(concat([toUtf8Bytes(TRON_MESSAGE_PREFIX),toUtf8Bytes(String(bytes.length)),bytes]));}
+function recoverTronSigner(message,signature){try{return getAddress(recoverAddress(hashTronMessage(message),signature)).toLowerCase();}catch{return null;}}
+
 export function verifyOwnerPayoutWalletSignature({provider,address,message,signature}) {
  if(typeof message!=='string'||message.length<40||message.length>1200||typeof signature!=='string'||signature.length<80||signature.length>300)return false;
  try{
@@ -24,7 +29,9 @@ export function verifyOwnerPayoutWalletSignature({provider,address,message,signa
   if(provider==='usdt_trc20'){
    const hex=tronAddressHex(address);
    if(!hex)return false;
-   return getAddress(verifyMessage(message,signature)).toLowerCase()==='0x'+hex.toLowerCase();
+   const expected='0x'+hex.toLowerCase();
+   let ethereumStyle=null;try{ethereumStyle=getAddress(verifyMessage(message,signature)).toLowerCase();}catch{}
+   return ethereumStyle===expected||recoverTronSigner(message,signature)===expected;
   }
   if(provider==='usdc_solana'){
    const publicBytes=base58Decode(address),signatureBytes=base58Decode(signature);
