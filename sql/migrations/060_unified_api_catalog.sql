@@ -66,3 +66,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS marketplace_api_catalog_claim_pending_uq
 INSERT INTO marketplace_api_catalog_sources(source_key,display_name,source_url)
 VALUES('apis_guru','APIs.guru OpenAPI Directory','https://api.apis.guru/v2/list.json')
 ON CONFLICT(source_key) DO UPDATE SET display_name=EXCLUDED.display_name,source_url=EXCLUDED.source_url,updated_at=now();
+
+CREATE UNIQUE INDEX IF NOT EXISTS marketplace_api_catalog_one_approved_claim_uq
+ ON marketplace_api_catalog_claims(catalog_entry_id) WHERE status='approved';
+CREATE UNIQUE INDEX IF NOT EXISTS marketplace_api_catalog_one_listing_uq
+ ON marketplace_api_catalog_entries(linked_listing_id) WHERE linked_listing_id IS NOT NULL;
