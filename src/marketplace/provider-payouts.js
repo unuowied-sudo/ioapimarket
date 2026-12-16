@@ -1,8 +1,4 @@
-import { getPayPalAccessToken } from './alternative-payments.js';
-
-function paypalApiBase(env=process.env){
- return env.PAYPAL_ENV==='live'?'https://api-m.paypal.com':'https://api-m.sandbox.paypal.com';
-}
+import { getPayPalAccessToken, getPayPalApiBase } from './alternative-payments.js';
 function paypalAmountMatches(value,amountMinor){
  if(typeof value!=='string'||!/^(0|[1-9][0-9]*)(\.[0-9]{1,2})?$/.test(value)||!Number.isSafeInteger(amountMinor)||amountMinor<1)return false;
  const [whole,fraction='']=value.split('.');
@@ -14,7 +10,7 @@ export async function verifyPayPalPayoutBatch({batchId,senderItemId,receiver,amo
     typeof receiver!=='string'||!/^\S+@\S+\.\S+$/.test(receiver)||
     currency!=='USD'||!Number.isSafeInteger(amountMinor)||amountMinor<1)return {verified:false,reason:'invalid_payout_reference'};
  const token=await getPayPalAccessToken({fetchImpl});
- const base=paypalApiBase(env),items=[];
+ const base=getPayPalApiBase(env),items=[];
  let totalPages=1;
  for(let page=1;page<=totalPages;page++){
   if(page>100)throw new Error('PayPal payout batch exceeds safe reconciliation page limit');
