@@ -614,7 +614,7 @@ app.post('/api/v1/admin/api-library/import',{schema:{body:{type:'object',additio
  if(!pool)return reply.code(503).send({error:'Database is required'});
  if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin access required'});
  try{return req.body.source==='apis_guru'?await importApisGuruCatalog(pool,req.user.id):await importOpenApiCatalog(pool,req.user.id);}
- catch(error){req.log.error({err:error},'API catalog import failed');await pool.query("UPDATE marketplace_api_catalog_sources SET last_error_code='SOURCE_IMPORT_FAILED',updated_at=now() WHERE source_key=$1").catch(()=>{});return reply.code(502).send({error:'API catalog source could not be imported'});}
+ catch(error){req.log.error({err:error},'API catalog import failed');await pool.query("UPDATE marketplace_api_catalog_sources SET last_error_code='SOURCE_IMPORT_FAILED',updated_at=now() WHERE source_key=$1",[req.body.source]).catch(()=>{});return reply.code(502).send({error:'API catalog source could not be imported'});}
 });
 app.get('/api/v1/admin/api-library',async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
