@@ -2070,7 +2070,7 @@ app.post('/api/v1/admin/payout-destinations/:id/review',{schema:{body:{type:'obj
    if(!seller||seller.verification_status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Seller identity must remain verified during payout destination review'});}
   }
   if(req.body.decision==='verified'&&destination.beneficiary_type==='owner'){
-   const expectedOwnerAccountType={paypal_business:'business',bank_transfer:'business',wise_business:'business',payoneer_business:'personal',usdt_trc20:'personal',usdt_bep20:'personal',usdc_solana:'personal'}[destination.provider];
+   const expectedOwnerAccountType={paypal_business:'business',bank_transfer:'business',payoneer_business:'personal',usdt_trc20:'personal',usdt_bep20:'personal',usdc_solana:'personal'}[destination.provider];
    if(!expectedOwnerAccountType||destination.owner_account_type!==expectedOwnerAccountType){await client.query('ROLLBACK');return reply.code(409).send({error:'Owner payout account type does not match the approved provider policy'});}
   }
   if(destination.provider==='wise_business'&&req.body.decision==='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Wise is retired and historical destinations cannot be reactivated'});}
