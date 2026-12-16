@@ -32,7 +32,7 @@ The active product payment/payout ecosystem is limited to:
 - USDT on BNB Smart Chain (BEP-20).
 - USDC on Solana.
 
-Wise and Lemon Squeezy are retired and must not be reintroduced as active methods. Do not add Xendit or substitute another provider without an explicit product decision. Payoneer Mass Payout remains gated on provider program approval. Owner Payoneer withdrawals use a personal recipient where supported; Owner PayPal withdrawals remain on the business-account path. Seller and Buyer PayPal/crypto use is subject to the applicable destination verification and settlement controls.
+Wise and the retired hosted-checkout provider are retired and must not be reintroduced as active methods. Do not add Xendit or substitute another provider without an explicit product decision. Payoneer Mass Payout remains gated on provider program approval. Owner Payoneer withdrawals use a personal recipient where supported; Owner PayPal withdrawals remain on the business-account path. Seller and Buyer PayPal/crypto use is subject to the applicable destination verification and settlement controls.
 
 Payout requests are not provider transfers. Keep payouts manual until provider sandbox onboarding, destination verification, independent reviewer controls, failure/return handling, and statement reconciliation have been tested end-to-end. Never use production funds for tests.
 
