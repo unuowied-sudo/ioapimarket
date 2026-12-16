@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeApisGuruDirectory } from '../src/marketplace/api-catalog-import.js';
+import { readFile } from 'node:fs/promises';
+const server=await readFile(new URL('../src/server.js',import.meta.url),'utf8');
+const migration=await readFile(new URL('../sql/migrations/060_unified_api_catalog.sql',import.meta.url),'utf8');
+const sellerUi=await readFile(new URL('../public/seller.js',import.meta.url),'utf8');
 
 const directory={
  'example.com':{
@@ -38,4 +42,17 @@ test('prefers preferred API versions and excludes non-HTTPS specification URLs',
 test('rejects malformed directory payloads',()=>{
  assert.throws(()=>normalizeApisGuruDirectory(null),/Invalid APIs.guru/);
  assert.throws(()=>normalizeApisGuruDirectory([]),/Invalid APIs.guru/);
+});
+
+test('catalog discovery is integrated with Seller claims and Admin review, not auto-published',()=>{
+ assert.match(server,/api\\/v1\\/admin\\/api-library\\/import/);
+ assert.match(server,/api\\/v1\\/publisher\\/api-library\\/:id\\/claim/);
+ assert.match(server,/api\\/v1\\/admin\\/api-library\\/claims\\/:id\\/review/);
+ assert.match(server,/fetchCatalogOpenApiSpec\\(entry\\.spec_url\\)/);
+ assert.match(server,/Configure Basic, Plus and Pro pricing/);
+ assert.match(migration,/status text NOT NULL DEFAULT 'discovered'/);
+ assert.match(migration,/status text NOT NULL DEFAULT 'pending'/);
+ assert.match(sellerUi,/data-library-claim/);
+ assert.match(sellerUi,/data-library-import/);
+ assert.match(server,/MARKETPLACE_COMMISSION_BPS\\|\\|'1500'/);
 });
