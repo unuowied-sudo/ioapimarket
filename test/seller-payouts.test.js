@@ -175,7 +175,7 @@ test('independent admin review accepts seller PayPal evidence and seller signed 
  assert.match(destinationReview,/destination\.provider!=='paypal_business'/);
  assert.match(destinationReview,/manual_paypal_review/);
  assert.match(destinationReview,/note\.length<8\|\|evidence\.length<8/);
- assert.match(destinationReview,/destination\.beneficiary_type\)\|\|destination\.ownership_proof_method!=='wallet_signature'/);
+ assert.match(destinationReview,/destination\.beneficiary_type\)\|\|!isSellerCryptoProofMethod\(destination\.ownership_proof_method\)/);
  assert.match(destinationReview,/manual_bank_review/);
 });
 
@@ -261,7 +261,7 @@ test('admin destination review supports seller PayPal and signed crypto wallets 
  assert.match(destinationReview,/SELECT verification_status FROM developer_profiles WHERE id=\$1 FOR UPDATE/);
  assert.match(destinationReview,/seller\.verification_status!=='verified'/);
  assert.match(destinationReview,/destination\.provider!=='paypal_business'/);
- assert.match(destinationReview,/destination\.ownership_proof_method!=='wallet_signature'/);
+ assert.match(destinationReview,/!isSellerCryptoProofMethod\(destination\.ownership_proof_method\)/);
 });
 
 test('seller payout identifiers, signed challenge messages and signatures are redacted from request logs',()=>{
