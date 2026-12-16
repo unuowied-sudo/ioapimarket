@@ -250,7 +250,7 @@
       $('payout-review-card').classList.toggle('hidden', user.role !== 'admin');$('payout-destination-review-card').classList.toggle('hidden', user.role !== 'admin');$('settlement-account-review-card').classList.toggle('hidden',user.role!=='admin');$('wallet-payment-review-card').classList.toggle('hidden',user.role!=='admin');$('wallet-hold-review-card').classList.toggle('hidden',user.role!=='admin');
       if (user.role === 'viewer') $('campaign-form-card').classList.add('hidden');
     }
-    $('login').addEventListener('click', async () => {
+    $('login')?.addEventListener('click', async () => {
       $('login-message').textContent = 'Signing in…';
       try {
         const data = await api('/api/v1/auth/login', {method:'POST',body:JSON.stringify({email:$('email').value,password:$('password').value})});
@@ -265,7 +265,7 @@
       sessionToken = null; currentUser = null;
       $('workspace').classList.add('hidden'); $('login-card').classList.remove('hidden');
       $('logout').classList.add('hidden'); $('current-account').classList.add('hidden'); $('current-account-email').textContent = ''; $('session-state').textContent = 'Not connected';
-      $('password').value = '';
+      if ($('password')) $('password').value = '';
     });
     $('mcp-create-form').addEventListener('submit',async event=>{
       event.preventDefault();
