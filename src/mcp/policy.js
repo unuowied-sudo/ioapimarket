@@ -34,7 +34,7 @@ function ipv6ToBigInt(input) {
   if ((halves.length === 1 && missing !== 0) || (halves.length === 2 && missing < 1)) return null;
   const groups = [...left, ...Array(missing).fill('0'), ...right];
   if (groups.length !== 8 || groups.some(g => !/^[0-9a-f]{1,4}$/.test(g))) return null;
-  return BigInt('0x' + groups.join(''));
+  return BigInt('0x' + groups.map(group => group.padStart(4, '0')).join(''));
 }
 
 function isPrivateIPv6(ip) {
