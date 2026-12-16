@@ -91,7 +91,7 @@ test('Admin cannot verify PayPal or crypto destinations without ownership proof'
  const reviewEnd=server.indexOf("app.post('/api/v1/admin/payouts/:id/review'",reviewStart);
  const review=server.slice(reviewStart,reviewEnd);
  assert.match(review,/destination\.destination_kind==='paypal'/);
- assert.match(review,/ownership_proof_method!=='wallet_signature'/);
+ assert.match(review,/!isSellerCryptoProofMethod\(destination\.ownership_proof_method\)/);
  const queueStart=server.indexOf("app.get('/api/v1/admin/payout-destinations'");
  const queueEnd=server.indexOf("app.post('/api/v1/admin/payout-destinations/:id/review'",queueStart);
  assert.match(server.slice(queueStart,queueEnd),/payout_identifier_masked/);
@@ -144,7 +144,7 @@ test('admin approval validates exact alternative payout provider, asset, network
  assert.match(route,/cryptoOk/);
  assert.match(route,/cryptoPayoutRailConfigReady\(destination\.provider\)/);
  assert.ok(route.includes('payout.payout_asset===cryptoExpected[0]'));
- assert.ok(route.includes("destination.ownership_proof_method==='wallet_signature'"));
+ assert.ok(route.includes("isSellerCryptoProofMethod(destination.ownership_proof_method)"));
 });
 
 test('crypto settlement verifies exact outgoing recipient, treasury source and chain transaction',()=>{

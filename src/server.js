@@ -39,6 +39,7 @@ import { verifyPayPalPayoutBatch } from './marketplace/provider-payouts.js';
 import { getPayoneerMassPayoutConfig } from './integrations/payoneer.js';
 import { runPaymentRuntimeReadiness } from './marketplace/payment-readiness.js';
 import { listSellerProfiles, approveSellerAndConnectWallets, SELLER_WALLET_ONBOARDING_STATUSES } from './marketplace/seller-profiles.js';
+import { isSellerCryptoProofMethod, payoutAddressProblem, issueTransferChallenge, checkTransferVerification, sweepPendingTransferVerifications, confirmAddressWithoutProof, challengeView, sellerWalletCoolingHours, sellerPayoutMinimumMinor } from './marketplace/seller-wallet-transfer.js';
 const MARKETPLACE_COMMISSION_BPS=1500;
 const OFFICIAL_USDT_BEP20_CONTRACT='0x55d398326f99059ff775485246999027b3197955';
 const OFFICIAL_USDC_SOLANA_MINT='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
@@ -64,6 +65,7 @@ const host = runtimeConfig.host;
 const origins = runtimeConfig.origins;
 const runtime = new McpRuntime({ logger: app.log });
 let refundWorkerTimer = null;
+let sellerWalletTransferTimer = null;
 const publicUrl = process.env.APP_PUBLIC_URL || '';
 const googleClientId = process.env.GOOGLE_OAUTH_CLIENT_ID || '';
 const googleClientSecret = process.env.GOOGLE_OAUTH_CLIENT_SECRET || '';
@@ -458,7 +460,7 @@ app.post('/api/v1/customers/wallet/alternative-topups/tx',{schema:{body:{type:'o
   const locked=(await client.query("SELECT * FROM marketplace_alt_payment_intents WHERE id=$1 AND customer_id=$2 FOR UPDATE",[intent.id,customer.id])).rows[0];
   if(!locked||locked.status!=='awaiting_payment'){await client.query('ROLLBACK');return reply.code(409).send({error:'Payment intent has already been processed'});}
   if(new Date(locked.expires_at).getTime()<=submittedAt){await client.query('ROLLBACK');return reply.code(409).send({error:'Payment intent expired before transaction submission'});}
-  const duplicate=(await client.query("SELECT id FROM marketplace_alt_payment_intents WHERE transaction_reference=$1",[transactionReference])).rows[0];
+  const duplicate=(await client.query("SELECT id FROM marketplace_alt_payment_intents WHERE transaction_reference=$1 UNION ALL SELECT id FROM marketplace_payout_destinations WHERE ownership_proof_method='verification_transfer' AND ownership_proof_reference=$1 LIMIT 1",[transactionReference])).rows[0];
   if(duplicate){await client.query('ROLLBACK');return reply.code(409).send({error:'Transaction has already been claimed'});}
   const walletId=await ensureBillingAccount(client,{type:'buyer_wallet',ownerRef:customer.id,currency:'USD',normalBalance:'credit'});
   const clearingId=await ensureBillingAccount(client,{type:'psp_clearing',ownerRef:providerClearingOwnerRef(locked.payment_method),currency:'USD',normalBalance:'debit'});
@@ -1826,12 +1828,13 @@ app.get('/api/v1/publisher/finance',async(req,reply)=>{
  const currencyRows=(await pool.query("SELECT DISTINCT currency FROM marketplace_billing_accounts WHERE account_type='seller_payable' AND owner_ref=$1 ORDER BY currency",[profile.id])).rows;
  const balances={};for(const item of currencyRows)balances[item.currency]=await getBillingBalance(pool,{type:'seller_payable',ownerRef:profile.id,currency:item.currency});
  if(!Object.hasOwn(balances,'IDR'))balances.IDR=balance;
- const destinations=(await pool.query("SELECT id,provider,destination_kind,payout_currency,payout_asset,payout_network,payout_identifier_masked,ownership_proof_method,ownership_proof_verified_at,bank_code,account_name,account_last4,status,is_default,created_at FROM marketplace_payout_destinations WHERE beneficiary_type='developer' AND beneficiary_id=$1 ORDER BY created_at DESC",[profile.id])).rows;
+ const destinationRows=(await pool.query("SELECT d.id,d.provider,d.destination_kind,d.payout_currency,d.payout_asset,d.payout_network,d.payout_identifier_masked,d.label,d.ownership_proof_method,d.ownership_proof_verified_at,d.payout_cooling_until,d.transfer_challenge_units,d.transfer_challenge_display,d.transfer_challenge_deposit_address,d.transfer_challenge_issued_at,d.transfer_challenge_expires_at,d.bank_code,d.account_name,d.account_last4,d.status,d.is_default,d.created_at,(SELECT count(*)::int FROM marketplace_payout_requests r WHERE r.destination_id=d.id AND r.status='paid') AS paid_payouts FROM marketplace_payout_destinations d WHERE d.beneficiary_type='developer' AND d.beneficiary_id=$1 ORDER BY d.created_at DESC",[profile.id])).rows;
+ const destinations=destinationRows.map(({transfer_challenge_units,transfer_challenge_display,transfer_challenge_deposit_address,transfer_challenge_issued_at,transfer_challenge_expires_at,...d})=>({...d,transfer_challenge:d.status==='pending'&&transfer_challenge_units&&new Date(transfer_challenge_expires_at).getTime()>Date.now()?challengeView({provider:d.provider,transfer_challenge_units,transfer_challenge_display,transfer_challenge_deposit_address,transfer_challenge_issued_at,transfer_challenge_expires_at}):null}));
  const payouts=(await pool.query("SELECT id,amount_minor,currency,payout_asset,payout_network,status,provider_reference,payout_transaction_hash,requested_at,processed_at,failure_code,payout_provider FROM marketplace_payout_requests WHERE beneficiary_type='developer' AND beneficiary_id=$1 ORDER BY requested_at DESC LIMIT 50",[profile.id])).rows;
- return {profile,availableBalanceMinor:balance,currency:'IDR',balances,destinations,payouts};
+ return {profile,availableBalanceMinor:balance,currency:'IDR',balances,destinations,payouts,payoutPolicy:{minimumMinor:sellerPayoutMinimumMinor(),walletCoolingHours:sellerWalletCoolingHours()}};
 });
 app.post('/api/v1/publisher/payout-destinations',async(req,reply)=>reply.code(410).send({error:'Bank payouts are no longer offered. Connect a crypto payout wallet instead.'}));
-app.post('/api/v1/publisher/payout-destinations/alternative',{config:{rateLimit:{max:5,timeWindow:'15 minutes'}},schema:{body:{type:'object',additionalProperties:false,required:['provider','payoutIdentifier'],properties:{provider:{type:'string',enum:['usdt_trc20','usdt_bep20','usdc_solana']},payoutIdentifier:{type:'string',minLength:3,maxLength:254}}}}},async(req,reply)=>{
+app.post('/api/v1/publisher/payout-destinations/alternative',{config:{rateLimit:{max:5,timeWindow:'15 minutes'}},schema:{body:{type:'object',additionalProperties:false,required:['provider','payoutIdentifier'],properties:{provider:{type:'string',enum:['usdt_trc20','usdt_bep20','usdc_solana']},payoutIdentifier:{type:'string',minLength:3,maxLength:254},label:{type:'string',minLength:1,maxLength:60}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  const profile=(await pool.query("SELECT id,verification_status FROM developer_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
  if(!profile)return reply.code(409).send({error:'Create a seller profile first'});
@@ -1854,11 +1857,14 @@ app.post('/api/v1/publisher/payout-destinations/alternative',{config:{rateLimit:
    if(!isValidPayoutAddress('usdc_solana',value))return reply.code(400).send({error:'USDC Solana requires a valid Solana address'});
    asset='USDC';network='SOLANA';
   }
+  const problem=payoutAddressProblem(provider,value);
+  if(problem)return reply.code(400).send({error:problem});
   masked=value.slice(0,6)+'…'+value.slice(-4);
  }
+ const label=typeof req.body.label==='string'&&req.body.label.trim()?req.body.label.trim().slice(0,60):null;
  let encrypted,fingerprint;
  try{encrypted=encryptPayoutIdentifier(value);fingerprint=payoutIdentifierFingerprint(value,{caseSensitive:provider==='usdt_trc20'||provider==='usdc_solana'});}catch{return reply.code(400).send({error:'Invalid payout identifier'});}
- const result=await pool.query("INSERT INTO marketplace_payout_destinations(beneficiary_type,beneficiary_id,provider,destination_kind,payout_currency,payout_asset,payout_network,payout_identifier_ciphertext,payout_identifier_fingerprint,payout_identifier_masked,account_fingerprint,status) VALUES('developer',$1,$2,$3,'USD',$4,$5,$6,$7,$8,$7,'pending') ON CONFLICT DO NOTHING RETURNING id,provider,destination_kind,payout_currency,payout_asset,payout_network,payout_identifier_masked,status,created_at",[profile.id,provider,kind,asset,network,encrypted,fingerprint,masked]);
+ const result=await pool.query("INSERT INTO marketplace_payout_destinations(beneficiary_type,beneficiary_id,provider,destination_kind,payout_currency,payout_asset,payout_network,payout_identifier_ciphertext,payout_identifier_fingerprint,payout_identifier_masked,account_fingerprint,status,label) VALUES('developer',$1,$2,$3,'USD',$4,$5,$6,$7,$8,$7,'pending',$9) ON CONFLICT DO NOTHING RETURNING id,provider,destination_kind,payout_currency,payout_asset,payout_network,payout_identifier_masked,label,status,created_at",[profile.id,provider,kind,asset,network,encrypted,fingerprint,masked,label]);
  if(!result.rows[0])return reply.code(409).send({error:'Payout destination already exists or could not be registered'});
  return reply.code(201).send(result.rows[0]);
 });
@@ -1891,10 +1897,48 @@ app.post('/api/v1/publisher/payout-destinations/:id/verify-signature',{config:{r
   if(!verifyOwnerPayoutWalletSignature({provider:destination.provider,address,message:req.body.message,signature:req.body.signature})){await client.query('ROLLBACK');return reply.code(400).send({error:'Wallet signature does not prove control of this exact payout address'});}
   // A valid signature from the exact address proves control, so the Seller's own wallet is connected immediately.
   // Money still moves only through payout requests, which keep independent admin approval and on-chain settlement checks.
-  await client.query("UPDATE marketplace_payout_destinations SET status='verified',ownership_proof_method='wallet_signature',ownership_proof_verified_at=now(),ownership_verified_by=NULL,ownership_challenge_hash=NULL,ownership_challenge_expires_at=NULL,updated_at=now() WHERE id=$1",[destination.id]);
+  await client.query("UPDATE marketplace_payout_destinations SET status='verified',ownership_proof_method='wallet_signature',ownership_proof_verified_at=now(),ownership_verified_by=NULL,payout_cooling_until=now()+make_interval(hours=>$2),ownership_challenge_hash=NULL,ownership_challenge_expires_at=NULL,transfer_challenge_units=NULL,transfer_challenge_display=NULL,transfer_challenge_expires_at=NULL,transfer_scan_cursor=NULL,updated_at=now() WHERE id=$1",[destination.id,sellerWalletCoolingHours()]);
   await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.seller_payout_wallet_ownership_proved','payout_destination',$2,$3::jsonb)",[req.user.id,destination.id,JSON.stringify({provider:destination.provider,method:'wallet_signature',autoConnected:true})]);
   await client.query('COMMIT');return {id:destination.id,ownershipProof:'verified',destinationStatus:'verified',nextStep:profile.verification_status==='verified'?'Ready for payout requests':'Platform owner verifies the Seller account'};
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+});
+async function sellerWalletProfile(req,reply){
+ if(!pool){reply.code(503).send({error:'Database is required'});return null;}
+ const profile=(await pool.query("SELECT id,verification_status FROM developer_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
+ if(!profile||!SELLER_WALLET_ONBOARDING_STATUSES.has(profile.verification_status)){reply.code(403).send({error:'Seller profile is not allowed to register payout wallets'});return null;}
+ return profile;
+}
+// Option 1: verify by sending a small unique amount from the wallet to the platform deposit address (no signature needed).
+app.post('/api/v1/publisher/payout-destinations/:id/transfer-challenge',{config:{rateLimit:{max:10,timeWindow:'15 minutes'}}},async(req,reply)=>{
+ const profile=await sellerWalletProfile(req,reply);if(!profile)return reply;
+ const result=await issueTransferChallenge(pool,{destinationId:req.params.id,profileId:profile.id});
+ if(result.error)return reply.code(result.status).send({error:result.error});
+ reply.header('Cache-Control','no-store, private');return result.challenge;
+});
+app.post('/api/v1/publisher/payout-destinations/:id/transfer-check',{config:{rateLimit:{max:30,timeWindow:'15 minutes'}},schema:{body:{type:'object',additionalProperties:false,properties:{transactionId:{type:'string',minLength:32,maxLength:120}}}}},async(req,reply)=>{
+ const profile=await sellerWalletProfile(req,reply);if(!profile)return reply;
+ let result;
+ try{result=await checkTransferVerification(pool,{destinationId:req.params.id,profileId:profile.id,actorId:req.user.id,manualTxId:req.body?.transactionId||null});}
+ catch(error){req.log.warn({err:error},'Seller wallet transfer check unavailable');return reply.code(502).send({error:'Blockchain is temporarily unreachable. We keep checking automatically.'});}
+ if(result.status==='not_found')return reply.code(404).send({error:'Payout wallet not found'});
+ if(result.status==='invalid_transaction_id')return reply.code(400).send({error:'That transaction id does not look right for this network'});
+ if(result.status==='mismatch')return reply.code(409).send({error:'That transaction is not the exact verification transfer from this wallet',reason:result.reason});
+ return result;
+});
+// Option 2: no ownership proof; the Seller re-types the full address and accepts the risk.
+app.post('/api/v1/publisher/payout-destinations/:id/confirm-address',{config:{rateLimit:{max:10,timeWindow:'15 minutes'}},schema:{body:{type:'object',additionalProperties:false,required:['address','acknowledgeNoOwnershipProof'],properties:{address:{type:'string',minLength:20,maxLength:64},acknowledgeNoOwnershipProof:{type:'boolean',const:true}}}}},async(req,reply)=>{
+ const profile=await sellerWalletProfile(req,reply);if(!profile)return reply;
+ const result=await confirmAddressWithoutProof(pool,{destinationId:req.params.id,profileId:profile.id,typedAddress:req.body.address,actorId:req.user.id});
+ if(result.error)return reply.code(result.status).send({error:result.error});
+ return result;
+});
+// Address book: Sellers name their wallets (for example "Binance USDT TRC20"); the network stays locked to the saved wallet.
+app.post('/api/v1/publisher/payout-destinations/:id/label',{schema:{body:{type:'object',additionalProperties:false,required:['label'],properties:{label:{type:'string',minLength:1,maxLength:60}}}}},async(req,reply)=>{
+ const profile=await sellerWalletProfile(req,reply);if(!profile)return reply;
+ const label=req.body.label.trim();if(!label)return reply.code(400).send({error:'Enter a label'});
+ const row=(await pool.query("UPDATE marketplace_payout_destinations SET label=$1,updated_at=now() WHERE id=$2 AND beneficiary_type='developer' AND beneficiary_id=$3 AND status<>'disabled' RETURNING id,label",[label,req.params.id,profile.id])).rows[0];
+ if(!row)return reply.code(404).send({error:'Payout wallet not found'});
+ return row;
 });
 app.post('/api/v1/publisher/payouts/alternative',{schema:{body:{type:'object',additionalProperties:false,required:['destinationId','amountMinor','providerFeeAcknowledged','feeDisclosureVersion'],properties:{destinationId:{type:'string',format:'uuid'},amountMinor:{type:'integer',minimum:1,maximum:1000000000},providerFeeAcknowledged:{type:'boolean',const:true},feeDisclosureVersion:{type:'string',maxLength:64}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
@@ -1908,12 +1952,16 @@ if(req.body.feeDisclosureVersion!==PROVIDER_FEE_DISCLOSURE_VERSION)return reply.
   if(!profile||profile.verification_status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Verified seller profile is required'});}
   const prior=(await client.query("SELECT id,beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,payout_asset,payout_network,payout_amount_units,status,requested_at FROM marketplace_payout_requests WHERE idempotency_key=$1",[idempotencyKey])).rows[0];
   if(prior){if(prior.beneficiary_type!=='developer'||prior.beneficiary_id!==profile.id||prior.destination_id!==req.body.destinationId||Number(prior.amount_minor)!==req.body.amountMinor||prior.currency!=='USD'){await client.query('ROLLBACK');return reply.code(409).send({error:'Idempotency-Key was already used for a different payout request'});}await client.query('COMMIT');return reply.code(200).send({...prior,replayed:true});}
-  const destination=(await client.query("SELECT id,provider,destination_kind,payout_currency,payout_asset,payout_network,ownership_proof_method,ownership_proof_verified_at,status FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='developer' AND beneficiary_id=$2 FOR UPDATE",[req.body.destinationId,profile.id])).rows[0];
+  const destination=(await client.query("SELECT id,provider,destination_kind,payout_currency,payout_asset,payout_network,payout_identifier_ciphertext,ownership_proof_method,ownership_proof_verified_at,payout_cooling_until,status FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type='developer' AND beneficiary_id=$2 FOR UPDATE",[req.body.destinationId,profile.id])).rows[0];
   if(!destination||destination.status!=='verified'||destination.payout_currency!=='USD'){await client.query('ROLLBACK');return reply.code(409).send({error:'Verified seller PayPal or crypto destination required'});}
+  const minimumMinor=sellerPayoutMinimumMinor();
+  if(req.body.amountMinor<minimumMinor){await client.query('ROLLBACK');return reply.code(400).send({error:'Minimum payout is USD '+(minimumMinor/100).toFixed(2),minimumMinor});}
+  if(destination.payout_cooling_until&&new Date(destination.payout_cooling_until).getTime()>Date.now()){await client.query('ROLLBACK');return reply.code(409).send({error:'This wallet was added recently. For your security, payouts to it open at '+new Date(destination.payout_cooling_until).toISOString(),availableAt:destination.payout_cooling_until});}
+  if(destination.destination_kind==='crypto'){let problem;try{problem=payoutAddressProblem(destination.provider,decryptPayoutIdentifier(destination.payout_identifier_ciphertext));}catch{problem='Saved payout address could not be read';}if(problem){await client.query('ROLLBACK');return reply.code(409).send({error:problem});}}
   const cryptoRails={usdt_trc20:{asset:'USDT',network:'TRC20',decimals:6},usdt_bep20:{asset:'USDT',network:'BEP20',decimals:18},usdc_solana:{asset:'USDC',network:'SOLANA',decimals:6}};
   let asset=null,network=null,units=null;
   if(destination.destination_kind==='paypal'){if(destination.provider!=='paypal_business'||destination.payout_asset||destination.payout_network||destination.ownership_proof_method!=='manual_paypal_review'||!destination.ownership_proof_verified_at){await client.query('ROLLBACK');return reply.code(409).send({error:'Independently verified PayPal destination required'});}}
-  else if(destination.destination_kind==='crypto'){const rail=cryptoRails[destination.provider];if(!rail||!cryptoPayoutRailConfigReady(destination.provider)||destination.payout_asset!==rail.asset||destination.payout_network!==rail.network||destination.ownership_proof_method!=='wallet_signature'||!destination.ownership_proof_verified_at){await client.query('ROLLBACK');return reply.code(409).send({error:'Verified crypto rail, treasury configuration and wallet ownership proof required'});}asset=rail.asset;network=rail.network;units=amountMinorToTokenUnits(req.body.amountMinor,rail.decimals);}
+  else if(destination.destination_kind==='crypto'){const rail=cryptoRails[destination.provider];if(!rail||!cryptoPayoutRailConfigReady(destination.provider)||destination.payout_asset!==rail.asset||destination.payout_network!==rail.network||!isSellerCryptoProofMethod(destination.ownership_proof_method)||!destination.ownership_proof_verified_at){await client.query('ROLLBACK');return reply.code(409).send({error:'Verified crypto rail, treasury configuration and wallet ownership proof required'});}asset=rail.asset;network=rail.network;units=amountMinorToTokenUnits(req.body.amountMinor,rail.decimals);}
   else{await client.query('ROLLBACK');return reply.code(409).send({error:'Unsupported seller payout destination'});}
   await client.query("SELECT pg_advisory_xact_lock(hashtext('developer-alternative-payout'),hashtext($1))",[profile.id]);
   const balance=BigInt(await getBillingBalance(client,{type:'seller_payable',ownerRef:profile.id,currency:'USD'}));
@@ -2124,7 +2172,7 @@ app.post('/api/v1/admin/payout-destinations/:id/review',{schema:{body:{type:'obj
    if(destination.beneficiary_type!=='owner'||destination.provider!=='payoneer_business'||process.env.PAYONEER_LIVE_ENABLED!=='true'||process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true'||!getPayoneerMassPayoutConfig().enabled||note.length<8||evidence.length<8){await client.query('ROLLBACK');return reply.code(400).send({error:'Payoneer payee verification requires active Mass Payout eligibility, independent evidence reference, and review note (8+ characters each)'});}
    proofMethod='manual_payoneer_payee_review';proofVerifiedAt=new Date().toISOString();proofReference=evidence;
   }else if(req.body.decision==='verified'&&destination.destination_kind==='crypto'){
-   if(!['owner','developer'].includes(destination.beneficiary_type)||destination.ownership_proof_method!=='wallet_signature'||!destination.ownership_proof_verified_at){await client.query('ROLLBACK');return reply.code(409).send({error:'A valid signed wallet ownership challenge is required before admin review'});}
+   if(!['owner','developer'].includes(destination.beneficiary_type)||!isSellerCryptoProofMethod(destination.ownership_proof_method)||!destination.ownership_proof_verified_at){await client.query('ROLLBACK');return reply.code(409).send({error:'A valid signed wallet ownership challenge is required before admin review'});}
   }
   const result=await client.query("UPDATE marketplace_payout_destinations SET status=$1,ownership_proof_method=COALESCE($2,ownership_proof_method),ownership_proof_reference=COALESCE($3,ownership_proof_reference),ownership_proof_verified_at=COALESCE($4,ownership_proof_verified_at),ownership_verified_by=CASE WHEN $2 IS NOT NULL THEN $5 ELSE ownership_verified_by END,updated_at=now() WHERE id=$6 RETURNING id,beneficiary_type,status,destination_kind,ownership_proof_method,ownership_proof_verified_at",[req.body.decision,['manual_paypal_review','manual_bank_review','manual_payoneer_payee_review'].includes(proofMethod)?proofMethod:null,proofReference,['manual_paypal_review','manual_bank_review','manual_payoneer_payee_review'].includes(proofMethod)?proofVerifiedAt:null,req.user.id,req.params.id]);
   await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_destination_reviewed','payout_destination',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({decision:req.body.decision,note:req.body.note||null,proofMethod:proofMethod||null,proofReference})]);
@@ -2153,7 +2201,7 @@ app.post('/api/v1/admin/payouts/:id/review',{schema:{body:{type:'object',additio
     const payoneerOk=destination&&process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED==='true'&&getPayoneerMassPayoutConfig().enabled&&payout.payout_provider===destination.provider&&payout.currency==='USD'&&destination.destination_kind==='payoneer'&&destination.provider==='payoneer_business'&&destination.owner_account_type==='personal'&&destination.payout_currency==='USD'&&destination.ownership_proof_method==='manual_payoneer_payee_review'&&destination.ownership_proof_verified_at;
     const cryptoRails={usdt_trc20:['USDT','TRC20',6],usdt_bep20:['USDT','BEP20',18],usdc_solana:['USDC','SOLANA',6]};
     const cryptoExpected=destination&&cryptoRails[destination.provider];
-    const cryptoOk=destination&&payout.payout_provider===destination.provider&&cryptoPayoutRailConfigReady(destination.provider)&&payout.currency==='USD'&&destination.destination_kind==='crypto'&&destination.payout_currency==='USD'&&destination.owner_account_type==='personal'&&cryptoExpected&&destination.payout_asset===cryptoExpected[0]&&destination.payout_network===cryptoExpected[1]&&payout.payout_asset===cryptoExpected[0]&&payout.payout_network===cryptoExpected[1]&&destination.ownership_proof_method==='wallet_signature'&&destination.ownership_proof_verified_at&&payout.payout_amount_units&&String(payout.payout_amount_units)===amountMinorToTokenUnits(Number(payout.amount_minor),cryptoExpected[2]);
+    const cryptoOk=destination&&payout.payout_provider===destination.provider&&cryptoPayoutRailConfigReady(destination.provider)&&payout.currency==='USD'&&destination.destination_kind==='crypto'&&destination.payout_currency==='USD'&&destination.owner_account_type==='personal'&&cryptoExpected&&destination.payout_asset===cryptoExpected[0]&&destination.payout_network===cryptoExpected[1]&&payout.payout_asset===cryptoExpected[0]&&payout.payout_network===cryptoExpected[1]&&isSellerCryptoProofMethod(destination.ownership_proof_method)&&destination.ownership_proof_verified_at&&payout.payout_amount_units&&String(payout.payout_amount_units)===amountMinorToTokenUnits(Number(payout.amount_minor),cryptoExpected[2]);
     if(!bankOk&&!paypalOk&&!payoneerOk&&!cryptoOk){
      await client.query('ROLLBACK');return reply.code(409).send({error:'Payout destination rail, currency or ownership proof is no longer valid'});
     }
@@ -2167,7 +2215,7 @@ app.post('/api/v1/admin/payouts/:id/review',{schema:{body:{type:'object',additio
     const paypalOk=destination&&destination.provider===payout.payout_provider&&payout.currency==='USD'&&destination.destination_kind==='paypal'&&destination.provider==='paypal_business'&&destination.payout_currency==='USD'&&destination.ownership_proof_method==='manual_paypal_review'&&destination.ownership_proof_verified_at;
     const cryptoRails={usdt_trc20:['USDT','TRC20',6],usdt_bep20:['USDT','BEP20',18],usdc_solana:['USDC','SOLANA',6]};
     const rail=destination&&cryptoRails[destination.provider];
-    const cryptoOk=destination&&destination.provider===payout.payout_provider&&cryptoPayoutRailConfigReady(destination.provider)&&payout.currency==='USD'&&destination.destination_kind==='crypto'&&destination.payout_currency==='USD'&&rail&&destination.payout_asset===rail[0]&&destination.payout_network===rail[1]&&payout.payout_asset===rail[0]&&payout.payout_network===rail[1]&&destination.ownership_proof_method==='wallet_signature'&&destination.ownership_proof_verified_at&&payout.payout_amount_units&&String(payout.payout_amount_units)===amountMinorToTokenUnits(Number(payout.amount_minor),rail[2]);
+    const cryptoOk=destination&&destination.provider===payout.payout_provider&&cryptoPayoutRailConfigReady(destination.provider)&&payout.currency==='USD'&&destination.destination_kind==='crypto'&&destination.payout_currency==='USD'&&rail&&destination.payout_asset===rail[0]&&destination.payout_network===rail[1]&&payout.payout_asset===rail[0]&&payout.payout_network===rail[1]&&isSellerCryptoProofMethod(destination.ownership_proof_method)&&destination.ownership_proof_verified_at&&payout.payout_amount_units&&String(payout.payout_amount_units)===amountMinorToTokenUnits(Number(payout.amount_minor),rail[2]);
     if(!bankOk&&!paypalOk&&!cryptoOk){
      await client.query('ROLLBACK');return reply.code(409).send({error:'Seller payout destination rail, currency or ownership proof is no longer valid'});
     }
@@ -2216,7 +2264,7 @@ async function verifyOwnerCryptoPayoutOnChain(payoutId,transactionHash,adminId,a
  if(payout.beneficiary_type==='developer'&&payout.seller_verification_status!=='verified')return {ok:false,status:409,error:'Seller identity must remain verified at payout settlement'};
  const rails={usdt_trc20:{asset:'USDT',network:'TRC20',decimals:6},usdt_bep20:{asset:'USDT',network:'BEP20',decimals:18},usdc_solana:{asset:'USDC',network:'SOLANA',decimals:6}};
  const rail=rails[payout.provider];
- if(!rail||payout.payout_provider!==payout.provider||payout.payout_currency!=='USD'||payout.destination_asset!==rail.asset||payout.destination_network!==rail.network||payout.payout_asset!==rail.asset||payout.payout_network!==rail.network||payout.ownership_proof_method!=='wallet_signature'||!payout.ownership_proof_verified_at||!payout.payout_amount_units||String(payout.payout_amount_units)!==amountMinorToTokenUnits(Number(payout.amount_minor),rail.decimals))return {ok:false,status:409,error:'Crypto payout rail, token amount or wallet ownership proof is invalid'};
+ if(!rail||payout.payout_provider!==payout.provider||payout.payout_currency!=='USD'||payout.destination_asset!==rail.asset||payout.destination_network!==rail.network||payout.payout_asset!==rail.asset||payout.payout_network!==rail.network||!isSellerCryptoProofMethod(payout.ownership_proof_method)||!payout.ownership_proof_verified_at||!payout.payout_amount_units||String(payout.payout_amount_units)!==amountMinorToTokenUnits(Number(payout.amount_minor),rail.decimals))return {ok:false,status:409,error:'Crypto payout rail, token amount or wallet ownership proof is invalid'};
  let verification;const expectedUnits=String(payout.payout_amount_units);
  try{verification=await verifyOutgoingCryptoPayoutTransfer({provider:payout.provider,recipientCiphertext:payout.payout_identifier_ciphertext,expectedUnits,transactionHash});}
  catch(error){return {ok:false,status:503,error:'Blockchain payout verification is unavailable; configure the correct mainnet RPC and treasury addresses'};}
@@ -2286,7 +2334,7 @@ app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additio
     }else if(payout.currency==='USD'&&destination.destination_kind==='crypto'&&payout.payout_asset){
      const rails={usdt_trc20:{asset:'USDT',network:'TRC20',decimals:6},usdt_bep20:{asset:'USDT',network:'BEP20',decimals:18},usdc_solana:{asset:'USDC',network:'SOLANA',decimals:6}};
      const rail=rails[destination.provider];
-     if(!rail||destination.payout_asset!==rail.asset||destination.payout_network!==rail.network||payout.payout_asset!==rail.asset||payout.payout_network!==rail.network||destination.payout_currency!=='USD'||destination.ownership_proof_method!=='wallet_signature'||!destination.ownership_proof_verified_at||!payout.payout_amount_units||String(payout.payout_amount_units)!==amountMinorToTokenUnits(Number(payout.amount_minor),rail.decimals)){await client.query('ROLLBACK');return reply.code(409).send({error:'Crypto payout rail or wallet ownership proof is invalid'});}
+     if(!rail||destination.payout_asset!==rail.asset||destination.payout_network!==rail.network||payout.payout_asset!==rail.asset||payout.payout_network!==rail.network||destination.payout_currency!=='USD'||!isSellerCryptoProofMethod(destination.ownership_proof_method)||!destination.ownership_proof_verified_at||!payout.payout_amount_units||String(payout.payout_amount_units)!==amountMinorToTokenUnits(Number(payout.amount_minor),rail.decimals)){await client.query('ROLLBACK');return reply.code(409).send({error:'Crypto payout rail or wallet ownership proof is invalid'});}
      if(!req.body.transactionHash||!preverifiedCrypto){await client.query('ROLLBACK');return reply.code(400).send({error:'A verified outgoing blockchain transaction hash / signature is required'});}
      verifiedTxHash=preverifiedCrypto.transactionHash;settlementReference=preverifiedCrypto.transactionHash;
     }else{await client.query('ROLLBACK');return reply.code(409).send({error:'Owner payout currency does not match the selected destination rail'});}
@@ -2303,7 +2351,7 @@ app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additio
      settlementReference=preverifiedPaypal.payoutItemId;
     }else if(payout.currency==='USD'&&destination.destination_kind==='crypto'&&payout.payout_asset){
      const rails={usdt_trc20:['USDT','TRC20',6],usdt_bep20:['USDT','BEP20',18],usdc_solana:['USDC','SOLANA',6]},rail=rails[destination.provider];
-     if(!rail||destination.payout_currency!=='USD'||destination.payout_asset!==rail[0]||destination.payout_network!==rail[1]||payout.payout_asset!==rail[0]||payout.payout_network!==rail[1]||destination.ownership_proof_method!=='wallet_signature'||!destination.ownership_proof_verified_at||!payout.payout_amount_units||String(payout.payout_amount_units)!==amountMinorToTokenUnits(Number(payout.amount_minor),rail[2])||!preverifiedCrypto||preverifiedCrypto.destinationId!==payout.destination_id||preverifiedCrypto.beneficiaryId!==payout.beneficiary_id||preverifiedCrypto.beneficiaryType!=='developer'||preverifiedCrypto.destinationFingerprint!==destination.payout_identifier_fingerprint){await client.query('ROLLBACK');return reply.code(409).send({error:'Seller crypto payout or exact on-chain transaction verification is invalid'});}
+     if(!rail||destination.payout_currency!=='USD'||destination.payout_asset!==rail[0]||destination.payout_network!==rail[1]||payout.payout_asset!==rail[0]||payout.payout_network!==rail[1]||!isSellerCryptoProofMethod(destination.ownership_proof_method)||!destination.ownership_proof_verified_at||!payout.payout_amount_units||String(payout.payout_amount_units)!==amountMinorToTokenUnits(Number(payout.amount_minor),rail[2])||!preverifiedCrypto||preverifiedCrypto.destinationId!==payout.destination_id||preverifiedCrypto.beneficiaryId!==payout.beneficiary_id||preverifiedCrypto.beneficiaryType!=='developer'||preverifiedCrypto.destinationFingerprint!==destination.payout_identifier_fingerprint){await client.query('ROLLBACK');return reply.code(409).send({error:'Seller crypto payout or exact on-chain transaction verification is invalid'});}
      verifiedTxHash=preverifiedCrypto.transactionHash;settlementReference=preverifiedCrypto.transactionHash;
     }else{await client.query('ROLLBACK');return reply.code(409).send({error:'Seller payout currency does not match the selected destination rail'});}
    }
@@ -2657,7 +2705,7 @@ app.post('/api/v1/owner/seller-payouts/:id/pay',{schema:{params:{type:'object',p
  if(snapshot.status!=='requested')return reply.code(409).send({error:'Only open payout requests can be paid'});
  if(snapshot.seller_status!=='verified')return reply.code(409).send({error:'Verify the Seller before paying out'});
  const rail=SELLER_CRYPTO_RAILS[snapshot.provider];
- if(!rail||snapshot.destination_kind!=='crypto'||snapshot.destination_status!=='verified'||snapshot.payout_provider!==snapshot.provider||snapshot.currency!=='USD'||snapshot.destination_currency!=='USD'||snapshot.destination_asset!==rail.asset||snapshot.destination_network!==rail.network||snapshot.payout_asset!==rail.asset||snapshot.payout_network!==rail.network||snapshot.ownership_proof_method!=='wallet_signature'||!snapshot.ownership_proof_verified_at||String(snapshot.payout_amount_units)!==amountMinorToTokenUnits(Number(snapshot.amount_minor),rail.decimals))return reply.code(409).send({error:'Seller wallet, rail or token amount is no longer valid'});
+ if(!rail||snapshot.destination_kind!=='crypto'||snapshot.destination_status!=='verified'||snapshot.payout_provider!==snapshot.provider||snapshot.currency!=='USD'||snapshot.destination_currency!=='USD'||snapshot.destination_asset!==rail.asset||snapshot.destination_network!==rail.network||snapshot.payout_asset!==rail.asset||snapshot.payout_network!==rail.network||!isSellerCryptoProofMethod(snapshot.ownership_proof_method)||!snapshot.ownership_proof_verified_at||String(snapshot.payout_amount_units)!==amountMinorToTokenUnits(Number(snapshot.amount_minor),rail.decimals))return reply.code(409).send({error:'Seller wallet, rail or token amount is no longer valid'});
  if(!cryptoPayoutRailConfigReady(snapshot.provider))return reply.code(503).send({error:'Set the payout treasury address for this network first (BEP20_PAYOUT_TREASURY_ADDRESS, TRON_PAYOUT_TREASURY_ADDRESS or SOLANA_PAYOUT_TREASURY_OWNER)'});
  const transactionHash=['usdt_bep20','usdt_trc20'].includes(snapshot.provider)?req.body.transactionHash.trim().toLowerCase():req.body.transactionHash.trim();
  let verification;
@@ -2695,7 +2743,7 @@ app.post('/api/v1/owner/seller-payouts/:id/reject',{schema:{params:{type:'object
  return result.rows[0];
 });
 app.setNotFoundHandler((req,reply)=>req.url.startsWith('/api/')?reply.code(404).send({error:'Not found'}):reply.code(404).type('text/plain').send('Not found'));
-app.addHook('onClose', async()=>{ if(refundWorkerTimer)clearInterval(refundWorkerTimer); await runtime.closeAll(); if(pool) await pool.end(); });
+app.addHook('onClose', async()=>{ if(refundWorkerTimer)clearInterval(refundWorkerTimer); if(sellerWalletTransferTimer)clearInterval(sellerWalletTransferTimer); await runtime.closeAll(); if(pool) await pool.end(); });
 async function syncApiCatalogSourcesIfStale(){
  if(!pool)return;
  const lock=await pool.connect();
@@ -2738,6 +2786,8 @@ try {
   if(pool){
    refundWorkerTimer=setInterval(()=>processDueMarketplaceRefunds(pool,app.log).catch(error=>app.log.error({err:error},'Marketplace refund worker failed')),15000);
    refundWorkerTimer.unref();
+   sellerWalletTransferTimer=setInterval(()=>sweepPendingTransferVerifications(pool,{log:app.log}).catch(error=>app.log.error({err:error},'Seller wallet transfer sweep failed')),60000);
+   sellerWalletTransferTimer.unref();
    processDueMarketplaceRefunds(pool,app.log).catch(error=>app.log.error({err:error},'Initial marketplace refund recovery failed'));
    syncApiCatalogSourcesIfStale().catch(error=>app.log.error({err:error},'Initial API catalog synchronization failed'));
   }

@@ -15,7 +15,8 @@ export async function listSellerProfiles(pool, { status, limit = 50 } = {}) {
     `SELECT p.id, p.legal_name, p.display_name, p.technical_email, p.verification_status,
             p.verification_notes, p.created_at, u.email AS account_email, u.is_active,
             COALESCE((SELECT json_agg(json_build_object('id',d.id,'provider',d.provider,'masked',d.payout_identifier_masked,'status',d.status,
-                       'proved',(d.ownership_proof_method='wallet_signature' AND d.ownership_proof_verified_at IS NOT NULL)) ORDER BY d.created_at)
+                       'label',d.label,'proofMethod',d.ownership_proof_method,
+                       'proved',(d.ownership_proof_method IN ('wallet_signature','verification_transfer') AND d.ownership_proof_verified_at IS NOT NULL)) ORDER BY d.created_at)
                         FROM marketplace_payout_destinations d
                        WHERE d.beneficiary_type='developer' AND d.beneficiary_id=p.id AND d.destination_kind='crypto' AND d.status IN ('pending','verified')),'[]'::json) AS wallets
        FROM developer_profiles p
