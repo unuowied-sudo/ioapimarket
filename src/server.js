@@ -2592,6 +2592,7 @@ try {
    refundWorkerTimer=setInterval(()=>processDueMarketplaceRefunds(pool,app.log).catch(error=>app.log.error({err:error},'Marketplace refund worker failed')),15000);
    refundWorkerTimer.unref();
    processDueMarketplaceRefunds(pool,app.log).catch(error=>app.log.error({err:error},'Initial marketplace refund recovery failed'));
+   syncApiCatalogSourcesIfStale().catch(error=>app.log.error({err:error},'Initial API catalog synchronization failed'));
   }
 } catch (error) { app.log.error(error); process.exit(1); }
 
