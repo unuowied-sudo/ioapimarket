@@ -39,13 +39,17 @@ function renderCards(items){
 async function loadImportedCatalog(){
  const query=new URLSearchParams({q:$('search').value.trim(),category:$('category').value,limit:'100',offset:'0'});
  const first=await api('/api/v1/storefront/imported-apis?'+query.toString());
- const items=[...(first.items||[])];
- const pages=Math.ceil(Number(first.total||0)/100);
- if(pages>1){
-  const rest=await Promise.all(Array.from({length:pages-1},(_,i)=>api('/api/v1/storefront/imported-apis?'+new URLSearchParams({...Object.fromEntries(query),offset:String((i+1)*100)}).toString())));
-  for(const page of rest)items.push(...(page.items||[]));
+ const items=[...(first.items||[])],total=Number(first.total||0);
+ // Keep requests bounded: fetch remaining pages in small batches, not one unbounded fan-out.
+ for(let offset=100;offset<total;offset+=400){
+  const offsets=Array.from({length:Math.min(4,Math.ceil((total-offset)/100))},(_,i)=>offset+i*100);
+  const pages=await Promise.all(offsets.map(pageOffset=>{
+   const params=new URLSearchParams(query);params.set('offset',String(pageOffset));
+   return api('/api/v1/storefront/imported-apis?'+params.toString());
+  }));
+  for(const page of pages)items.push(...(page.items||[]));
  }
- $('imported-count').textContent=Number(first.total||0).toLocaleString()+' imported';
+ $('imported-count').textContent=total.toLocaleString()+' imported';
  if(!items.length){$('imported-grid').innerHTML='<div class="empty">No imported APIs match this search.</div>';return;}
  $('imported-grid').innerHTML=items.map(item=>{
   const docs=String(item.documentation_url||item.source_url||'');
@@ -57,7 +61,12 @@ async function loadImportedCatalog(){
 async function loadListings(){
  const query=new URLSearchParams();
  query.set('q',$('search').value.trim());query.set('category',$('category').value);query.set('sort',$('sort').value);query.set('limit','100');
- const [data]=await Promise.all([activeTab==='popular'?api('/api/v1/storefront/apis/popular?limit=48'):api('/api/v1/storefront/apis?'+query.toString()),loadImportedCatalog()]);
+ const listingPromise=activeTab==='popular'?api('/api/v1/storefront/apis/popular?limit=48'):api('/api/v1/storefront/apis?'+query.toString());
+ const [data]=await Promise.all([listingPromise,loadImportedCatalog().catch(error=>{
+  $('imported-count').textContent='Unavailable';
+  $('imported-grid').innerHTML='<div class="empty">Imported catalog could not be loaded. Published APIs remain available. Please retry.</div>';
+  console.error('Imported API catalog load failed',error);
+ })]);
  renderCards(data.items||[]);$('total-count').textContent=(data.total??data.items?.length??0).toLocaleString();
 }
 async function loadPopular(){activeTab='popular';$('tab-popular').classList.add('active');$('tab-browse').classList.remove('active');await loadListings();}
