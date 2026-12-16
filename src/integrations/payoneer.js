@@ -96,7 +96,7 @@ function getPayoneerReceivingAccountsConfig(env = process.env) {
 
 function validatePayoneerAccountContext({accountId,accessToken,currency}) {
   if(typeof accountId!=='string'||!PAYONEER_ACCOUNT_ID_PATTERN.test(accountId)) throw new Error('Invalid Payoneer account ID');
-  if(typeof accessToken!=='string'||accessToken.trim().length<20||/[\\r\\n]/.test(accessToken)) throw new Error('A valid user-authorized Payoneer bearer token is required');
+  if(typeof accessToken!=='string'||accessToken.trim().length<20||accessToken.includes(String.fromCharCode(13))||accessToken.includes(String.fromCharCode(10))) throw new Error('A valid user-authorized Payoneer bearer token is required');
   if(currency!==undefined&&!PAYONEER_RECEIVING_CURRENCIES.has(currency)) throw new Error('Unsupported Payoneer receiving-account currency');
 }
 async function payoneerReceivingRequest(path,{accessToken,method='GET',body,fetchImpl=fetch,env=process.env}={}) {
