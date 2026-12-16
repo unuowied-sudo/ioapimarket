@@ -126,12 +126,12 @@ export async function importApisGuruCatalog(pool, actorId) {
       const values = [], params = [];
       for (const item of batch) {
         const base = params.length;
-        params.push(source.id,item.sourceItemKey,item.providerName,item.name,item.description,item.category,item.apiVersion,item.specFormat,item.status,item.specUrl,item.documentationUrl,item.sourceUrl,item.logoUrl,item.licenseName,item.licenseUrl,JSON.stringify(item.rawMetadata));
+        params.push(source.id,item.sourceItemKey,item.providerName,item.name,item.description,item.category,item.apiVersion,item.specFormat,item.specUrl,item.documentationUrl,item.sourceUrl,item.logoUrl,item.licenseName,item.licenseUrl,JSON.stringify(item.rawMetadata));
         values.push('(' + params.slice(base).map((_,i) => '$' + (base+i+1)).join(',') + ')');
       }
-      const sql = "INSERT INTO marketplace_api_catalog_entries(source_id,source_item_key,provider_name,name,description,category,api_version,spec_format,status,spec_url,documentation_url,source_url,logo_url,license_name,license_url,raw_metadata) VALUES " +
+      const sql = "INSERT INTO marketplace_api_catalog_entries(source_id,source_item_key,provider_name,name,description,category,api_version,spec_format,spec_url,documentation_url,source_url,logo_url,license_name,license_url,raw_metadata) VALUES " +
         values.join(',') +
-        " ON CONFLICT(source_id,source_item_key) DO UPDATE SET provider_name=EXCLUDED.provider_name,name=EXCLUDED.name,description=EXCLUDED.description,category=EXCLUDED.category,api_version=EXCLUDED.api_version,spec_format=EXCLUDED.spec_format,status=EXCLUDED.status,spec_url=EXCLUDED.spec_url,documentation_url=EXCLUDED.documentation_url,source_url=EXCLUDED.source_url,logo_url=EXCLUDED.logo_url,license_name=EXCLUDED.license_name,license_url=EXCLUDED.license_url,raw_metadata=EXCLUDED.raw_metadata,last_seen_at=now(),updated_at=now() WHERE marketplace_api_catalog_entries.status NOT IN ('claimed','imported','rejected','suspended') RETURNING (xmax=0) AS inserted";
+        " ON CONFLICT(source_id,source_item_key) DO UPDATE SET provider_name=EXCLUDED.provider_name,name=EXCLUDED.name,description=EXCLUDED.description,category=EXCLUDED.category,api_version=EXCLUDED.api_version,spec_format=EXCLUDED.spec_format,spec_url=EXCLUDED.spec_url,documentation_url=EXCLUDED.documentation_url,source_url=EXCLUDED.source_url,logo_url=EXCLUDED.logo_url,license_name=EXCLUDED.license_name,license_url=EXCLUDED.license_url,raw_metadata=EXCLUDED.raw_metadata,last_seen_at=now(),updated_at=now() WHERE marketplace_api_catalog_entries.status NOT IN ('claimed','imported','rejected','suspended') RETURNING (xmax=0) AS inserted";
       const result = await client.query(sql,params);
       inserted += result.rows.filter(row => row.inserted).length;
       updated += result.rows.filter(row => !row.inserted).length;
@@ -266,12 +266,12 @@ export async function importOpenApiCatalog(pool, actorId) {
       const values = [], params = [];
       for (const item of batch) {
         const base = params.length;
-        params.push(source.id,item.sourceItemKey,item.providerName,item.name,item.description,item.category,item.apiVersion,item.specFormat,item.specUrl,item.documentationUrl,item.sourceUrl,item.logoUrl,item.licenseName,item.licenseUrl,JSON.stringify(item.rawMetadata));
+        params.push(source.id,item.sourceItemKey,item.providerName,item.name,item.description,item.category,item.apiVersion,item.specFormat,item.status,item.specUrl,item.documentationUrl,item.sourceUrl,item.logoUrl,item.licenseName,item.licenseUrl,JSON.stringify(item.rawMetadata));
         values.push('(' + params.slice(base).map((_,i) => '$' + (base+i+1)).join(',') + ')');
       }
-      const sql = "INSERT INTO marketplace_api_catalog_entries(source_id,source_item_key,provider_name,name,description,category,api_version,spec_format,spec_url,documentation_url,source_url,logo_url,license_name,license_url,raw_metadata) VALUES " +
+      const sql = "INSERT INTO marketplace_api_catalog_entries(source_id,source_item_key,provider_name,name,description,category,api_version,spec_format,status,spec_url,documentation_url,source_url,logo_url,license_name,license_url,raw_metadata) VALUES " +
         values.join(',') +
-        " ON CONFLICT(source_id,source_item_key) DO UPDATE SET provider_name=EXCLUDED.provider_name,name=EXCLUDED.name,description=EXCLUDED.description,category=EXCLUDED.category,api_version=EXCLUDED.api_version,spec_format=EXCLUDED.spec_format,spec_url=EXCLUDED.spec_url,documentation_url=EXCLUDED.documentation_url,source_url=EXCLUDED.source_url,logo_url=EXCLUDED.logo_url,license_name=EXCLUDED.license_name,license_url=EXCLUDED.license_url,raw_metadata=EXCLUDED.raw_metadata,last_seen_at=now(),updated_at=now() WHERE marketplace_api_catalog_entries.status NOT IN ('claimed','imported','rejected','suspended') RETURNING (xmax=0) AS inserted";
+        " ON CONFLICT(source_id,source_item_key) DO UPDATE SET provider_name=EXCLUDED.provider_name,name=EXCLUDED.name,description=EXCLUDED.description,category=EXCLUDED.category,api_version=EXCLUDED.api_version,spec_format=EXCLUDED.spec_format,status=EXCLUDED.status,spec_url=EXCLUDED.spec_url,documentation_url=EXCLUDED.documentation_url,source_url=EXCLUDED.source_url,logo_url=EXCLUDED.logo_url,license_name=EXCLUDED.license_name,license_url=EXCLUDED.license_url,raw_metadata=EXCLUDED.raw_metadata,last_seen_at=now(),updated_at=now() WHERE marketplace_api_catalog_entries.status NOT IN ('claimed','imported','rejected','suspended') RETURNING (xmax=0) AS inserted";
       const result = await client.query(sql,params);
       inserted += result.rows.filter(row => row.inserted).length;
       updated += result.rows.filter(row => !row.inserted).length;
