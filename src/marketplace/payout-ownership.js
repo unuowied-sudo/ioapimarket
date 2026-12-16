@@ -36,3 +36,20 @@ export function verifyOwnerPayoutWalletSignature({provider,address,message,signa
   return false;
  }catch{return false;}
 }
+
+/** Structural and checksum validation of a payout address; regex shape alone accepts typos. */
+export function isValidPayoutAddress(provider, value) {
+ if(typeof value!=='string')return false;
+ try{
+  if(provider==='usdt_trc20')return /^T/.test(value)&&tronAddressHex(value)!==null;
+  if(provider==='usdt_bep20'){
+   if(!/^0x[0-9a-fA-F]{40}$/.test(value))return false;
+   const body=value.slice(2);
+   if(body===body.toLowerCase()||body===body.toUpperCase())return true;
+   getAddress(value); // throws on a bad EIP-55 checksum
+   return true;
+  }
+  if(provider==='usdc_solana')return base58Decode(value).length===32;
+ }catch{return false;}
+ return false;
+}

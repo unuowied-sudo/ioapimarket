@@ -8,7 +8,7 @@ const retirement=await readFile(new URL('../sql/migrations/049_retire_xendit_and
 const server=await readFile(new URL('../src/server.js',import.meta.url),'utf8');
 
 test('each approved Buyer payment rail has a stable and unique provider clearing identity',()=>{
- const providers=['paypal','lemon_squeezy','usdt_trc20','usdt_bep20','usdc_solana'];
+ const providers=['paypal','usdt_trc20','usdt_bep20','usdc_solana','payoneer_transfer'];
  const refs=providers.map(provider=>providerClearingOwnerRef(provider));
  assert.equal(new Set(refs).size,providers.length);
  assert.ok(refs.every(ref=>/^[0-9a-f-]{36}$/i.test(ref)));
@@ -17,11 +17,11 @@ test('each approved Buyer payment rail has a stable and unique provider clearing
  assert.throws(()=>providerClearingOwnerRef('xendit'));
  assert.throws(()=>providerClearingOwnerRef('wise_transfer'));
  assert.throws(()=>providerClearingOwnerRef('wise_business'));
- assert.deepEqual(Object.keys(PROVIDER_CLEARING_OWNER_REFS).sort(),['paypal','lemon_squeezy','usdt_trc20','usdt_bep20','usdc_solana','paypal_business','bank_transfer'].sort());
+ assert.deepEqual(Object.keys(PROVIDER_CLEARING_OWNER_REFS).sort(),['paypal','usdt_trc20','usdt_bep20','usdc_solana','paypal_business','bank_transfer','payoneer_transfer','payoneer_business'].sort());
 });
 
 test('provider clearing migration creates distinct accounts and moves historical Buyer top-ups plus payout cash credits',()=>{
- for(const provider of ['paypal','lemon_squeezy','usdt_trc20','usdt_bep20','usdc_solana'])assert.match(migration,new RegExp(provider));
+ for(const provider of ['paypal','usdt_trc20','usdt_bep20','usdc_solana'])assert.match(migration,new RegExp(provider));
  assert.match(migration,/t\.source='wallet_topup'/);
  assert.match(migration,/p\.debit_minor>0/);
  assert.match(migration,/t\.source IN \('owner_payout','seller_payout'\)/);
@@ -32,8 +32,10 @@ test('provider clearing migration creates distinct accounts and moves historical
 });
 
 test('all Buyer funding handlers select their own provider clearing identity',()=>{
- for(const provider of ['paypal','lemon_squeezy'])assert.ok(server.includes("providerClearingOwnerRef('"+provider+"')"));
- assert.doesNotMatch(server,/wise_transfer|wise_business/i);
+ for(const provider of ['paypal','payoneer_transfer'])assert.ok(server.includes("providerClearingOwnerRef('"+provider+"')"));
+ const activeFunding=server.slice(server.indexOf("app.get('/api/v1/customers/wallet/payment-methods'"),server.indexOf("app.post('/api/v1/customers/wallet/alternative-topups'"));
+ assert.doesNotMatch(activeFunding,/wise_transfer|wise_business/i);
+ assert.match(server,/Wise payout requests are retired/);
  assert.match(retirement,/reject_wise_buyer_payment_intents/);
  assert.ok(server.includes('providerClearingOwnerRef(locked.payment_method)'));
  assert.ok(server.includes('providerClearingOwnerRef(payout.payout_provider)'));

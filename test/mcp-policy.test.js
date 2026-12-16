@@ -39,7 +39,16 @@ test('MCP and OpenAPI outbound clients both use the pinned fetch implementation'
   const buyer=await fs.readFile(new URL('../src/marketplace/buyer-mcp.js',import.meta.url),'utf8');
   assert.match(runtime,/createPinnedFetch\(item\.endpoint/);
   assert.match(runtime,/fetch:\s*pinned\.fetch/);
-  assert.match(buyer,/createPinnedFetch\(listing\.base_url/);
+  assert.match(buyer,/createFetch = createPinnedFetch/);
+  assert.match(buyer,/createFetch\(listing\.base_url/);
   assert.match(buyer,/pinned\.fetch\(url/);
   assert.match(buyer,/await pinned\.close\(\)/);
+});
+
+test('IPv6 classification accepts public global unicast and rejects private or special ranges',()=>{
+  assert.equal(validateRemoteEndpoint('https://[2606:4700:10::6814:2d39]/mcp','[2606:4700:10::6814:2d39]').ok,true);
+  assert.equal(validateRemoteEndpoint('https://[fc00::1]/mcp','[fc00::1]').ok,false);
+  assert.equal(validateRemoteEndpoint('https://[fe80::1]/mcp','[fe80::1]').ok,false);
+  assert.equal(validateRemoteEndpoint('https://[2001:4860:4860::8888]/mcp','[2001:4860:4860::8888]').ok,true);
+  assert.equal(validateRemoteEndpoint('https://[2001:db8::1]/mcp','[2001:db8::1]').ok,false);
 });

@@ -41,7 +41,7 @@ test('settlement amount inputs are bounded to JavaScript safe integer precision'
 });
 
 const reconcileStart=server.indexOf("app.post('/api/v1/admin/settlement-records/:id/reconcile'");
-const reconcileEnd=server.indexOf("\napp.post('/api/v1/integrations/lemon-squeezy/buyer-webhook'",reconcileStart);
+const reconcileEnd=server.indexOf("\napp.get('/api/v1/admin/marketplace-refunds'",reconcileStart);
 const reconcileRoute=server.slice(reconcileStart,reconcileEnd);
 
 test('provider settlement can reconcile only against verified provider clearing and books fees separately',()=>{
@@ -56,8 +56,21 @@ test('provider settlement can reconcile only against verified provider clearing 
  assert.doesNotMatch(reconcileRoute,/type:'settlement_receivable'/);
  assert.doesNotMatch(reconcileRoute,/type:'owner_payable'|type:'platform_revenue'/);
  assert.ok(reconcileRoute.indexOf('clearingBalance<gross')<reconcileRoute.indexOf('postBalancedTransaction(client'));
+ assert.ok(reconcileRoute.indexOf('lockBillingAccounts(client')<reconcileRoute.indexOf('getBillingBalance(client'));
+ assert.ok(reconcileRoute.indexOf('getBillingBalance(client')<reconcileRoute.indexOf('clearingBalance<gross'));
 });
 
+
+test('all affected settlement ledger accounts are locked together before shared clearing balance validation',()=>{
+ const lockAt=reconcileRoute.indexOf('lockBillingAccounts(client,[clearingId,bankId');
+ const balanceAt=reconcileRoute.indexOf('getBillingBalance(client');
+ const postAt=reconcileRoute.indexOf('postBalancedTransaction(client');
+ assert.ok(lockAt>=0);
+ assert.ok(lockAt<balanceAt);
+ assert.ok(balanceAt<postAt);
+ assert.ok(reconcileRoute.includes('feeId=fee>0n?await ensureBillingAccount'));
+ assert.ok(reconcileRoute.includes('lockBillingAccounts(client,[clearingId,bankId'));
+});
 test('recording a provider payout report alone does not credit owner payable',()=>{
  assert.doesNotMatch(route,/type:'owner_payable'/);
  assert.doesNotMatch(route,/postBalancedTransaction\(client/);

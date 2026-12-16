@@ -9,6 +9,7 @@ const adminJs = await readFile(new URL('../public/app.js', import.meta.url), 'ut
 const migration = await readFile(new URL('../sql/migrations/014_billing_wallet_owner_payout.sql', import.meta.url), 'utf8');
 const railIntegrityMigration = await readFile(new URL('../sql/migrations/036_owner_payout_rail_integrity.sql', import.meta.url), 'utf8');
 const payoutProviderMigration = await readFile(new URL('../sql/migrations/038_payout_provider_reference_integrity.sql', import.meta.url), 'utf8');
+const ownerAccountTypeMigration = await readFile(new URL('../sql/migrations/058_owner_payout_account_type.sql', import.meta.url), 'utf8');
 const start = server.indexOf("app.post('/api/v1/owner/payout-destinations'");
 const end = server.indexOf("app.get('/api/v1/owner/finance'", start);
 const route = server.slice(start, end);
@@ -18,12 +19,12 @@ test('Owner payout destination API supports bank, PayPal and exact crypto networ
   assert.match(route, /encryptBankAccount\(req\.body\.accountNumber\)/);
   assert.match(route, /bankAccountFingerprint\(req\.body\.accountNumber\)/);
   assert.match(route, /encryptPayoutIdentifier\(value\)/);
-  assert.match(route, /payoutIdentifierFingerprint\(value,\{caseSensitive:provider==='usdt_trc20'\|\|provider==='usdc_solana'\}\)/);
+  assert.match(route, /payoutIdentifierFingerprint\(value,\{caseSensitive:provider==='usdt_trc20'\|\|provider==='usdc_solana'\|\|provider==='payoneer_business'\}\)/);
   assert.match(route, /USDT TRC-20 requires a valid TRON mainnet address/);
   assert.match(route, /USDT BEP-20 requires a valid EVM address/);
   assert.match(route, /USDC Solana requires a valid Solana address/);
   assert.match(route, /PayPal Business payout identifier must be a valid email address/);
-  assert.match(route, /destinationKind=provider==='paypal_business'\?'paypal':'crypto'/);
+  assert.match(route, /destinationKind=provider==='paypal_business'\?'paypal':provider==='payoneer_business'\?'payoneer':'crypto'/);
   assert.match(route, /payout_currency,payout_asset,payout_network,payout_identifier_ciphertext,payout_identifier_fingerprint,payout_identifier_masked/);
   assert.match(route, /Bank account holder name must match verified owner legal name/);
   assert.match(route, /ON CONFLICT DO NOTHING RETURNING id,provider,destination_kind,payout_currency,payout_asset,payout_network,payout_identifier_masked/);
@@ -36,7 +37,7 @@ test('Owner finance and admin payout queue return the payout rail without exposi
   const adminQueueStart = server.indexOf("app.get('/api/v1/admin/payouts'");
   const adminQueueEnd = server.indexOf("app.post('/api/v1/admin/payouts/:id/reveal-destination'", adminQueueStart);
   const adminQueueRoute = server.slice(adminQueueStart, adminQueueEnd);
-  assert.ok(ownerFinanceRoute.includes("SELECT id,provider,destination_kind,payout_currency,payout_asset,payout_network,payout_identifier_masked,ownership_proof_method,ownership_proof_verified_at,bank_code,account_name,account_last4,status,is_default,created_at FROM marketplace_payout_destinations"));
+  assert.ok(ownerFinanceRoute.includes("SELECT id,provider,destination_kind,payout_currency,payout_asset,payout_network,payout_identifier_masked,owner_account_type,ownership_proof_method,ownership_proof_verified_at,bank_code,account_name,account_last4,status,is_default,created_at FROM marketplace_payout_destinations"));
   assert.ok(ownerFinanceRoute.includes("d.provider AS payout_provider"));
   assert.ok(adminQueueRoute.includes("d.provider AS payout_provider"));
   assert.ok(ownerJs.includes("x.payout_provider||'bank_transfer'"));
@@ -54,7 +55,8 @@ test('Owner UI exposes only approved bank payout rail and submits the selected p
 test('Admin review identifies the stored payout rail without re-enabling retired providers', () => {
   assert.match(adminJs, /esc\(item\.payout_provider\|\|'bank_transfer'\)/);
   assert.match(migration, /provider text NOT NULL CHECK\(provider IN \('bank_transfer','wise_business'\)\)/); // immutable historical migration
-  assert.doesNotMatch(server, /wise_business|wise_transfer/i);
+  assert.match(server,/Wise payout requests are retired and cannot be claimed for execution/);
+  assert.match(server,/Wise payouts are retired and cannot be newly settled/);
 });
 
 test('Owner payout rail schema prevents cross-network asset mismatches and plaintext destination exposure', () => {
@@ -182,12 +184,14 @@ test('crypto settlement verifies exact outgoing recipient, treasury source and c
  assert.ok(route.includes('payout.payout_amount_units'));
 });
 
-test('PayPal manual payout requires independently reviewed destination and external payout reference',()=>{
+test('PayPal payout settlement requires exact server-side verification of the approved payout item',()=>{
  const start=server.indexOf("app.post('/api/v1/admin/payouts/:id/settle'");
  const end=server.indexOf("app.post('/api/v1/owner/settlement-accounts'",start);
  const route=server.slice(start,end);
  assert.match(route,/manual_paypal_review/);
- assert.match(route,/PayPal transfer reference is required/);
+ assert.match(route,/verifyPayPalPayoutBatch/);
+ assert.match(route,/senderItemId/);
+ assert.match(route,/PayPal Payouts API did not verify this exact payout request/);
 });
 
 
@@ -197,4 +201,55 @@ test('PayPal payout references cannot be reused and payout rail is persisted on 
  assert.ok(server.includes('payout_provider===destination.provider'));
  assert.ok(server.includes("currency,payout_provider,idempotency_key"));
  assert.ok(server.includes("currency,payout_provider,idempotency_key,payout_asset"));
+});
+
+test('Owner Payoneer destination is explicitly a Personal account while PayPal remains Business and Seller metadata stays isolated',()=>{
+ assert.match(server,/owner_account_type/);
+ assert.match(server,/destination\.owner_account_type==='personal'/);
+ assert.match(server,/destination\.owner_account_type==='business'/);
+ assert.match(ownerHtml,/Payoneer Personal/);
+ assert.match(ownerHtml,/PayPal requires a Business account/);
+ assert.match(ownerJs,/Payoneer Personal account/);
+});
+
+test('Owner account type is loaded and revalidated in reconciliation snapshots',()=>{
+  const snapshotStart=server.indexOf("app.post('/api/v1/admin/payouts/:id/reconcile'");
+  const snapshotEnd=server.indexOf("app.post('/api/v1/admin/payouts/:id/resolve-reconciliation'",snapshotStart);
+  const snapshotRoute=server.slice(snapshotStart,snapshotEnd);
+  assert.match(snapshotRoute,/d\.owner_account_type/);
+  assert.match(snapshotRoute,/snapshot\.beneficiary_type==='owner'&&snapshot\.owner_account_type!=='business'/);
+  assert.match(snapshotRoute,/snapshot\.owner_account_type!=='personal'/);
+  assert.match(snapshotRoute,/destination\.owner_account_type!==snapshot\.owner_account_type/);
+});
+
+test('Owner payout account type migration fails closed and preserves Seller isolation',()=>{
+  assert.match(ownerAccountTypeMigration,/provider NOT IN \([\s\S]*'wise_business'[\s\S]*'usdc_solana'/);
+  assert.match(ownerAccountTypeMigration,/RAISE EXCEPTION 'Unknown Owner payout provider exists/);
+  assert.match(ownerAccountTypeMigration,/WHEN provider IN \('paypal_business','bank_transfer','wise_business'\) THEN 'business'/);
+  assert.match(ownerAccountTypeMigration,/WHEN provider IN \('payoneer_business','usdt_trc20','usdt_bep20','usdc_solana'\) THEN 'personal'/);
+  assert.match(ownerAccountTypeMigration,/beneficiary_type<>'owner' AND owner_account_type IS NULL/);
+  assert.match(ownerAccountTypeMigration,/pg_constraint/);
+});
+
+test('admin payout review queue exposes Owner account type as safe review metadata',()=>{
+  const adminQueueStart=server.indexOf("app.get('/api/v1/admin/payouts'");
+  const adminQueueEnd=server.indexOf("app.post('/api/v1/admin/payouts/:id/reveal-destination'",adminQueueStart);
+  const adminQueueRoute=server.slice(adminQueueStart,adminQueueEnd);
+  assert.match(adminQueueRoute,/d\.owner_account_type/);
+});
+
+test('Owner destination review and payout request enforce provider-specific account ownership type',()=>{
+  const reviewStart=server.indexOf("app.post('/api/v1/admin/payout-destinations/:id/review'");
+  const reviewEnd=server.indexOf("app.post('/api/v1/admin/payouts/:id/review'",reviewStart);
+  const review=server.slice(reviewStart,reviewEnd);
+  assert.match(review,/owner_account_type/);
+  assert.match(review,/paypal_business:'business'/);
+  assert.match(review,/payoneer_business:'personal'/);
+  assert.match(review,/usdt_trc20:'personal'/);
+  const requestStart=server.indexOf("app.post('/api/v1/owner/payouts/alternative'");
+  const requestEnd=server.indexOf("app.get('/api/v1/publisher/finance'",requestStart);
+  const request=server.slice(requestStart,requestEnd);
+  assert.match(request,/owner_account_type/);
+  assert.match(request,/destination\.owner_account_type!=='business'/);
+  assert.match(request,/destination\.owner_account_type!=='personal'/);
 });

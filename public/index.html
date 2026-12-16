@@ -429,8 +429,23 @@ html[data-theme="dark"] .portal-login-links{
           <div id="owner-commission-preview-results" class="stack"><p class="muted small">Preview not loaded.</p></div>
           <button id="owner-commission-reconcile" type="button" disabled>Reconcile historical commission</button>
         </div>
-        <div class="row"><select id="payout-status"><option value="">All statuses</option><option value="requested">Requested</option><option value="approved">Approved</option><option value="processing">Processing / claimed</option><option value="paid">Paid</option><option value="failed">Failed</option><option value="cancelled">Cancelled</option></select><select id="payout-beneficiary"><option value="">All beneficiaries</option><option value="owner">Owner</option><option value="developer">Seller</option></select></div>
+        <div class="row"><select id="payout-status"><option value="">All statuses</option><option value="requested">Requested</option><option value="approved">Approved</option><option value="processing">Processing / claimed</option><option value="reconciliation_hold">Reconciliation hold</option><option value="paid">Paid</option><option value="failed">Failed</option><option value="cancelled">Cancelled</option></select><select id="payout-beneficiary"><option value="">All beneficiaries</option><option value="owner">Owner</option><option value="developer">Seller</option></select></div>
         <div id="payout-review-items" class="stack"><p class="muted small">Queue not loaded.</p></div>
+      </section>
+      <section class="card hidden" id="wallet-payment-review-card">
+        <div class="row"><strong>Payoneer Buyer deposit review</strong><button id="wallet-payment-refresh" class="secondary" type="button">Refresh</button></div>
+        <p class="muted small">Only Payoneer-approved payers may send to the configured receiving account. Confirmations require the exact statement reference, payer-approval evidence, and an independent review note. Expired transfers are recorded for manual reconciliation and are never credited by this late-review route.</p>
+        <div id="wallet-payment-review-items" class="stack"><p class="muted small">No Payoneer deposits loaded.</p></div>
+      </section>
+      <section class="card hidden" id="wallet-hold-review-card">
+        <div class="row"><strong>Buyer wallet refund & dispute holds</strong><button id="wallet-hold-refresh" class="secondary" type="button">Refresh</button></div>
+        <p class="muted small">Existing Buyer wallet holds pause spending until an administrator records independent resolution evidence. Releasing a hold does not reverse or alter ledger entries.</p>
+        <div id="wallet-hold-review-items" class="stack"><p class="muted small">No active holds loaded.</p></div>
+      </section>
+      <section class="card hidden" id="settlement-account-review-card">
+        <div class="row"><strong>Owner settlement account review</strong><button id="settlement-account-refresh" class="secondary" type="button">Refresh</button></div>
+        <p class="muted small">Admin-only. Verify provider account ownership and merchant eligibility independently. Payoneer accounts can only be enabled when the Payoneer receiving-account gate is active.</p>
+        <div id="settlement-account-review-items" class="stack"><p class="muted small">Settlement account queue not loaded.</p></div>
       </section>
       <section class="card hidden" id="payout-destination-review-card">
         <div class="row"><strong>Owner PayPal & crypto destination verification</strong><button id="payout-destination-refresh" class="secondary" type="button">Refresh</button></div>

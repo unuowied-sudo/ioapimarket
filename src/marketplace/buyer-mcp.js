@@ -31,7 +31,7 @@ export function openApiTools(listing) {
       tools.push({
         name, description: String(operation.summary || operation.description || (method.toUpperCase() + ' ' + path)).slice(0,1000),
         inputSchema: { type:'object', properties, required, additionalProperties:false },
-        method: method.toUpperCase(), path, parameters
+        method: method.toUpperCase(), path, parameters, operationId
       });
     }
   }
@@ -131,7 +131,59 @@ export function validateBuyerToolArgs(tool,args={}) {
  return validateOpenApiToolArgs(tool,args);
 }
 
-export async function callOpenApiTool(listing, tool, args = {}) {
+const RETRY_STATUSES = new Set([502, 503, 504]);
+const RETRY_NETWORK_CODES = new Set(['ECONNRESET', 'ECONNREFUSED', 'EPIPE', 'EAI_AGAIN', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT']);
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+const MAX_RESPONSE_BYTES = 1024 * 1024;
+const CACHE_MAX_ENTRIES = 500, CACHE_MAX_ENTRY_BYTES = 256 * 1024, CACHE_MAX_TTL_SECONDS = 300;
+const defaultCache = new Map();
+const TEXTUAL_TYPE = /^(application\/(json|[a-z0-9.+-]+\+json|xml|[a-z0-9.+-]+\+xml|x-ndjson)|text\/[a-z0-9.+-]+)$/i;
+
+/** Policy derived by the modernizer for this operation, or null for legacy/unmodernized listings. */
+export function operationPolicy(listing, tool) {
+  const policies = listing?.openapi_document?.['x-ioapimarket-policies'];
+  const policy = policies && tool?.operationId && Object.hasOwn(policies, tool.operationId) ? policies[tool.operationId] : null;
+  return policy && typeof policy === 'object' ? policy : null;
+}
+
+/**
+ * Effective retry attempts. Retrying is never inferred from the policy alone: unsafe methods retry
+ * only when the caller supplied an Idempotency-Key header, so a retry cannot repeat a side effect.
+ */
+export function effectiveAttempts(policy, tool, args = {}) {
+  const requested = Number(policy?.retry?.maxAttempts) || 1;
+  if (requested <= 1) return 1;
+  const keyParam = (tool.parameters || []).find(p => p.in === 'header' && /^idempotency-key$/i.test(p.name));
+  const hasKey = Boolean(keyParam && args[keyParam.name] !== undefined && String(args[keyParam.name]).length);
+  if (SAFE_METHODS.has(tool.method)) return Math.min(requested, 3);
+  return hasKey ? Math.min(requested, 3) : 1;
+}
+
+export function cacheTtlSeconds(policy, tool, listing) {
+  if (tool.method !== 'GET' || !policy?.cache?.eligible) return 0;
+  // Authenticated operations and listings carrying a platform-held upstream credential are never cached.
+  if (listing.upstream_auth_ref) return 0;
+  const ttl = Number(policy.cache.ttlSeconds ?? policy.cache.defaultTtlSeconds);
+  return Number.isFinite(ttl) && ttl > 0 ? Math.min(Math.floor(ttl), CACHE_MAX_TTL_SECONDS) : 0;
+}
+
+async function readBounded(response, maxBytes) {
+  const reader = response.body?.getReader();
+  if (!reader) return '';
+  const decoder = new TextDecoder();
+  let total = 0, text = '';
+  while (true) {
+    const chunk = await reader.read();
+    if (chunk.done) break;
+    total += chunk.value.byteLength;
+    if (total > maxBytes) { await reader.cancel(); throw new Error('Upstream response exceeded 1 MB'); }
+    text += decoder.decode(chunk.value, { stream: true });
+  }
+  return text + decoder.decode();
+}
+
+export async function callOpenApiTool(listing, tool, args = {}, options = {}) {
+  const { createFetch = createPinnedFetch, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), now = Date.now, cache = defaultCache, observe = () => {} } = options;
   const endpoint = validateRemoteEndpoint(listing.base_url, process.env.MARKETPLACE_UPSTREAM_ALLOWED_HOSTS || '');
   if (!endpoint.ok) throw new Error(endpoint.error);
   const safeBase = endpoint.url;
@@ -160,27 +212,67 @@ export async function callOpenApiTool(listing, tool, args = {}) {
     if (!secret) throw new Error('Seller upstream credential is not configured');
     headers.set('Authorization','Bearer ' + secret);
   }
-  const pinned = await createPinnedFetch(listing.base_url, process.env.MARKETPLACE_UPSTREAM_ALLOWED_HOSTS || '');
+
+  const policy = operationPolicy(listing, tool);
+  const started = now();
+  const totalMs = Math.min(Math.max(Number(listing.timeout_ms) || Number(policy?.timeoutMs) || 15000, 1000), 120000);
+  const maxAttempts = effectiveAttempts(policy, tool, args);
+  const ttl = cacheTtlSeconds(policy, tool, listing);
+  const cacheKey = ttl ? [listing.id || listing.slug, url.toString(), [...headers].filter(([k]) => k !== 'accept').sort().join('|')].join('\n') : null;
+  const meta = (extra = {}) => ({ operationId: tool.operationId || null, latencyMs: Math.max(0, now() - started), ...extra });
+  if (cacheKey) {
+    const hit = cache.get(cacheKey);
+    if (hit && hit.expires > now()) { observe({ event: 'openapi.cache_hit', listing: listing.slug, operationId: tool.operationId }); return { ...hit.value, _meta: { ioapimarket: meta({ cache: 'hit', attempts: 0 }) } }; }
+    if (hit) cache.delete(cacheKey);
+  }
+
+  const pinned = await createFetch(listing.base_url, process.env.MARKETPLACE_UPSTREAM_ALLOWED_HOSTS || '');
   try {
-    const response = await pinned.fetch(url, {
-      method:tool.method, headers, body:['GET','HEAD'].includes(tool.method)?undefined:body,
-      signal:AbortSignal.timeout(Math.min(Math.max(Number(listing.timeout_ms)||15000,1000),120000))
-    });
-    const reader=response.body?.getReader();
-    let text='';
-    if(reader){
-      const decoder=new TextDecoder();let total=0;
-      while(true){
-        const chunk=await reader.read();if(chunk.done)break;
-        total+=chunk.value.byteLength;
-        if(total>1024*1024){await reader.cancel();throw new Error('Upstream response exceeded 1 MB');}
-        text+=decoder.decode(chunk.value,{stream:true});
+    let attempt = 0, response, lastError;
+    while (attempt < maxAttempts) {
+      attempt++;
+      const remaining = totalMs - (now() - started);
+      if (remaining <= 0) break;
+      response = undefined; lastError = null;
+      let retryable = false;
+      try {
+        response = await pinned.fetch(url, { method:tool.method, headers, body:['GET','HEAD'].includes(tool.method)?undefined:body, signal:AbortSignal.timeout(remaining) });
+        retryable = RETRY_STATUSES.has(response.status);
+      } catch (error) {
+        lastError = error;
+        retryable = RETRY_NETWORK_CODES.has(error?.cause?.code || error?.code);
+        if (!retryable) throw error;
       }
-      text+=decoder.decode();
+      if (!retryable || attempt >= maxAttempts) break;
+      const backoff = Math.min((Number(policy.retry.backoffMs) || 250) * 2 ** (attempt - 1), 2000);
+      // Never sleep past the call's total budget; hand back what we have instead.
+      if (totalMs - (now() - started) <= backoff) break;
+      await response?.body?.cancel().catch(() => {});
+      observe({ event: 'openapi.retry', listing: listing.slug, operationId: tool.operationId, attempt, method: tool.method });
+      await sleep(backoff);
     }
-    let data;
-    try { data = text ? JSON.parse(text) : null; } catch { data = { text:text.slice(0,16000) }; }
-    return { isError:!response.ok, structuredContent:data, content:[{type:'text',text:JSON.stringify({status:response.status,data}).slice(0,16000)}] };
+    if (!response && lastError) throw lastError;
+    if (!response) throw lastError || new Error('Upstream request failed');
+    const contentType = String(response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    const declared = Number(response.headers.get('content-length') || 0);
+    if (declared > MAX_RESPONSE_BYTES) { await response.body?.cancel().catch(() => {}); throw new Error('Upstream response exceeded 1 MB'); }
+    let result;
+    if (contentType && !TEXTUAL_TYPE.test(contentType)) {
+      // Binary or unknown media types are never forwarded to a model as text.
+      await response.body?.cancel().catch(() => {});
+      result = { isError: !response.ok, content: [{ type: 'text', text: JSON.stringify({ status: response.status, omitted: 'non-text response', contentType }) }] };
+    } else {
+      const text = await readBounded(response, MAX_RESPONSE_BYTES);
+      let data;
+      try { data = text ? JSON.parse(text) : null; } catch { data = { text:text.slice(0,16000) }; }
+      result = { isError:!response.ok, structuredContent:data, content:[{type:'text',text:JSON.stringify({status:response.status,data}).slice(0,16000)}] };
+      if (cacheKey && response.ok && text.length <= CACHE_MAX_ENTRY_BYTES && /json/.test(contentType)) {
+        if (cache.size >= CACHE_MAX_ENTRIES) cache.delete(cache.keys().next().value);
+        cache.set(cacheKey, { expires: now() + ttl * 1000, value: result });
+      }
+    }
+    observe({ event: 'openapi.call', listing: listing.slug, operationId: tool.operationId, status: response.status, attempts: attempt, latencyMs: now() - started });
+    return { ...result, _meta: { ioapimarket: meta({ cache: cacheKey ? 'miss' : 'bypass', attempts: attempt, status: response.status }) } };
   } finally {
     await pinned.close();
   }

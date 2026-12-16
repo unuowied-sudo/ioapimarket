@@ -34,7 +34,7 @@ function ipv6ToBigInt(input) {
   if ((halves.length === 1 && missing !== 0) || (halves.length === 2 && missing < 1)) return null;
   const groups = [...left, ...Array(missing).fill('0'), ...right];
   if (groups.length !== 8 || groups.some(g => !/^[0-9a-f]{1,4}$/.test(g))) return null;
-  return BigInt('0x' + groups.join(''));
+  return BigInt('0x' + groups.map(group => group.padStart(4, '0')).join(''));
 }
 
 function isPrivateIPv6(ip) {
@@ -42,9 +42,12 @@ function isPrivateIPv6(ip) {
   if (value === null) return true;
   // Only global-unicast space (2000::/3) is accepted for remote MCP hosts.
   if ((value >> 125n) !== 1n) return true;
-  // Exclude documentation, benchmarking, transition and translation ranges.
-  if ((value >> 112n) === 0x2001n) return true; // 2001::/16 special-purpose and transition allocations
+  // Exclude non-global special-purpose, documentation, transition and translation ranges.
+  const first32 = value >> 96n;
+  if (first32 >= 0x20010000n && first32 <= 0x200101ffn) return true; // 2001:0000::/23 IETF special-purpose allocations
+  if (first32 === 0x20010db8n) return true; // 2001:db8::/32 documentation
   if ((value >> 112n) === 0x2002n) return true; // 2002::/16 (6to4)
+  if ((value >> 108n) === 0x3fff0n) return true; // 3fff::/20 documentation
   if ((value >> 32n) === 0x64ff9b000000000000000000n) return true; // 64:ff9b::/96
   if ((value >> 80n) === 0x64ff9b0001n) return true; // 64:ff9b:1::/48
   return false;
@@ -93,7 +96,7 @@ export async function assertPublicEndpoint(value, allowlist = '') {
  * unchanged, so Undici still performs normal TLS certificate/SNI validation.
  * Redirects are rejected; callers must explicitly register the final URL.
  */
-export async function createPinnedFetch(value, allowlist = '') {
+export async function createPinnedFetch(value, allowlist = '', { resolver = lookup, fetchImpl = undiciFetch } = {}) {
   const endpoint = validateRemoteEndpoint(value, allowlist);
   if (!endpoint.ok) throw new Error(endpoint.error);
   const host = endpoint.url.hostname.replace(/^\[|\]$/g, '');
@@ -102,7 +105,7 @@ export async function createPinnedFetch(value, allowlist = '') {
     records = [{ address: host, family: isIP(host) }];
     if (isNonPublicIP(host)) throw new Error('Private or reserved IP addresses are not permitted');
   } else {
-    records = await lookup(host, { all: true, verbatim: true });
+    records = await resolver(host, { all: true, verbatim: true });
     if (!records.length || records.some(record => isNonPublicIP(record.address))) {
       throw new Error('Endpoint resolves to a private or reserved network address');
     }
@@ -140,7 +143,7 @@ export async function createPinnedFetch(value, allowlist = '') {
       if (requestUrl.origin !== endpoint.url.origin || requestUrl.hostname.toLowerCase() !== endpoint.url.hostname.toLowerCase()) {
         throw new Error('Outbound request escaped the pinned endpoint origin');
       }
-      return undiciFetch(input, { ...init, redirect: 'error', dispatcher });
+      return fetchImpl(input, { ...init, redirect: 'error', dispatcher });
     },
     async close() {
       await dispatcher.close();

@@ -13,7 +13,13 @@ test('PayPal duplicate capture must match the original provider order and cannot
  assert.match(paypal,/duplicateCapture/);
 });
 
-test('retired Wise confirmation endpoint is not registered',()=>{
- assert.equal(server.includes('/api/v1/admin/wallet-payments/:id/confirm'),false);
- assert.doesNotMatch(server,/wise_transfer|wise_business|WISE_/i);
+test('Payoneer confirmation route is gated and cannot process retired Wise intents',()=>{
+ const start=server.indexOf("app.post('/api/v1/admin/wallet-payments/:id/confirm'");
+ const end=server.indexOf("app.post('/api/v1/admin/wallet-payments/:id/late-review'",start);
+ const route=server.slice(start,end);
+ assert.ok(start>=0&&end>start);
+ assert.match(route,/payoneer_transfer/);
+ assert.match(route,/req\.user\.role!=='admin'/);
+ assert.match(route,/PAYONEER_RECEIVING_ACCOUNT_ENABLED/);
+ assert.doesNotMatch(route,/wise_transfer|wise_business/i);
 });
