@@ -4,7 +4,7 @@
 
 ## Verified repository state
 
-- Release candidate: `main` at `165a8658647377e52aacfdb29a1998a202ee0f68` (2026-12-16).
+- Release candidate: `main` at `e8bf05b75649edbd1c8fd36bf55e44409e60d48a` (2026-12-16).
 - PR #27 and PR #47 are merged. The API catalog importer, OpenAPI modernization workflow, and five-method payment/payout changes are part of the current mainline.
 - The Security baseline and SLSA provenance workflow completed successfully for this main commit; both `verify` and `provenance` jobs passed after PR #48 was merged. Verify the attestation again for the exact artifact before any deployment.
 - The migration chain through `063_payout_provider_fee_acknowledgment.sql` is exercised by CI against disposable PostgreSQL. This is not evidence that a production database has been backed up, migrated, or restored.
