@@ -87,17 +87,20 @@ export function payoneerPayoutStatusPath(programId, clientReferenceId) {
 
 
 const PAYONEER_ACCOUNT_ID_PATTERN = /^[A-Za-z0-9._:-]{1,100}$/;
-const PAYONEER_RECEIVING_CURRENCIES = new Set(['USD','EUR','GBP','CAD','AUD','JPY','SGD','HKD']);
+const PAYONEER_RECEIVING_CURRENCIES = new Set(['USD','EUR','GBP']);
 
-function validatePayoneerAccountContext({accountId,accessToken,currency,env=process.env}) {
-  const config=getPayoneerMassPayoutConfig(env);
+function getPayoneerReceivingAccountsConfig(env = process.env) {
+  const environment = env.PAYONEER_ENV === 'production' ? 'production' : 'sandbox';
+  return Object.freeze({ environment, apiOrigin: PAYONEER_API_ORIGINS[environment] });
+}
+
+function validatePayoneerAccountContext({accountId,accessToken,currency}) {
   if(typeof accountId!=='string'||!PAYONEER_ACCOUNT_ID_PATTERN.test(accountId)) throw new Error('Invalid Payoneer account ID');
   if(typeof accessToken!=='string'||accessToken.trim().length<20||/[\\r\\n]/.test(accessToken)) throw new Error('A valid user-authorized Payoneer bearer token is required');
   if(currency!==undefined&&!PAYONEER_RECEIVING_CURRENCIES.has(currency)) throw new Error('Unsupported Payoneer receiving-account currency');
-  return config;
 }
 async function payoneerReceivingRequest(path,{accessToken,method='GET',body,fetchImpl=fetch,env=process.env}={}) {
-  const config=getPayoneerMassPayoutConfig(env);
+  const config=getPayoneerReceivingAccountsConfig(env);
   const response=await fetchImpl(config.apiOrigin+path,{method,headers:{Accept:'application/json','Content-Type':'application/json',Authorization:'Bearer '+accessToken},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(15000)});
   const payload=await response.json().catch(()=>null);
   if(!response.ok){const error=new Error('Payoneer receiving-account request failed');error.status=response.status;error.providerCode=typeof payload?.error==='string'?payload.error:null;throw error;}
@@ -109,13 +112,13 @@ function mapPayoneerReceivingDetails(raw) {
   return Object.freeze(items.filter(x=>x&&typeof x.name==='string'&&typeof x.value==='string').map(x=>Object.freeze({name:x.name,value:x.value})));
 }
 export async function createPayoneerReceivingAccount({accountId,accessToken,currency,fetchImpl=fetch,env=process.env}) {
-  validatePayoneerAccountContext({accountId,accessToken,currency,env});
+  validatePayoneerAccountContext({accountId,accessToken,currency});
   const result=await payoneerReceivingRequest('/v4/accounts/'+encodeURIComponent(accountId)+'/receiving_account',{accessToken,method:'POST',body:{currency},fetchImpl,env});
   if(typeof result.id!=='string'||!result.id||result.currency!==currency||typeof result.status!=='string'||(!Array.isArray(result.details)&&!Array.isArray(result.details?.items))) throw new Error('Payoneer returned incomplete receiving-account details');
   return Object.freeze({id:result.id,currency:result.currency,status:result.status,statusDescription:typeof result.status_description==='string'?result.status_description:null,nickname:typeof result.nickname==='string'?result.nickname:'',details:mapPayoneerReceivingDetails(result.details)});
 }
 export async function getPayoneerReceivingAccounts({accountId,accessToken,fetchImpl=fetch,env=process.env}) {
-  validatePayoneerAccountContext({accountId,accessToken,env});
+  validatePayoneerAccountContext({accountId,accessToken});
   const result=await payoneerReceivingRequest('/v4/accounts/'+encodeURIComponent(accountId)+'/receiving_accounts',{accessToken,fetchImpl,env});
   if(!Array.isArray(result.items)||!Number.isSafeInteger(result.total)||result.total<0) throw new Error('Payoneer returned an invalid receiving-account list');
   const items=result.items.map(item=>{
