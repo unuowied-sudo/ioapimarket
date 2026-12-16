@@ -78,7 +78,7 @@ await app.register(cors, { origin(origin, cb) { if (!origin || origins.includes(
 await app.register(rateLimit, { max: 120, timeWindow: '1 minute' });
 await app.register(fastifyStatic, { root: path.resolve(here, '../public'), prefix: '/' });
 
-const publicApiPaths = new Set(['/api/v1/customers/me','/api/v1/auth/google/buyer/start','/api/v1/auth/google/buyer/callback','/api/v1/auth/google/seller/start','/api/v1/auth/google/seller/callback','/api/v1/auth/login','/api/v1/integrations/telegram/events','/api/v1/integrations/telegram/campaigns/claim','/api/v1/integrations/telegram/campaigns/result','/api/v1/storefront/categories','/api/v1/storefront/apis','/api/v1/storefront/apis/popular','/api/v1/customers/register','/api/v1/customers/login','/api/v1/customers/logout','/api/v1/customers/api-keys','/api/v1/customers/api-keys/revoke','/api/v1/customers/orders','/api/v1/customers/entitlements','/api/v1/customers/wallet','/api/v1/customers/wallet/topups','/api/v1/customers/wallet/payment-methods','/api/v1/customers/wallet/alternative-topups','/api/v1/customers/wallet/alternative-topups/tx','/api/v1/customers/wallet/paypal/capture','/api/v1/integrations/gateway/usage','/mcp/v1']);
+const publicApiPaths = new Set(['/api/v1/customers/me','/api/v1/auth/google/buyer/start','/api/v1/auth/google/buyer/callback','/api/v1/auth/google/seller/start','/api/v1/auth/google/seller/callback','/api/v1/auth/login','/api/v1/integrations/telegram/events','/api/v1/integrations/telegram/campaigns/claim','/api/v1/integrations/telegram/campaigns/result','/api/v1/storefront/categories','/api/v1/storefront/imported-apis','/api/v1/storefront/apis','/api/v1/storefront/apis/popular','/api/v1/customers/register','/api/v1/customers/login','/api/v1/customers/logout','/api/v1/customers/api-keys','/api/v1/customers/api-keys/revoke','/api/v1/customers/orders','/api/v1/customers/entitlements','/api/v1/customers/wallet','/api/v1/customers/wallet/topups','/api/v1/customers/wallet/payment-methods','/api/v1/customers/wallet/alternative-topups','/api/v1/customers/wallet/alternative-topups/tx','/api/v1/customers/wallet/paypal/capture','/api/v1/integrations/gateway/usage','/mcp/v1']);
 app.decorateRequest('user', null);
 app.addHook('onRequest', async (req,reply)=>{
  if(req.url==='/health'||!req.url.startsWith('/api/')||publicApiPaths.has(req.url.split('?')[0])||(req.method==='POST'&&/^\/api\/v1\/storefront\/apis\/[^/]+\/reviews$/.test(req.url.split('?')[0]))||(req.method==='GET'&&req.url.split('?')[0].startsWith('/api/v1/storefront/')))return;
@@ -925,9 +925,28 @@ app.post('/api/v1/publisher/mcp-servers/:id/test',async(req,reply)=>{
 });
 app.get('/api/v1/storefront/categories', async (req, reply) => {
  if(!pool)return reply.code(503).send({error:'Database is required'});
- const {rows}=await pool.query(`SELECT category,count(*)::int AS listing_count
-  FROM api_listings WHERE status='approved' GROUP BY category ORDER BY lower(category)`);
+ const {rows}=await pool.query(`SELECT category,sum(listing_count)::int AS listing_count FROM (
+  SELECT category,count(*)::int AS listing_count FROM api_listings WHERE status='approved' GROUP BY category
+  UNION ALL
+  SELECT category,count(*)::int AS listing_count FROM marketplace_api_catalog_entries WHERE status NOT IN ('rejected','suspended') GROUP BY category
+ ) categories GROUP BY category ORDER BY lower(category)`);
  return {items:rows};
+});
+app.get('/api/v1/storefront/imported-apis', async (req, reply) => {
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const q=String(req.query.q||'').trim().slice(0,120);
+ const category=String(req.query.category||'').trim().slice(0,80);
+ const limit=Math.min(Math.max(Number.parseInt(req.query.limit||'100',10)||100,1),100);
+ const offset=Math.max(Number.parseInt(req.query.offset||'0',10)||0,0);
+ const where=`status NOT IN ('rejected','suspended') AND ($1='' OR category ILIKE $1) AND
+  ($2='' OR name ILIKE '%'||$2||'%' OR provider_name ILIKE '%'||$2||'%' OR description ILIKE '%'||$2||'%')`;
+ const [items,total]=await Promise.all([
+  pool.query(`SELECT id,provider_name,name,description,category,api_version,spec_format,documentation_url,source_url,status,linked_listing_id
+   FROM marketplace_api_catalog_entries WHERE ${where}
+   ORDER BY lower(name),lower(provider_name),id LIMIT $3 OFFSET $4`,[category,q,limit,offset]),
+  pool.query(`SELECT count(*)::int AS total FROM marketplace_api_catalog_entries WHERE ${where}`,[category,q])
+ ]);
+ return {items:items.rows,total:total.rows[0].total,limit,offset};
 });
 app.get('/api/v1/storefront/apis', async (req, reply) => {
  if(!pool)return reply.code(503).send({error:'Database is required'});
