@@ -312,6 +312,34 @@ html[data-theme="dark"] .app-menu #logout:hover{background:#27272a!important}
 .app-menu .theme-toggle:focus-visible,
 .app-menu #logout:focus-visible{outline:2px solid #315fcb!important;outline-offset:2px!important}
 
+
+/* Desktop-first storefront layout correction and unified catalog discovery. */
+main{width:min(100% - 48px,1480px);max-width:1480px;margin-inline:auto;padding:24px 0 64px}
+.storefront-toolbar{display:grid;grid-template-columns:minmax(190px,.55fr) minmax(0,2fr);align-items:end;gap:24px;padding:20px 22px;margin:10px 0 24px;background:#fff;border:1px solid #e4e4e7;border-radius:14px;box-shadow:0 8px 28px rgba(15,23,42,.055)}
+.storefront-toolbar h2{margin:5px 0 0;font-size:24px;letter-spacing:-.045em}
+.storefront-toolbar .filters{display:grid;grid-template-columns:minmax(240px,2fr) minmax(150px,.9fr) minmax(150px,.9fr) auto;gap:10px;margin:0;min-width:0}
+.storefront-toolbar .filters>*{min-width:0;width:100%;min-height:44px}
+.hero{grid-template-columns:minmax(0,1fr);gap:16px;padding:18px 0 22px;align-items:stretch}
+.hero>div{max-width:900px}
+.marketplace-overview{width:100%;margin:0;padding:18px}
+.snapshot-metrics{grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
+.snapshot-metrics>div{padding:12px;min-width:0}
+.catalog-section{margin:32px 0 38px}
+.catalog-section .section-title{align-items:flex-start}
+#api-grid,#imported-grid{grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch}
+.api-card{min-width:0;overflow-wrap:anywhere}
+.api-card p{overflow-wrap:anywhere}
+.imported-card{background:#fff;border:1px solid #e4e4e7;border-radius:13px;padding:17px;display:flex;flex-direction:column;gap:10px;min-width:0;box-shadow:0 1px 2px rgba(9,9,11,.035)}
+.imported-card h3{margin:0;font-size:16px;line-height:1.3;color:#09090b;overflow-wrap:anywhere}
+.imported-card .imported-description{margin:0;color:#52525b;font-size:13px;line-height:1.55;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+.imported-card .imported-meta{display:flex;gap:7px;flex-wrap:wrap;color:#71717a;font-size:11px}
+.imported-card .card-bottom{margin-top:auto;padding-top:10px;border-top:1px solid #e4e4e7;display:flex;align-items:center;justify-content:space-between;gap:10px}
+.imported-card a{font-size:12px;font-weight:650;color:#315fcb}
+.catalog-status{font-size:10px;font-weight:650;letter-spacing:.02em;padding:4px 8px;border-radius:999px;background:#f1f5f9;color:#475569;border:1px solid #e2e8f0}
+@media(min-width:761px){.buyer-summary{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(260px,.8fr);gap:16px}.buyer-summary-head,.buyer-history,.mcp-client-panel{min-width:0}.buyer-summary-head{grid-column:1/-1}.wallet-funding{margin:0}.buyer-history{align-content:start}.mcp-client-panel{grid-column:1/-1}}
+@media(max-width:1050px){#api-grid,#imported-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.storefront-toolbar{grid-template-columns:1fr;gap:12px}}
+@media(max-width:760px){main{width:auto;max-width:none;margin:0;padding:14px 14px 40px}.storefront-toolbar{padding:14px;margin:6px 0 18px;gap:10px}.storefront-toolbar h2{font-size:20px}.storefront-toolbar .filters{grid-template-columns:1fr 1fr}.storefront-toolbar .filters input{grid-column:1/-1}.storefront-toolbar .filters button{grid-column:1/-1}.hero{padding:12px 0 18px}.marketplace-overview{padding:12px}.snapshot-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.snapshot-metrics>.buyer-metric:last-child{grid-column:1/-1}#api-grid,#imported-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.imported-card{padding:13px}.imported-card h3{font-size:14px}}
+@media(max-width:420px){#api-grid,#imported-grid{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -337,6 +365,7 @@ html[data-theme="dark"] .app-menu #logout:hover{background:#27272a!important}
  </div>
 </header>
 <main>
+<section class="storefront-toolbar" aria-label="Browse and search API catalog"><div><div class="eyebrow">Explore the ecosystem</div><h2>Browse APIs</h2></div><div class="filters"><input id="search" type="search" placeholder="Search all imported APIs by name, provider or description" aria-label="Search APIs"><select id="category" aria-label="Filter by category"><option value="">All categories</option></select><select id="sort" aria-label="Sort APIs"><option value="popular">Most popular</option><option value="rating">Top rated</option><option value="newest">Newest</option><option value="name">Name A–Z</option></select><button id="search-btn">Search</button></div></section>
 <section class="hero">
  <div><div class="eyebrow">Developer API marketplace</div><h1>Discover APIs.<br>Build without limits.</h1><p class="muted">Browse reviewed APIs, compare pricing, explore usage popularity and read verified buyer reviews. Connect your purchase to your own API key or AI agent workflow.</p></div>
  <section class="panel marketplace-overview" id="snapshot-panel">
@@ -395,8 +424,8 @@ html[data-theme="dark"] .app-menu #logout:hover{background:#27272a!important}
  </section>
 </section>
 
-<div class="section-title browse-heading"><div><div class="eyebrow">Explore</div><h2 style="margin:4px 0">Browse APIs</h2></div><span class="muted small">Search · Category · Popularity · Reviews</span></div>
-<div class="filters"><input id="search" type="search" placeholder="Search APIs by name or description"><select id="category"><option value="">All categories</option></select><select id="sort"><option value="popular">Most popular</option><option value="rating">Top rated</option><option value="newest">Newest</option><option value="name">Name A–Z</option></select><button id="search-btn">Search</button></div>
+<section class="catalog-section"><div class="section-title"><div><div class="eyebrow">Imported API library</div><h2 style="margin:4px 0">All imported APIs</h2><p class="muted small">Imported catalog entries are discoverable here. Ownership, security review and publication are separate steps; these entries are not automatically purchasable.</p></div><span class="tag" id="imported-count">Loading…</span></div><div id="imported-grid" class="grid"><div class="empty">Loading imported API catalog…</div></div></section>
+<div class="section-title"><div><div class="eyebrow">Published marketplace</div><h2 style="margin:4px 0">Reviewed & purchasable APIs</h2></div></div>
 <div class="tabs"><button id="tab-browse" class="active">Browse all</button><button id="tab-popular" class="secondary">Most popular</button></div>
 <div id="api-grid" class="grid"><div class="empty">Loading marketplace…</div></div>
 <section class="panel hidden" id="auth-panel">
