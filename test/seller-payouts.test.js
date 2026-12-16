@@ -286,8 +286,9 @@ test('seller payout identifiers, signed challenge messages and signatures are re
 
 test('seller interface includes safe PayPal/crypto challenge and USD payout flows',()=>{
  assert.match(seller,/seller-alternative-destination-form/);
- assert.match(seller,/seller-create-challenge/);
- assert.match(seller,/seller-verify-challenge/);
+ // The manual copy/paste challenge UI was replaced by a one-button wallet flow that still uses the signed challenge.
+ assert.match(seller,/\/ownership-challenge'/);
+ assert.match(seller,/\/verify-signature'/);
  assert.match(seller,/seller-alt-payout-form/);
  assert.match(seller,/Idempotency-Key/);
  assert.match(seller,/payout_identifier_masked/);
