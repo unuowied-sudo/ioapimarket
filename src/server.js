@@ -654,6 +654,12 @@ app.post('/api/v1/publisher/api-library/:id/claim',{schema:{body:{type:'object',
   return reply.code(201).send(claim);
  }catch(error){if(error.code==='23505')return reply.code(409).send({error:'A claim for this Seller and API is already pending'});throw error;}
 });
+app.get('/api/v1/admin/api-library/claims',async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin access required'});
+ const {rows}=await pool.query("SELECT c.id,c.status,c.evidence_url,c.attestation,c.created_at,e.name AS api_name,e.provider_name,e.spec_url,d.display_name AS seller_name,d.technical_email FROM marketplace_api_catalog_claims c JOIN marketplace_api_catalog_entries e ON e.id=c.catalog_entry_id JOIN developer_profiles d ON d.id=c.developer_id WHERE c.status='pending' ORDER BY c.created_at ASC LIMIT 100");
+ return {items:rows};
+});
 app.post('/api/v1/admin/api-library/claims/:id/review',{schema:{body:{type:'object',additionalProperties:false,required:['decision'],properties:{decision:{type:'string',enum:['approved','rejected']},note:{type:'string',maxLength:1000}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin access required'});
@@ -679,13 +685,16 @@ app.post('/api/v1/publisher/api-library/:id/import',{schema:{body:{type:'object'
  const base=validateRemoteEndpoint(req.body.baseUrl,process.env.MARKETPLACE_UPSTREAM_ALLOWED_HOSTS||''),health=validateRemoteEndpoint(req.body.healthCheckUrl,process.env.MARKETPLACE_UPSTREAM_ALLOWED_HOSTS||'');
  if(!base.ok||!health.ok)return reply.code(400).send({error:base.error||health.error});
  if(base.url.origin!==health.url.origin)return reply.code(400).send({error:'Health check must use the same upstream origin'});
+ const candidate=(await pool.query("SELECT e.* FROM marketplace_api_catalog_entries e WHERE e.id=$1 AND e.status='claimed' AND EXISTS(SELECT 1 FROM marketplace_api_catalog_claims c WHERE c.catalog_entry_id=e.id AND c.developer_id=$2 AND c.status='approved')",[req.params.id,profile.id])).rows[0];
+ if(!candidate)return reply.code(404).send({error:'Approved ownership claim is required before importing this API'});
+ if(candidate.linked_listing_id)return reply.code(409).send({error:'This catalog API is already linked to a marketplace listing'});
+ let spec;try{spec=await fetchCatalogOpenApiSpec(candidate.spec_url);}catch(error){req.log.warn({err:error},'Catalog OpenAPI fetch failed');return reply.code(422).send({error:'API specification could not be safely imported'});}
  const client=await pool.connect();
  try{
   await client.query('BEGIN');
   const entry=(await client.query("SELECT e.* FROM marketplace_api_catalog_entries e WHERE e.id=$1 AND e.status='claimed' AND EXISTS(SELECT 1 FROM marketplace_api_catalog_claims c WHERE c.catalog_entry_id=e.id AND c.developer_id=$2 AND c.status='approved') FOR UPDATE",[req.params.id,profile.id])).rows[0];
-  if(!entry){await client.query('ROLLBACK');return reply.code(404).send({error:'Approved ownership claim is required before importing this API'});}
+  if(!entry){await client.query('ROLLBACK');return reply.code(409).send({error:'API ownership claim changed during import'});}
   if(entry.linked_listing_id){await client.query('ROLLBACK');return reply.code(409).send({error:'This catalog API is already linked to a marketplace listing'});}
-  const spec=await fetchCatalogOpenApiSpec(entry.spec_url);
   const listing=(await client.query("INSERT INTO api_listings(developer_id,slug,name,category,description,use_cases,base_url,health_check_url,openapi_document,upstream_auth_ref,rate_limit_per_minute,timeout_ms,privacy_declaration) VALUES($1,$2,$3,$4,$5,'[]'::jsonb,$6,$7,$8::jsonb,$9,$10,$11,$12::jsonb) RETURNING id,slug,name,status,created_at",[profile.id,req.body.slug,entry.name,entry.category,(entry.description||'Imported API definition. Complete documentation and pricing before review.').slice(0,4000),base.url.toString(),health.url.toString(),JSON.stringify(spec),req.body.upstreamAuthRef,req.body.rateLimitPerMinute||60,req.body.timeoutMs||30000,JSON.stringify(req.body.privacyDeclaration)])).rows[0];
   await client.query("UPDATE marketplace_api_catalog_entries SET status='imported',linked_listing_id=$2,updated_at=now() WHERE id=$1",[entry.id,listing.id]);
   await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'marketplace.api_catalog_listing_imported','api_listing',$2,$3::jsonb)",[req.user.id,listing.id,JSON.stringify({catalogEntryId:entry.id,sourceId:entry.source_id})]);
