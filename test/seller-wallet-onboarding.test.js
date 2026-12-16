@@ -97,3 +97,15 @@ test('Seller workspace tab panels are siblings, so Payouts is visible when its t
   assert.equal(seen, ids.length);
   assert.ok(html.indexOf('id="seller-connect-wallet"') > html.indexOf('id="tab-payouts"'));
 });
+
+test('Payouts wallet section is a single button with success/failure toast', async () => {
+  const html = await read('../public/seller.html');
+  const js = await read('../public/seller.js');
+  const section = html.slice(html.indexOf('<h3>Payout wallet</h3>'), html.indexOf('</form>', html.indexOf('<h3>Payout wallet</h3>')));
+  assert.equal((section.match(/<button\b/g) || []).length, 1, 'exactly one button');
+  assert.ok(!/seller-create-challenge|seller-verify-challenge|challenge-message/.test(html));
+  assert.ok(html.includes('id="toast"'));
+  assert.match(js, /toast\('Wallet connected: /);
+  assert.match(js, /toast\('Failed: '\+msg,'error'\)/);
+  assert.match(js, /registerOrResumeWallet/);
+});
