@@ -1,3 +1,5 @@
+import { createPinnedFetch } from '../mcp/policy.js';
+
 const CATALOG_URLS = Object.freeze({
   apis_guru: 'https://api.apis.guru/v2/list.json'
 });
@@ -34,7 +36,7 @@ export function normalizeApisGuruDirectory(directory) {
       if (!selected) continue;
       const [version, detail] = selected;
       const info = detail?.info || {};
-      const specUrl = safeHttpsUrl(detail?.swaggerUrl || detail?.swaggerYamlUrl);
+      const specUrl = safeHttpsUrl(detail?.swaggerUrl);
       if (!specUrl) continue;
       const categories = Array.isArray(detail?.['x-apisguru-categories']) ? detail['x-apisguru-categories'] : [];
       const origin = Array.isArray(detail?.['x-origin']) ? detail['x-origin'][0] : null;
@@ -137,4 +139,51 @@ export async function importApisGuruCatalog(pool, actorId) {
     await client.query('ROLLBACK');
     throw error;
   } finally { client.release(); }
+}
+
+export async function fetchCatalogOpenApiSpec(specUrl) {
+  const parsed = safeHttpsUrl(specUrl);
+  if (!parsed) throw new Error('Catalog specification URL must use HTTPS');
+  const hostname = new URL(parsed).hostname.toLowerCase();
+  const allowedHosts = ['api.apis.guru','raw.githubusercontent.com'];
+  if (!allowedHosts.includes(hostname)) throw new Error('This specification host is not enabled for automatic import');
+  const pinned = await createPinnedFetch(parsed, allowedHosts.join(','));
+  try {
+    const response = await pinned.fetch(parsed, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(20000)
+    });
+    if (!response.ok) throw new Error('API specification source returned HTTP ' + response.status);
+    const declared = Number(response.headers.get('content-length') || 0);
+    if (declared > 2 * 1024 * 1024) throw new Error('API specification exceeds the 2 MB import limit');
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error('API specification source returned an empty body');
+    const chunks = [];
+    let size = 0;
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      size += part.value.byteLength;
+      if (size > 2 * 1024 * 1024) {
+        await reader.cancel();
+        throw new Error('API specification exceeds the 2 MB import limit');
+      }
+      chunks.push(part.value);
+    }
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+    let document;
+    try { document = JSON.parse(new TextDecoder().decode(bytes)); }
+    catch { throw new Error('Only JSON OpenAPI and Swagger specifications can be automatically imported at this time'); }
+    if (!document || typeof document !== 'object' || Array.isArray(document) ||
+        !(document.openapi || String(document.swagger || '').startsWith('2.')) ||
+        !document.paths || typeof document.paths !== 'object') {
+      throw new Error('Imported document is not a supported OpenAPI 3.x or Swagger 2.x specification');
+    }
+    if (Object.keys(document.paths).length > 2000) throw new Error('API specification contains too many operations');
+    return document;
+  } finally {
+    await pinned.close();
+  }
 }
