@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { verifyBep20Receipt, verifySolanaTokenTransaction, verifyTrc20Receipt, tronAddressHex, amountMinorToTokenUnits, uniqueStablecoinAmount, createPayPalOrder } from '../src/marketplace/alternative-payments.js';
+import { verifyBep20Receipt, verifySolanaTokenTransaction, verifyTrc20Receipt, tronAddressHex, amountMinorToTokenUnits, uniqueStablecoinAmount, createPayPalOrder, getPayPalApiBase } from '../src/marketplace/alternative-payments.js';
 
 const contract='0x55d398326f99059ff775485246999027b3197955';
 const recipient='0x1111111111111111111111111111111111111111';
@@ -84,4 +84,11 @@ test('PayPal checkout binds signed return and cancel URLs to the internal paymen
  assert.equal(request.application_context.return_url,'https://market.example/marketplace?paypal=return&intent='+referenceId);
  assert.equal(request.application_context.cancel_url,'https://market.example/marketplace?paypal=cancel&intent='+referenceId);
  assert.equal(request.application_context.shipping_preference,'NO_SHIPPING');
+});
+
+test('PayPal live mode accepts both canonical PAYPAL_ENV and deployed PAYPAL_MODE settings',()=>{
+ assert.equal(getPayPalApiBase({PAYPAL_ENV:'live'}),'https://api-m.paypal.com');
+ assert.equal(getPayPalApiBase({PAYPAL_MODE:'live'}),'https://api-m.paypal.com');
+ assert.equal(getPayPalApiBase({PAYPAL_MODE:'sandbox'}),'https://api-m.sandbox.paypal.com');
+ assert.equal(getPayPalApiBase({}),'https://api-m.sandbox.paypal.com');
 });
