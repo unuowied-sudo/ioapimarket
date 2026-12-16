@@ -241,3 +241,8 @@ Migration `019_api_purchase_checkout.sql` adds idempotent API purchase orders, p
 ## Payoneer integration
 
 Payoneer integration preparation and activation gates: `docs/PAYONEER-INTEGRATION-PLAN.md`. Buyer Payoneer receiving-account transfers and Owner personal Payoneer Mass Payout destinations are gated manual workflows; no Payoneer API submission, webhook processing, or automatic credit/payout execution is enabled. PayPal remains the Owner Business destination; USDT TRC-20, USDT BEP-20 and USDC Solana remain the Owner personal crypto destinations. Seller payouts support Indonesian IDR bank transfer plus verified PayPal and USDT TRC-20, USDT BEP-20, and USDC Solana USD payout destinations. Payoneer is not a Seller payout rail.
+
+
+## Unified API catalog
+
+Public API definitions from APIs.guru and OpenAPI Catalog are synchronized into the Seller API Library. See [API catalog import and marketplace integration](docs/API-CATALOG-IMPORT.md) for supported formats, ownership claims, security gates, and the fixed 15% platform commission.
