@@ -58,6 +58,23 @@ test('marks non-OpenAPI protobuf records unsupported instead of claimable',()=>{
  assert.equal(entries[0].status,'unsupported');
 });
 
+test('uses API key as the directory identity and imports only valid version specs',()=>{
+ const input={
+  'alpha.example:widgets':{
+   preferred:'v2',
+   versions:{
+    v1:{swaggerUrl:'https://api.apis.guru/v2/specs/alpha.example/widgets/v1/swagger.json',info:{title:'Widgets API',version:'v1','x-providerName':'alpha.example','x-apisguru-categories':['productivity']},'x-preferred':'false'},
+    v2:{swaggerUrl:'https://api.apis.guru/v2/specs/alpha.example/widgets/v2/swagger.json',info:{title:'Widgets API',version:'v2','x-providerName':'alpha.example'},'x-preferred':'true'},
+    bad:{swaggerUrl:'http://127.0.0.1/openapi.json',info:{title:'Unsafe'}}
+   }
+  }
+ };
+ const entries=normalizeApisGuruDirectory(input);
+ assert.equal(entries.length,2);
+ assert.equal(entries[0].sourceItemKey,'alpha.example:widgets/v2');
+ assert.equal(entries[0].rawMetadata.preferred,true);
+ assert.equal(entries[1].rawMetadata.preferred,false);
+});
 test('rejects malformed directory payloads',()=>{
  assert.throws(()=>normalizeApisGuruDirectory(null),/Invalid APIs.guru/);
  assert.throws(()=>normalizeApisGuruDirectory([]),/Invalid APIs.guru/);
