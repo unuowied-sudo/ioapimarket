@@ -1,7 +1,8 @@
 import { createPinnedFetch } from '../mcp/policy.js';
 
 const CATALOG_URLS = Object.freeze({
-  apis_guru: 'https://api.apis.guru/v2/list.json'
+  apis_guru: 'https://api.apis.guru/v2/list.json',
+  openapi_catalog: 'https://openapicatalog.com/llms-full.txt'
 });
 const MAX_CATALOG_BYTES = 50 * 1024 * 1024;
 const MAX_CATALOG_ENTRIES = 30000;
@@ -145,7 +146,7 @@ export async function fetchCatalogOpenApiSpec(specUrl) {
   const parsed = safeHttpsUrl(specUrl);
   if (!parsed) throw new Error('Catalog specification URL must use HTTPS');
   const hostname = new URL(parsed).hostname.toLowerCase();
-  const allowedHosts = ['api.apis.guru','raw.githubusercontent.com'];
+  const allowedHosts = ['api.apis.guru','raw.githubusercontent.com','openapicatalog.com'];
   if (!allowedHosts.includes(hostname)) throw new Error('This specification host is not enabled for automatic import');
   const pinned = await createPinnedFetch(parsed, allowedHosts.join(','));
   try {
@@ -186,4 +187,94 @@ export async function fetchCatalogOpenApiSpec(specUrl) {
   } finally {
     await pinned.close();
   }
+}
+
+async function readBoundedText(response, maxBytes = 10 * 1024 * 1024) {
+  if (!response.ok) throw new Error('API catalog source returned HTTP ' + response.status);
+  const declared = Number(response.headers.get('content-length') || 0);
+  if (declared > maxBytes) throw new Error('API catalog index exceeds import size limit');
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error('API catalog index returned an empty body');
+  const chunks = [];
+  let size = 0;
+  while (true) {
+    const part = await reader.read();
+    if (part.done) break;
+    size += part.value.byteLength;
+    if (size > maxBytes) { await reader.cancel(); throw new Error('API catalog index exceeds import size limit'); }
+    chunks.push(part.value);
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  return new TextDecoder().decode(bytes);
+}
+export function normalizeOpenApiCatalogIndex(indexText) {
+  if (typeof indexText !== 'string' || indexText.length > 10 * 1024 * 1024) throw new Error('Invalid OpenAPI Catalog index');
+  const entries = [];
+  let category = 'General';
+  for (const line of indexText.split(/\r?\n/)) {
+    const heading = /^##\s+(.+?)\s+\(\d+\)\s*$/.exec(line);
+    if (heading) { category = text(heading[1], 80); continue; }
+    const match = /^- \[([^\]]{1,200})\]\(https:\/\/openapicatalog\.com\/apis\/([a-z0-9-]{1,180})\) \(([^)\r\n]{1,160})\):\s*(.*)$/i.exec(line);
+    if (!match) continue;
+    const [, name, slug, provider, description] = match;
+    entries.push({
+      sourceItemKey: slug,
+      providerName: text(provider, 160),
+      name: text(name, 200),
+      description: text(description, 4000),
+      category: slugCategory(category),
+      apiVersion: '',
+      specFormat: 'openapi',
+      specUrl: 'https://openapicatalog.com/apis/' + slug + '/openapi.json',
+      documentationUrl: 'https://openapicatalog.com/apis/' + slug,
+      sourceUrl: 'https://openapicatalog.com/apis/' + slug,
+      logoUrl: null,
+      licenseName: '',
+      licenseUrl: null,
+      rawMetadata: { catalog: 'OpenAPI Catalog', slug, provider }
+    });
+    if (entries.length >= MAX_CATALOG_ENTRIES) break;
+  }
+  return entries;
+}
+export async function importOpenApiCatalog(pool, actorId) {
+  const pinned = await createPinnedFetch(CATALOG_URLS.openapi_catalog, 'openapicatalog.com');
+  let entries;
+  try {
+    const response = await pinned.fetch(CATALOG_URLS.openapi_catalog, {
+      headers: { Accept: 'text/plain', 'User-Agent': 'IO-API-Market-Catalog-Importer/1.0' },
+      signal: AbortSignal.timeout(45000)
+    });
+    entries = normalizeOpenApiCatalogIndex(await readBoundedText(response));
+  } finally { await pinned.close(); }
+  const client = await pool.connect();
+  let inserted = 0, updated = 0;
+  try {
+    await client.query('BEGIN');
+    const source = (await client.query(
+      "INSERT INTO marketplace_api_catalog_sources(source_key,display_name,source_url) VALUES('openapi_catalog','OpenAPI Catalog','https://openapicatalog.com/llms-full.txt') ON CONFLICT(source_key) DO UPDATE SET last_error_code=NULL,updated_at=now() RETURNING id"
+    )).rows[0];
+    for (let offset = 0; offset < entries.length; offset += 200) {
+      const batch = entries.slice(offset, offset + 200);
+      const values = [], params = [];
+      for (const item of batch) {
+        const base = params.length;
+        params.push(source.id,item.sourceItemKey,item.providerName,item.name,item.description,item.category,item.apiVersion,item.specFormat,item.specUrl,item.documentationUrl,item.sourceUrl,item.logoUrl,item.licenseName,item.licenseUrl,JSON.stringify(item.rawMetadata));
+        values.push('(' + params.slice(base).map((_,i) => '$' + (base+i+1)).join(',') + ')');
+      }
+      const sql = "INSERT INTO marketplace_api_catalog_entries(source_id,source_item_key,provider_name,name,description,category,api_version,spec_format,spec_url,documentation_url,source_url,logo_url,license_name,license_url,raw_metadata) VALUES " +
+        values.join(',') +
+        " ON CONFLICT(source_id,source_item_key) DO UPDATE SET provider_name=EXCLUDED.provider_name,name=EXCLUDED.name,description=EXCLUDED.description,category=EXCLUDED.category,api_version=EXCLUDED.api_version,spec_format=EXCLUDED.spec_format,spec_url=EXCLUDED.spec_url,documentation_url=EXCLUDED.documentation_url,source_url=EXCLUDED.source_url,logo_url=EXCLUDED.logo_url,license_name=EXCLUDED.license_name,license_url=EXCLUDED.license_url,raw_metadata=EXCLUDED.raw_metadata,last_seen_at=now(),updated_at=now() WHERE marketplace_api_catalog_entries.status NOT IN ('claimed','imported','rejected','suspended') RETURNING (xmax=0) AS inserted";
+      const result = await client.query(sql,params);
+      inserted += result.rows.filter(row => row.inserted).length;
+      updated += result.rows.filter(row => !row.inserted).length;
+    }
+    await client.query("UPDATE marketplace_api_catalog_sources SET last_imported_at=now(),last_import_count=$2,last_error_code=NULL,updated_at=now() WHERE id=$1",[source.id,entries.length]);
+    await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'marketplace.api_catalog_imported','api_catalog_source',$2,$3::jsonb)",[actorId,source.id,JSON.stringify({source:'openapi_catalog',discovered:entries.length,inserted,updated})]);
+    await client.query('COMMIT');
+    return { source: 'openapi_catalog', discovered: entries.length, inserted, updated };
+  } catch (error) { await client.query('ROLLBACK'); throw error; }
+  finally { client.release(); }
 }
