@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeApisGuruDirectory, normalizeOpenApiCatalogIndex } from '../src/marketplace/api-catalog-import.js';
+import { calculateRevenueSplit } from '../src/marketplace/purchases.js';
 import { readFile } from 'node:fs/promises';
 const server=await readFile(new URL('../src/server.js',import.meta.url),'utf8');
 const migration=await readFile(new URL('../sql/migrations/060_unified_api_catalog.sql',import.meta.url),'utf8');
@@ -40,12 +41,20 @@ test('prefers preferred API versions and excludes non-HTTPS specification URLs',
 });
 
 test('normalizes OpenAPI Catalog full-index entries and categories',()=>{
- const entries=normalizeOpenApiCatalogIndex('# Catalog\\n## Cloud & Infrastructure (2)\\n- [Kubernetes](https://openapicatalog.com/apis/kubernetes) (kubernetes): Cluster API\\n');
+ const entries=normalizeOpenApiCatalogIndex('# Catalog\n## Cloud & Infrastructure (2)\n- [Kubernetes](https://openapicatalog.com/apis/kubernetes) (kubernetes): Cluster API\n');
  assert.equal(entries.length,1);
  assert.equal(entries[0].name,'Kubernetes');
  assert.equal(entries[0].providerName,'kubernetes');
  assert.equal(entries[0].category,'Cloud & Infrastructure');
  assert.equal(entries[0].specUrl,'https://openapicatalog.com/apis/kubernetes/openapi.json');
+ assert.equal(entries[0].status,'discovered');
+});
+
+test('marks non-OpenAPI protobuf records unsupported instead of claimable',()=>{
+ const entries=normalizeOpenApiCatalogIndex('## Developer Tools (1)\n- [example.proto](https://openapicatalog.com/apis/example-proto) (example): Protobuf service\n');
+ assert.equal(entries.length,1);
+ assert.equal(entries[0].specFormat,'protobuf');
+ assert.equal(entries[0].status,'unsupported');
 });
 
 test('rejects malformed directory payloads',()=>{
@@ -54,14 +63,23 @@ test('rejects malformed directory payloads',()=>{
 });
 
 test('catalog discovery is integrated with Seller claims and Admin review, not auto-published',()=>{
- assert.match(server,/api\\/v1\\/admin\\/api-library\\/import/);
- assert.match(server,/api\\/v1\\/publisher\\/api-library\\/:id\\/claim/);
- assert.match(server,/api\\/v1\\/admin\\/api-library\\/claims\\/:id\\/review/);
- assert.match(server,/fetchCatalogOpenApiSpec\\(entry\\.spec_url\\)/);
- assert.match(server,/Configure Basic, Plus and Pro pricing/);
- assert.match(migration,/status text NOT NULL DEFAULT 'discovered'/);
- assert.match(migration,/status text NOT NULL DEFAULT 'pending'/);
- assert.match(sellerUi,/data-library-claim/);
- assert.match(sellerUi,/data-library-import/);
- assert.match(server,/MARKETPLACE_COMMISSION_BPS\\|\\|'1500'/);
+ assert.ok(server.includes("app.post('/api/v1/admin/api-library/import'"));
+ assert.ok(server.includes("app.post('/api/v1/admin/api-library/import-url'"));
+ assert.ok(server.includes("app.post('/api/v1/publisher/api-library/:id/claim'"));
+ assert.ok(server.includes("app.get('/api/v1/admin/api-library/claims'"));
+ assert.ok(server.includes("app.post('/api/v1/admin/api-library/claims/:id/review'"));
+ assert.ok(server.includes('fetchCatalogOpenApiSpec(candidate.spec_url)'));
+ assert.ok(server.includes('Configure Basic, Plus and Pro pricing'));
+ assert.ok(server.includes('syncApiCatalogSourcesIfStale()'));
+ assert.ok(migration.includes("status text NOT NULL DEFAULT 'discovered'"));
+ assert.ok(migration.includes("status text NOT NULL DEFAULT 'pending'"));
+ assert.ok(sellerUi.includes('data-library-claim'));
+ assert.ok(sellerUi.includes('data-library-import'));
+});
+
+test('platform commission is fixed at 15 percent and Seller receives 85 percent',()=>{
+ assert.ok(server.includes('const MARKETPLACE_COMMISSION_BPS=1500'));
+ assert.deepEqual(calculateRevenueSplit('10000',1500),{
+  totalMinor:'10000',platformFeeMinor:'1500',developerEarningMinor:'8500'
+ });
 });
