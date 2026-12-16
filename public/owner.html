@@ -139,6 +139,17 @@ html[data-theme="dark"] .app-menu #logout:hover{background:#27272a!important}
 .app-menu .theme-toggle:focus-visible,
 .app-menu #logout:focus-visible{outline:2px solid #315fcb!important;outline-offset:2px!important}
 
+
+/* Mobile header correction: keep menu, brand and inbox on one row, matching the other portals. */
+@media(max-width:640px){
+  header.app-header{display:flex!important;flex-direction:row!important;align-items:center!important;justify-content:space-between!important;min-height:64px!important;height:auto!important;padding:10px 16px!important;gap:12px!important}
+  .app-header .header-left{align-items:center!important;gap:12px!important}
+  .app-header .header-actions{align-items:center!important;margin-left:auto!important}
+  .app-header .brand{font-size:17px!important;line-height:1.2!important}
+  .app-header .app-menu>.menu-trigger{width:42px!important;height:42px!important;min-width:42px!important;max-width:42px!important;flex:0 0 42px!important}
+  .app-header .inbox-menu>.inbox-trigger{width:33px!important;min-width:33px!important;max-width:33px!important;height:38px!important;min-height:38px!important;aspect-ratio:auto!important;display:flex!important;align-items:center!important;justify-content:center!important;padding:0!important;border:0!important;background:transparent!important}
+  .app-header .inbox-menu>.inbox-trigger svg{width:26px!important;height:26px!important;max-width:26px!important;display:block!important;flex:none!important}
+}
 </style></head><body><header class="app-header">
  <div class="header-left">
   <details class="app-menu">
