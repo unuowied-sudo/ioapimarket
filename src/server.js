@@ -653,7 +653,7 @@ app.post('/api/v1/publisher/api-library/:id/claim',{schema:{body:{type:'object',
  if(evidence.protocol!=='https:'||evidence.username||evidence.password)return reply.code(400).send({error:'Ownership evidence must be a public HTTPS URL'});
  const entry=(await pool.query("SELECT id,status FROM marketplace_api_catalog_entries WHERE id=$1",[req.params.id])).rows[0];
  if(!entry)return reply.code(404).send({error:'API catalog entry not found'});
- if(!['discovered','claim_pending','claimed'].includes(entry.status))return reply.code(409).send({error:'This catalog entry cannot be claimed'});
+ if(!['discovered','claim_pending'].includes(entry.status))return reply.code(409).send({error:'This catalog entry is already claimed or unavailable'});
  try{
   const claim=(await pool.query("INSERT INTO marketplace_api_catalog_claims(catalog_entry_id,developer_id,claimant_user_id,evidence_url,attestation) VALUES($1,$2,$3,$4,$5) RETURNING id,status,created_at",[entry.id,profile.id,req.user.id,evidence.toString(),req.body.attestation.trim()])).rows[0];
   await pool.query("UPDATE marketplace_api_catalog_entries SET status='claim_pending',updated_at=now() WHERE id=$1 AND status='discovered'",[entry.id]);
@@ -678,7 +678,7 @@ app.post('/api/v1/admin/api-library/claims/:id/review',{schema:{body:{type:'obje
   if(claim.status!=='pending'){await client.query('ROLLBACK');return reply.code(409).send({error:'Catalog claim has already been reviewed'});}
   const decision=req.body.decision;
   await client.query("UPDATE marketplace_api_catalog_claims SET status=$1,reviewed_by=$2,review_note=$3,reviewed_at=now() WHERE id=$4",[decision,req.user.id,req.body.note||null,claim.id]);
-  if(decision==='approved')await client.query("UPDATE marketplace_api_catalog_entries SET status='claimed',updated_at=now() WHERE id=$1",[claim.catalog_entry_id]);
+  if(decision==='approved'){await client.query("UPDATE marketplace_api_catalog_entries SET status='claimed',updated_at=now() WHERE id=$1",[claim.catalog_entry_id]);await client.query("UPDATE marketplace_api_catalog_claims SET status='rejected',reviewed_by=$2,review_note='Another ownership claim was approved',reviewed_at=now() WHERE catalog_entry_id=$1 AND status='pending' AND id<>$3",[claim.catalog_entry_id,req.user.id,claim.id]);}
   else if(!(await client.query("SELECT 1 FROM marketplace_api_catalog_claims WHERE catalog_entry_id=$1 AND status='pending' AND id<>$2 LIMIT 1",[claim.catalog_entry_id,claim.id])).rowCount)await client.query("UPDATE marketplace_api_catalog_entries SET status='discovered',updated_at=now() WHERE id=$1 AND status='claim_pending'",[claim.catalog_entry_id]);
   await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'marketplace.api_catalog_claim_reviewed','api_catalog_claim',$2,$3::jsonb)",[req.user.id,claim.id,JSON.stringify({decision,developerId:claim.developer_id,catalogEntryId:claim.catalog_entry_id})]);
   await client.query('COMMIT');return {id:claim.id,status:decision};
