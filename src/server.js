@@ -26,7 +26,7 @@ import { calculatePerformance, validateMetricInput } from './analytics/performan
 import { verifyBridgeSignature, validateTelegramBridgeEvent, payloadHash } from './integrations/telegram-bridge.js';
 import { validateClaimRequest, validatePublishResult, deriveClaimToken } from './integrations/telegram-dispatch.js';
 import { openApiTools, callOpenApiTool, validateBuyerToolArgs } from './marketplace/buyer-mcp.js';
-import { importApisGuruCatalog, fetchCatalogOpenApiSpec } from './marketplace/api-catalog-import.js';
+import { importApisGuruCatalog, importOpenApiCatalog, fetchCatalogOpenApiSpec } from './marketplace/api-catalog-import.js';
 import { encryptBankAccount, decryptBankAccount, bankAccountFingerprint, encryptPayoutIdentifier, decryptPayoutIdentifier, payoutIdentifierFingerprint, ensureBillingAccount, postBalancedTransaction, getBillingBalance, buildUsageLedgerPostings, buildOwnerRevenueAllocationPostings, calculatePayoutRequestAvailability, lockBillingAccounts, providerClearingOwnerRef } from './marketplace/billing.js';
 import { createPayPalOrder, capturePayPalOrder, verifyBep20Payment, verifySolanaPayment, verifyTrc20Payment, amountMinorToTokenUnits, tronAddressHex, uniqueStablecoinAmount } from './marketplace/alternative-payments.js';
 import { verifyOwnerPayoutWalletSignature } from './marketplace/payout-ownership.js';
@@ -610,11 +610,11 @@ app.post('/mcp/v1',async(req,reply)=>{
  }
  return {jsonrpc:'2.0',id,error:{code:-32601,message:'Method not found'}};
 });
-app.post('/api/v1/admin/api-library/import',{schema:{body:{type:'object',additionalProperties:false,required:['source'],properties:{source:{type:'string',enum:['apis_guru']}}}}},async(req,reply)=>{
+app.post('/api/v1/admin/api-library/import',{schema:{body:{type:'object',additionalProperties:false,required:['source'],properties:{source:{type:'string',enum:['apis_guru','openapi_catalog']}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin access required'});
- try{return await importApisGuruCatalog(pool,req.user.id);}
- catch(error){req.log.error({err:error},'API catalog import failed');await pool.query("UPDATE marketplace_api_catalog_sources SET last_error_code='SOURCE_IMPORT_FAILED',updated_at=now() WHERE source_key='apis_guru'").catch(()=>{});return reply.code(502).send({error:'API catalog source could not be imported'});}
+ try{return req.body.source==='apis_guru'?await importApisGuruCatalog(pool,req.user.id):await importOpenApiCatalog(pool,req.user.id);}
+ catch(error){req.log.error({err:error},'API catalog import failed');await pool.query("UPDATE marketplace_api_catalog_sources SET last_error_code='SOURCE_IMPORT_FAILED',updated_at=now() WHERE source_key=$1").catch(()=>{});return reply.code(502).send({error:'API catalog source could not be imported'});}
 });
 app.get('/api/v1/admin/api-library',async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
