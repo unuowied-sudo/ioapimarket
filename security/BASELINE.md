@@ -6,7 +6,7 @@ This document records verification targets and known operational requirements. I
 
 - Build and release artifact creation uses the version-controlled GitHub Actions workflow.
 - The workflow builds a source archive and requests a GitHub artifact build-provenance attestation.
-- The workflow's `verify` and `provenance` jobs passed after PR #48 on main commit `165a8658647377e52aacfdb29a1998a202ee0f68` (2026-12-16). Verify that the attestation exists for the exact release artifact and validate it before deployment (for example, with the GitHub CLI).
+- The workflow's `verify` and `provenance` jobs passed on main commit `9a0e3133c594ef7a3b87ef970a9ed5c3c0d3649d` in workflow run `49745489242` (2026-12-16). Verify that the attestation exists for the exact release artifact and validate it before deployment (for example, with the GitHub CLI).
 - Protect workflow changes and require the workflow to pass before merge.
 - Level 1 provenance does not establish a hardened build platform or guarantee that provenance is tamper-resistant. Do not claim a stronger level without checking every applicable requirement.
 
