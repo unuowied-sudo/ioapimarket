@@ -16,7 +16,19 @@
    async connect(){const p=solanaProvider();const r=await p.connect();const key=(r?.publicKey||p.publicKey);if(!key)throw new Error('No Solana account was shared by the wallet.');return key.toString();},
    async sign(_address,message){const r=await solanaProvider().signMessage(new TextEncoder().encode(message),'utf8');const sig=r?.signature||r;return base58(sig instanceof Uint8Array?sig:new Uint8Array(sig));}}
  };
+ const APPS={usdt_bep20:'MetaMask',usdt_trc20:'TronLink',usdc_solana:'Phantom'};
+ const PATTERNS={usdt_bep20:/^0x[0-9a-fA-F]{40}$/,usdt_trc20:/^T[1-9A-HJ-NP-Za-km-z]{33}$/,usdc_solana:/^[1-9A-HJ-NP-Za-km-z]{32,44}$/};
+ // Opens a page inside the wallet app's own browser, where the wallet can connect and sign.
+ function openInAppUrl(provider,url){
+  if(provider==='usdt_bep20')return 'https://metamask.app.link/dapp/'+url.replace(/^https?:\/\//,'');
+  if(provider==='usdc_solana')return 'https://phantom.app/ul/browse/'+encodeURIComponent(url)+'?ref='+encodeURIComponent(new URL(url).origin);
+  if(provider==='usdt_trc20')return 'tronlinkoutside://pull.activity?param='+encodeURIComponent(JSON.stringify({url,action:'open',protocol:'tronlink',version:'1.0'}));
+  return '';
+ }
  window.IOMWallet={
+  appName:provider=>APPS[provider]||'',
+  validAddress:(provider,address)=>Boolean(PATTERNS[provider]?.test(String(address||'').trim())),
+  openInAppUrl,
   supports:provider=>Object.hasOwn(WALLETS,provider),
   walletName:provider=>WALLETS[provider]?.name||'',
   available:provider=>Boolean(WALLETS[provider]?.available()),
