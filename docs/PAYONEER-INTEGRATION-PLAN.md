@@ -1,14 +1,14 @@
 # Payoneer Integration Preparation
 
-Status: architecture prepared; integration is NOT enabled. No Payoneer credentials, API permissions, or sandbox account have been supplied or verified.
+Status: **Available Soon** for Buyer, Seller, and Owner. Payoneer is intentionally disabled across live UI and API paths while the launch proceeds with the four verified rails. No Payoneer credentials, API permissions, or sandbox account have been supplied or verified.
 
 ## 1. Product boundaries — do not treat Payoneer as one generic rail
 
 | IO API Market role | Payoneer capability | Preparation decision |
 |---|---|---|
-| Buyer pays the platform | Approved-payer receiving account / Accounts Receivable; Checkout is a separate product | A disabled-by-default receiving-account transfer workflow in the explicitly configured USD or IDR currency is implemented. Only Payoneer-approved payers may send; Admin manually checks payer approval and the exact bank statement before credit. This is not a generic checkout. |
-| Seller receives marketplace earnings | No Payoneer rail | Seller payouts remain separate from Owner disbursements: Indonesian IDR bank transfer, or verified PayPal and USDT TRC-20 / USDT BEP-20 / USDC Solana USD destinations. Do not enable Payoneer for Sellers. |
-| Owner receives platform earnings | Mass Payout to the Owner's registered Payoneer payee, if the program permits it | A disabled-by-default manual workflow is implemented; Admin verifies the Payee ID and manually submits/settles in Payoneer Console. No API submission is enabled. |
+| Buyer pays the platform | Approved-payer receiving account / Accounts Receivable; Checkout is a separate product | **Available Soon**. Not exposed as a live payment method and rejected by the API until approval, consent, and reconciliation are complete. |
+| Seller receives marketplace earnings | Seller Payoneer payout not yet integrated | **Available Soon**. Live seller payouts remain Indonesian IDR bank transfer, verified PayPal, and the three supported crypto rails. |
+| Owner receives platform earnings | Mass Payout to the Owner's registered Payoneer payee, if the program permits it | **Available Soon**. Disabled for live launch until program eligibility and the operational workflow are verified. |
 | Owner moves Payoneer funds to an Indonesian bank | Payoneer Withdrawal API or Payoneer account UI | Separate owner-consented flow; never infer that a payout to a Payoneer payee is the same as a bank withdrawal. |
 
 Payoneer Checkout is not assumed to be available to this Indonesian PT Perorangan. The public Checkout page states eligibility limitations, including US/Hong Kong entity conditions and a stated monthly webstore-volume threshold. Accounts Receivable, Checkout, Mass Payout, and Withdrawal are distinct products and require separate approval/access.

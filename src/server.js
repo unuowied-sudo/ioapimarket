@@ -366,13 +366,13 @@ app.get('/api/v1/customers/wallet/payment-methods',async(req,reply)=>{
   {id:'usdt_trc20',label:'USDT (TRC-20)',currency:'USD',network:'TRON',enabled:Boolean(tronAddressHex(process.env.USDT_TRC20_DEPOSIT_ADDRESS)&&/^https:\/\//i.test(process.env.TRON_SOLIDITY_API_URL||'')),settlement:'on_chain'},
   {id:'usdt_bep20',label:'USDT (BEP-20)',currency:'USD',network:'BSC',enabled:Boolean(/^0x[0-9a-f]{40}$/i.test(process.env.USDT_BEP20_DEPOSIT_ADDRESS||'')&&/^https:\/\//i.test(process.env.USDT_BEP20_RPC_URL||'')&&String(process.env.USDT_BEP20_CONTRACT_ADDRESS||'').toLowerCase()===OFFICIAL_USDT_BEP20_CONTRACT&&Number.parseInt(process.env.USDT_BEP20_DECIMALS||'18',10)===18),settlement:'on_chain'},
   {id:'usdc_solana',label:'USDC (Solana)',currency:'USD',network:'Solana',enabled:Boolean(SOLANA_ADDRESS_PATTERN.test(process.env.USDC_SOLANA_DEPOSIT_ADDRESS||'')&&/^https:\/\//i.test(process.env.USDC_SOLANA_RPC_URL||'')&&process.env.USDC_SOLANA_MINT_ADDRESS===OFFICIAL_USDC_SOLANA_MINT&&Number.parseInt(process.env.USDC_SOLANA_DECIMALS||'6',10)===6),settlement:'on_chain'},
-  {id:'payoneer_transfer',label:'Payoneer (approved payers)',currency:process.env.PAYONEER_RECEIVING_CURRENCY==='IDR'?'IDR':'USD',enabled:process.env.PAYONEER_RECEIVING_ACCOUNT_ENABLED==='true'&&['USD','IDR'].includes(process.env.PAYONEER_RECEIVING_CURRENCY||'USD')&&Boolean(process.env.PAYONEER_RECEIVING_BANK_NAME&&process.env.PAYONEER_RECEIVING_BANK_CODE&&process.env.PAYONEER_RECEIVING_ACCOUNT_NAME&&process.env.PAYONEER_RECEIVING_ACCOUNT_NUMBER),settlement:'manual_bank_review'},
  ]};
 });
 app.post('/api/v1/customers/wallet/alternative-topups',{schema:{body:{type:'object',additionalProperties:false,required:['paymentMethod','amountMinor'],properties:{paymentMethod:{type:'string',enum:['paypal','usdt_trc20','usdt_bep20','usdc_solana','payoneer_transfer']},amountMinor:{type:'integer',minimum:1000,maximum:1000000000}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  const customer=await getMarketplaceCustomer(req);if(!customer)return reply.code(401).send({error:'Customer authentication required'});
  const method=req.body.paymentMethod,amount=req.body.amountMinor;
+ if(method==='payoneer_transfer')return reply.code(503).send({error:'Payoneer is coming soon and is not available for live payments yet'});
  const isPayoneer=method==='payoneer_transfer',payoneerCurrency=process.env.PAYONEER_RECEIVING_CURRENCY||'USD',walletCurrency=isPayoneer?payoneerCurrency:'USD',assetCode=(method==='usdt_trc20'||method==='usdt_bep20')?'USDT':method==='usdc_solana'?'USDC':walletCurrency;
  if(isPayoneer&&!['USD','IDR'].includes(payoneerCurrency))return reply.code(503).send({error:'Payoneer receiving-account currency must be explicitly configured as USD or IDR'});
  if(isPayoneer&&amount<(walletCurrency==='IDR'?10000:1000))return reply.code(400).send({error:walletCurrency==='IDR'?'Payoneer transfer minimum is IDR 10,000':'Payoneer transfer minimum is USD 10.00'});
@@ -1589,7 +1589,7 @@ app.put('/api/v1/owner/profile',{schema:{body:{type:'object',additionalPropertie
 });
 app.post('/api/v1/owner/payout-destinations',{schema:{body:{type:'object',additionalProperties:false,required:['provider'],properties:{provider:{type:'string',enum:['bank_transfer','paypal_business','usdt_trc20','usdt_bep20','usdc_solana','payoneer_business']},bankCode:{type:'string',pattern:'^[A-Z0-9_-]{2,32}$'},accountName:{type:'string',minLength:2,maxLength:160},accountNumber:{type:'string',pattern:'^[0-9]{6,30}$'},payoutIdentifier:{type:'string',minLength:3,maxLength:254}}}}},async(req,reply)=>{
  if(req.user.role!=='owner')return reply.code(403).send({error:'Owner role required'});
- if(req.body.provider==='payoneer_business'&&(process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true'||!getPayoneerMassPayoutConfig().enabled))return reply.code(503).send({error:'Payoneer payout destination is disabled until Mass Payout program access is confirmed'});
+ if(req.body.provider==='payoneer_business'&&(process.env.PAYONEER_LIVE_ENABLED!=='true'||process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true'||!getPayoneerMassPayoutConfig().enabled))return reply.code(503).send({error:'Payoneer payout destination is disabled until Mass Payout program access is confirmed'});
  const profile=(await pool.query("SELECT legal_name,company_name,payout_kyc_status,merchant_verification_status FROM marketplace_owner_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
  if(!profile)return reply.code(409).send({error:'Complete owner payout profile first'});
  if(profile.payout_kyc_status!=='verified'||profile.merchant_verification_status!=='verified')return reply.code(409).send({error:'PT Perorangan merchant identity must be verified before adding a payout destination'});
@@ -1735,7 +1735,7 @@ if(req.body.feeDisclosureVersion!==PROVIDER_FEE_DISCLOSURE_VERSION)return reply.
   const cryptoRails={usdt_trc20:{asset:'USDT',network:'TRC20',decimals:6},usdt_bep20:{asset:'USDT',network:'BEP20',decimals:18},usdc_solana:{asset:'USDC',network:'SOLANA',decimals:6}};
   let asset=null,network=null,units=null;
   if(destination.destination_kind==='payoneer'){
-   if((process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true'||!getPayoneerMassPayoutConfig().enabled)||destination.provider!=='payoneer_business'||destination.payout_asset||destination.payout_network||destination.ownership_proof_method!=='manual_payoneer_payee_review'){await client.query('ROLLBACK');return reply.code(409).send({error:'Payoneer Mass Payout access or independently verified payee proof is not active'});}
+   if((process.env.PAYONEER_LIVE_ENABLED!=='true'||process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true'||!getPayoneerMassPayoutConfig().enabled)||destination.provider!=='payoneer_business'||destination.payout_asset||destination.payout_network||destination.ownership_proof_method!=='manual_payoneer_payee_review'){await client.query('ROLLBACK');return reply.code(409).send({error:'Payoneer Mass Payout access or independently verified payee proof is not active'});}
   }else if(destination.destination_kind==='paypal'){
    if(destination.provider!=='paypal_business'||destination.payout_asset||destination.payout_network||destination.ownership_proof_method!=='manual_paypal_review'){await client.query('ROLLBACK');return reply.code(409).send({error:'PayPal destination proof is not independently verified'});}
   }else{
@@ -2024,7 +2024,7 @@ app.post('/api/v1/admin/payouts/:id/reveal-destination',{config:{rateLimit:{max:
   const destination=(await client.query("SELECT provider,destination_kind,payout_currency,payout_asset,payout_network,payout_identifier_ciphertext,payout_identifier_fingerprint,bank_code,account_name,account_last4,account_number_ciphertext,status FROM marketplace_payout_destinations WHERE id=$1 AND beneficiary_type=$2 AND beneficiary_id=$3 FOR UPDATE",[payout.destination_id,payout.beneficiary_type,payout.beneficiary_id])).rows[0];
   if(!destination||destination.status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout destination is no longer verified'});}
   if(destination.provider!==payout.payout_provider){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout provider no longer matches the verified destination'});}
-  if(destination.destination_kind==='payoneer'&&(process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true'||!getPayoneerMassPayoutConfig().enabled)){await client.query('ROLLBACK');return reply.code(503).send({error:'Payoneer Mass Payout program access is disabled'});}
+  if(destination.destination_kind==='payoneer'&&(process.env.PAYONEER_LIVE_ENABLED!=='true'||process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true'||!getPayoneerMassPayoutConfig().enabled)){await client.query('ROLLBACK');return reply.code(503).send({error:'Payoneer Mass Payout program access is disabled'});}
   let accountNumber=null,payoutIdentifier=null;
   try{
    if(destination.destination_kind==='bank')accountNumber=decryptBankAccount(destination.account_number_ciphertext);
@@ -2052,7 +2052,7 @@ app.post('/api/v1/admin/payout-destinations/:id/reveal',{config:{rateLimit:{max:
  if(req.user.role!=='admin')return reply.code(403).send({error:'Admin role required'});
  const destination=(await pool.query("SELECT id,beneficiary_type,provider,destination_kind,status,payout_identifier_ciphertext,payout_identifier_masked FROM marketplace_payout_destinations WHERE id=$1",[req.params.id])).rows[0];
  if(!destination||!['owner','developer'].includes(destination.beneficiary_type)||!['pending','verified'].includes(destination.status)||!['paypal','crypto','payoneer'].includes(destination.destination_kind)||!destination.payout_identifier_ciphertext)return reply.code(404).send({error:'Alternative payout destination is not eligible for reveal'});
- if(destination.destination_kind==='payoneer'&&(process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true'||!getPayoneerMassPayoutConfig().enabled))return reply.code(503).send({error:'Payoneer Mass Payout program access is disabled'});
+ if(destination.destination_kind==='payoneer'&&(process.env.PAYONEER_LIVE_ENABLED!=='true'||process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true'||!getPayoneerMassPayoutConfig().enabled))return reply.code(503).send({error:'Payoneer Mass Payout program access is disabled'});
  let identifier;try{identifier=decryptPayoutIdentifier(destination.payout_identifier_ciphertext);}catch{return reply.code(503).send({error:'Payout destination cannot be decrypted'});}
  await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_destination_identifier_revealed','payout_destination',$2,$3::jsonb)",[req.user.id,destination.id,JSON.stringify({provider:destination.provider,destinationKind:destination.destination_kind,masked:destination.payout_identifier_masked,purpose:'independent_ownership_verification'})]);
  reply.header('Cache-Control','no-store, private').header('Pragma','no-cache');
@@ -2070,7 +2070,7 @@ app.post('/api/v1/admin/payout-destinations/:id/review',{schema:{body:{type:'obj
    if(!seller||seller.verification_status!=='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Seller identity must remain verified during payout destination review'});}
   }
   if(req.body.decision==='verified'&&destination.beneficiary_type==='owner'){
-   const expectedOwnerAccountType={paypal_business:'business',bank_transfer:'business',wise_business:'business',payoneer_business:'personal',usdt_trc20:'personal',usdt_bep20:'personal',usdc_solana:'personal'}[destination.provider];
+   const expectedOwnerAccountType={paypal_business:'business',bank_transfer:'business',payoneer_business:'personal',usdt_trc20:'personal',usdt_bep20:'personal',usdc_solana:'personal'}[destination.provider];
    if(!expectedOwnerAccountType||destination.owner_account_type!==expectedOwnerAccountType){await client.query('ROLLBACK');return reply.code(409).send({error:'Owner payout account type does not match the approved provider policy'});}
   }
   if(destination.provider==='wise_business'&&req.body.decision==='verified'){await client.query('ROLLBACK');return reply.code(409).send({error:'Wise is retired and historical destinations cannot be reactivated'});}
@@ -2090,7 +2090,7 @@ app.post('/api/v1/admin/payout-destinations/:id/review',{schema:{body:{type:'obj
    proofMethod='manual_bank_review';proofVerifiedAt=new Date().toISOString();proofReference=evidence;
   }else if(req.body.decision==='verified'&&destination.destination_kind==='payoneer'){
    const note=String(req.body.note||'').trim(),evidence=String(req.body.proofReference||'').trim();
-   if(destination.beneficiary_type!=='owner'||destination.provider!=='payoneer_business'||process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true'||!getPayoneerMassPayoutConfig().enabled||note.length<8||evidence.length<8){await client.query('ROLLBACK');return reply.code(400).send({error:'Payoneer payee verification requires active Mass Payout eligibility, independent evidence reference, and review note (8+ characters each)'});}
+   if(destination.beneficiary_type!=='owner'||destination.provider!=='payoneer_business'||process.env.PAYONEER_LIVE_ENABLED!=='true'||process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true'||!getPayoneerMassPayoutConfig().enabled||note.length<8||evidence.length<8){await client.query('ROLLBACK');return reply.code(400).send({error:'Payoneer payee verification requires active Mass Payout eligibility, independent evidence reference, and review note (8+ characters each)'});}
    proofMethod='manual_payoneer_payee_review';proofVerifiedAt=new Date().toISOString();proofReference=evidence;
   }else if(req.body.decision==='verified'&&destination.destination_kind==='crypto'){
    if(!['owner','developer'].includes(destination.beneficiary_type)||destination.ownership_proof_method!=='wallet_signature'||!destination.ownership_proof_verified_at){await client.query('ROLLBACK');return reply.code(409).send({error:'A valid signed wallet ownership challenge is required before admin review'});}
@@ -2239,7 +2239,7 @@ app.post('/api/v1/admin/payouts/:id/settle',{schema:{body:{type:'object',additio
      if(!req.body.providerReference){await client.query('ROLLBACK');return reply.code(400).send({error:'Bank transfer reference is required'});}
      try{settlementReference=normalizeExternalReference(req.body.providerReference);}catch{await client.query('ROLLBACK');return reply.code(400).send({error:'Invalid bank transfer reference'});}
     }else if(payout.currency==='USD'&&destination.destination_kind==='payoneer'){
-     if((process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true'||!getPayoneerMassPayoutConfig().enabled)||destination.provider!==payout.payout_provider||destination.provider!=='payoneer_business'||destination.owner_account_type!=='personal'||destination.payout_currency!=='USD'||destination.payout_asset||destination.payout_network||destination.ownership_proof_method!=='manual_payoneer_payee_review'||!destination.ownership_proof_verified_at||payout.payout_asset){await client.query('ROLLBACK');return reply.code(409).send({error:'Payoneer Mass Payout payee or program eligibility is no longer valid'});}
+     if((process.env.PAYONEER_LIVE_ENABLED!=='true'||process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true'||!getPayoneerMassPayoutConfig().enabled)||destination.provider!==payout.payout_provider||destination.provider!=='payoneer_business'||destination.owner_account_type!=='personal'||destination.payout_currency!=='USD'||destination.payout_asset||destination.payout_network||destination.ownership_proof_method!=='manual_payoneer_payee_review'||!destination.ownership_proof_verified_at||payout.payout_asset){await client.query('ROLLBACK');return reply.code(409).send({error:'Payoneer Mass Payout payee or program eligibility is no longer valid'});}
      try{settlementReference=normalizeExternalReference(req.body.providerReference);recordedProviderBatchReference=normalizeExternalReference(req.body.providerBatchReference);}catch{await client.query('ROLLBACK');return reply.code(400).send({error:'Completed Payoneer payment/item reference and batch reference are required'});}
      if(settlementReference===recordedProviderBatchReference){await client.query('ROLLBACK');return reply.code(400).send({error:'Payoneer per-payee item reference must differ from the shared batch ID'});}
     }else if(payout.currency==='USD'&&destination.destination_kind==='paypal'){
@@ -2332,7 +2332,7 @@ app.post('/api/v1/admin/payouts/:id/reconcile',{schema:{body:{type:'object',addi
    try{settlementReference=normalizeExternalReference(req.body.providerReference);}catch{return reply.code(400).send({error:'Invalid bank transfer reference'});}
    if(snapshot.provider_reference&&settlementReference!==snapshot.provider_reference)return reply.code(409).send({error:'Bank transfer reference does not match the reference recorded when the payout entered hold'});
   }else if(snapshot.destination_kind==='payoneer'&&snapshot.beneficiary_type==='owner'&&snapshot.provider==='payoneer_business'){
-   if(snapshot.owner_account_type!=='personal'||process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true'||!getPayoneerMassPayoutConfig().enabled||snapshot.currency!=='USD'||snapshot.payout_currency!=='USD'||snapshot.destination_asset||snapshot.destination_network||snapshot.payout_asset||snapshot.payout_network||snapshot.ownership_proof_method!=='manual_payoneer_payee_review'||!snapshot.ownership_proof_verified_at||!req.body.providerReference||!req.body.providerBatchReference)return reply.code(409).send({error:'Verified Payoneer payee, active Mass Payout access, per-payee item and batch references are required'});
+   if(snapshot.owner_account_type!=='personal'||process.env.PAYONEER_LIVE_ENABLED!=='true'||process.env.PAYONEER_OUTGOING_PAYOUT_ENABLED!=='true'||!getPayoneerMassPayoutConfig().enabled||snapshot.currency!=='USD'||snapshot.payout_currency!=='USD'||snapshot.destination_asset||snapshot.destination_network||snapshot.payout_asset||snapshot.payout_network||snapshot.ownership_proof_method!=='manual_payoneer_payee_review'||!snapshot.ownership_proof_verified_at||!req.body.providerReference||!req.body.providerBatchReference)return reply.code(409).send({error:'Verified Payoneer payee, active Mass Payout access, per-payee item and batch references are required'});
    try{settlementReference=normalizeExternalReference(req.body.providerReference);providerBatchReference=normalizeExternalReference(req.body.providerBatchReference);}catch{return reply.code(400).send({error:'Invalid Payoneer payout item or batch reference'});}
    if((snapshot.provider_reference&&settlementReference!==snapshot.provider_reference)||(snapshot.reconciliation_provider_batch_reference&&providerBatchReference!==snapshot.reconciliation_provider_batch_reference))return reply.code(409).send({error:'Payoneer item or batch reference does not match the evidence recorded when the payout entered hold'});
    if(settlementReference===providerBatchReference)return reply.code(400).send({error:'Payoneer per-payee item reference must differ from the shared batch ID'});
@@ -2459,7 +2459,7 @@ app.get('/api/v1/admin/wallet-payments',async(req,reply)=>{
 app.post('/api/v1/admin/wallet-payments/:id/confirm',{schema:{body:{type:'object',additionalProperties:false,required:['bankStatementReference','payerApprovalReference','note'],properties:{bankStatementReference:{type:'string',minLength:3,maxLength:200},payerApprovalReference:{type:'string',minLength:3,maxLength:200},note:{type:'string',minLength:8,maxLength:500}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin confirmation required'});
- if(process.env.PAYONEER_RECEIVING_ACCOUNT_ENABLED!=='true')return reply.code(503).send({error:'Payoneer receiving-account credits are disabled pending provider eligibility confirmation'});
+ if(process.env.PAYONEER_LIVE_ENABLED!=='true'||process.env.PAYONEER_RECEIVING_ACCOUNT_ENABLED!=='true')return reply.code(503).send({error:'Payoneer receiving-account credits are disabled pending provider eligibility confirmation'});
  const bankReferenceRaw=String(req.body.bankStatementReference||'');
  let bankReference;try{bankReference=normalizeExternalReference(bankReferenceRaw);}catch{return reply.code(400).send({error:'Invalid bank statement reference'});}
  const payerApprovalReference=String(req.body.payerApprovalReference||'').normalize('NFKC').trim();
@@ -2489,7 +2489,7 @@ app.post('/api/v1/admin/wallet-payments/:id/confirm',{schema:{body:{type:'object
 app.post('/api/v1/admin/wallet-payments/:id/late-review',{schema:{body:{type:'object',additionalProperties:false,required:['bankStatementReference','payerApprovalReference','note'],properties:{bankStatementReference:{type:'string',minLength:3,maxLength:200},payerApprovalReference:{type:'string',minLength:3,maxLength:200},note:{type:'string',minLength:8,maxLength:500}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  if(req.user.role!=='admin')return reply.code(403).send({error:'Independent admin review required'});
- if(process.env.PAYONEER_RECEIVING_ACCOUNT_ENABLED!=='true')return reply.code(503).send({error:'Payoneer receiving-account review is disabled'});
+ if(process.env.PAYONEER_LIVE_ENABLED!=='true'||process.env.PAYONEER_RECEIVING_ACCOUNT_ENABLED!=='true')return reply.code(503).send({error:'Payoneer receiving-account review is disabled'});
  let bankReference;try{bankReference=normalizeExternalReference(req.body.bankStatementReference);}catch{return reply.code(400).send({error:'Invalid bank statement reference'});}
  const payerApprovalReference=String(req.body.payerApprovalReference||'').normalize('NFKC').trim();
  const note=String(req.body.note||'').normalize('NFKC').trim();
