@@ -67,3 +67,18 @@ test('retired checkout provider is absent from active runtime, UI and configurat
   assert.match(legacyProviderRetirement,/Retired payment provider is not accepted/);
   assert.doesNotMatch(legacyProviderRetirement,/DELETE FROM/i);
 });
+
+test('USD payout requests require a current provider-fee acknowledgment on server and both UIs', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { PROVIDER_FEE_DISCLOSURE_VERSION } = await import('../src/marketplace/alternative-payments.js');
+  const read = p => readFile(new URL(p, import.meta.url), 'utf8');
+  const [server, ownerJs, sellerJs, ownerHtml, sellerHtml, migration] = await Promise.all(['../src/server.js', '../public/owner.js', '../public/seller.js', '../public/owner.html', '../public/seller.html', '../sql/migrations/063_payout_provider_fee_acknowledgment.sql'].map(read));
+  assert.equal((server.match(/providerFeeAcknowledged:\{type:'boolean',const:true\}/g) || []).length, 2, 'Owner and Seller routes');
+  assert.equal((server.match(/feeDisclosureVersion!==PROVIDER_FEE_DISCLOSURE_VERSION/g) || []).length, 2);
+  assert.equal((server.match(/provider_fee_disclosure_version,provider_fee_acknowledged_at/g) || []).length, 2, 'acknowledgment is persisted on both inserts');
+  assert.ok(ownerJs.includes(PROVIDER_FEE_DISCLOSURE_VERSION) && sellerJs.includes(PROVIDER_FEE_DISCLOSURE_VERSION), 'UI and server share one disclosure version');
+  assert.match(ownerHtml, /id="alternative-payout-fee-ack" required/);
+  assert.match(sellerHtml, /id="seller-alt-payout-fee-ack" required/);
+  assert.match(migration, /provider_fee_acknowledged_at/);
+  assert.doesNotMatch(server + ownerJs + sellerJs, /flat (payout )?fee of|USD ?(15|30)\b/i);
+});

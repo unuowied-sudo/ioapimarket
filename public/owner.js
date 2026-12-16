@@ -1,4 +1,4 @@
-let token=null,user=null;const $=id=>document.getElementById(id);const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const PROVIDER_FEE_DISCLOSURE_VERSION='provider-fee-2026-12';let token=null,user=null;const $=id=>document.getElementById(id);const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function notice(m){$('notice').textContent=m;$('notice').style.display='block'}
 window.__ioapiAuthHeaders=()=>token?{Authorization:'Bearer '+token}:{};
 async function api(path,opts={}){const headers={'Content-Type':'application/json',...(opts.headers||{})};if(token)headers.Authorization='Bearer '+token;const r=await fetch(path,{...opts,headers});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Request failed');return d}
@@ -87,7 +87,7 @@ function parseUsdMinor(value){
 $('alternative-destination-form').onsubmit=async e=>{e.preventDefault();try{await api('/api/v1/owner/payout-destinations',{method:'POST',body:JSON.stringify({provider:$('alternative-provider').value,payoutIdentifier:$('alternative-identifier').value.trim()})});notice('Destination added as pending. Complete ownership proof and wait for independent admin review.');e.target.reset();await load()}catch(err){notice(err.message)}};
 $('alternative-payout-form').onsubmit=async e=>{
  e.preventDefault();const submit=e.submitter;if(submit)submit.disabled=true;let created=false;
- try{const payload={destinationId:$('alternative-payout-destination').value,amountMinor:parseUsdMinor($('alternative-payout-amount').value)};const key=payoutKey(payload,'usd-alternative');await api('/api/v1/owner/payouts/alternative',{method:'POST',headers:{'Idempotency-Key':key},body:JSON.stringify(payload)});created=true;try{localStorage.removeItem(payoutRetryStorageKey('usd-alternative'))}catch{}notice('USD payout request submitted. It is not a completed transfer.');e.target.reset()}
+ try{const payload={destinationId:$('alternative-payout-destination').value,amountMinor:parseUsdMinor($('alternative-payout-amount').value)};const key=payoutKey(payload,'usd-alternative');if(!$('alternative-payout-fee-ack').checked)throw new Error('Acknowledge the provider and network fee notice first.');await api('/api/v1/owner/payouts/alternative',{method:'POST',headers:{'Idempotency-Key':key},body:JSON.stringify({...payload,providerFeeAcknowledged:true,feeDisclosureVersion:PROVIDER_FEE_DISCLOSURE_VERSION})});created=true;try{localStorage.removeItem(payoutRetryStorageKey('usd-alternative'))}catch{}notice('USD payout request submitted. It is not a completed transfer.');e.target.reset()}
  catch(err){notice(err.message+' If the result is uncertain, retry with the same details.')}
  finally{if(submit)submit.disabled=false}
  if(created){try{await load()}catch{notice('Payout request submitted; reload to refresh status. Do not submit again.')}}

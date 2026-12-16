@@ -151,3 +151,7 @@ export async function verifyTrc20Payment(txHash,{apiUrl,contractAddress,recipien
  if(!verifyTrc20Receipt(info,{contractAddress,recipientAddress,expectedUnits,senderAddress}))return {verified:false,reason:'transfer_mismatch'};
  return {verified:true,blockNumber:info.blockNumber};
 }
+
+/** Version of the provider/network fee disclosure shown before USD payout confirmation. */
+export const PROVIDER_FEE_DISCLOSURE_VERSION = 'provider-fee-2026-12';
+export const PROVIDER_FEE_DISCLOSURE_TEXT = 'IO API Market deducts no flat payout fee. PayPal, Payoneer and blockchain network or gas fees are set by those providers, are not quoted here, and may reduce what you receive. Your ledger balance is debited the requested USD amount only.';

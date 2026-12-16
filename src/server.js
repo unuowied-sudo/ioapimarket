@@ -29,8 +29,8 @@ import { openApiTools, callOpenApiTool, validateBuyerToolArgs } from './marketpl
 import { modernizeOpenApi, diffSpecs } from './marketplace/api-modernizer.js';
 import { importApisGuruCatalog, importOpenApiCatalog, importOpenApiSpecUrl, fetchCatalogOpenApiSpec } from './marketplace/api-catalog-import.js';
 import { encryptBankAccount, decryptBankAccount, bankAccountFingerprint, encryptPayoutIdentifier, decryptPayoutIdentifier, payoutIdentifierFingerprint, ensureBillingAccount, postBalancedTransaction, getBillingBalance, buildUsageLedgerPostings, buildOwnerRevenueAllocationPostings, calculatePayoutRequestAvailability, lockBillingAccounts, providerClearingOwnerRef } from './marketplace/billing.js';
-import { createPayPalOrder, capturePayPalOrder, verifyBep20Payment, verifySolanaPayment, verifyTrc20Payment, amountMinorToTokenUnits, tronAddressHex, uniqueStablecoinAmount } from './marketplace/alternative-payments.js';
-import { verifyOwnerPayoutWalletSignature } from './marketplace/payout-ownership.js';
+import { PROVIDER_FEE_DISCLOSURE_VERSION, PROVIDER_FEE_DISCLOSURE_TEXT, createPayPalOrder, capturePayPalOrder, verifyBep20Payment, verifySolanaPayment, verifyTrc20Payment, amountMinorToTokenUnits, tronAddressHex, uniqueStablecoinAmount } from './marketplace/alternative-payments.js';
+import { verifyOwnerPayoutWalletSignature, isValidPayoutAddress } from './marketplace/payout-ownership.js';
 import { calculateRevenueSplit, subscriptionExpiry, decideUsageCharge } from './marketplace/purchases.js';
 import { processDueMarketplaceRefunds } from './marketplace/refunds.js';
 import { lockBuyerWalletForSpending } from './marketplace/wallet-holds.js';
@@ -1595,13 +1595,13 @@ app.post('/api/v1/owner/payout-destinations',{schema:{body:{type:'object',additi
    if(!/^[A-Za-z0-9._:-]{1,100}$/.test(value))return reply.code(400).send({error:'Payoneer requires a registered Mass Payout payee ID'});
    identifierMasked=value.slice(0,3)+'…'+value.slice(-3);
   }else if(provider==='usdt_trc20'){
-   if(!/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(value))return reply.code(400).send({error:'USDT TRC-20 requires a valid TRON mainnet address'});
+   if(!isValidPayoutAddress('usdt_trc20',value))return reply.code(400).send({error:'USDT TRC-20 requires a valid TRON mainnet address'});
    asset='USDT';network='TRC20';identifierMasked=value.slice(0,6)+'…'+value.slice(-4);
   }else if(provider==='usdt_bep20'){
-   if(!/^0x[0-9a-fA-F]{40}$/.test(value))return reply.code(400).send({error:'USDT BEP-20 requires a valid EVM address'});
+   if(!isValidPayoutAddress('usdt_bep20',value))return reply.code(400).send({error:'USDT BEP-20 requires a valid EVM address'});
    asset='USDT';network='BEP20';identifierMasked=value.slice(0,6)+'…'+value.slice(-4);
   }else if(provider==='usdc_solana'){
-   if(!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(value))return reply.code(400).send({error:'USDC Solana requires a valid Solana address'});
+   if(!isValidPayoutAddress('usdc_solana',value))return reply.code(400).send({error:'USDC Solana requires a valid Solana address'});
    asset='USDC';network='SOLANA';identifierMasked=value.slice(0,6)+'…'+value.slice(-4);
   }
   try{encryptedIdentifier=encryptPayoutIdentifier(value);identifierFingerprint=payoutIdentifierFingerprint(value,{caseSensitive:provider==='usdt_trc20'||provider==='usdc_solana'||provider==='payoneer_business'});}catch(error){return reply.code(400).send({error:'Invalid payout identifier'});}
@@ -1694,10 +1694,11 @@ function cryptoPayoutRailConfigReady(provider){
  if(provider==='usdc_solana')return /^https:\/\//i.test(process.env.SOLANA_RPC_URL||process.env.USDC_SOLANA_RPC_URL||'')&&/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(process.env.SOLANA_PAYOUT_TREASURY_OWNER||'');
  return false;
 }
-app.post('/api/v1/owner/payouts/alternative',{schema:{body:{type:'object',additionalProperties:false,required:['destinationId','amountMinor'],properties:{destinationId:{type:'string',format:'uuid'},amountMinor:{type:'integer',minimum:1,maximum:1000000000}}}}},async(req,reply)=>{
+app.post('/api/v1/owner/payouts/alternative',{schema:{body:{type:'object',additionalProperties:false,required:['destinationId','amountMinor','providerFeeAcknowledged','feeDisclosureVersion'],properties:{destinationId:{type:'string',format:'uuid'},amountMinor:{type:'integer',minimum:1,maximum:1000000000},providerFeeAcknowledged:{type:'boolean',const:true},feeDisclosureVersion:{type:'string',maxLength:64}}}}},async(req,reply)=>{
  if(req.user.role!=='owner')return reply.code(403).send({error:'Owner role required'});
  const idempotencyKey=String(req.headers['idempotency-key']||'');
  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(idempotencyKey))return reply.code(400).send({error:'A valid UUID Idempotency-Key header is required'});
+if(req.body.feeDisclosureVersion!==PROVIDER_FEE_DISCLOSURE_VERSION)return reply.code(409).send({error:'The payout fee disclosure changed; reload and confirm the current provider fee notice',feeDisclosureVersion:PROVIDER_FEE_DISCLOSURE_VERSION});
  const client=await pool.connect();
  try{
   await client.query('BEGIN');
@@ -1729,7 +1730,7 @@ app.post('/api/v1/owner/payouts/alternative',{schema:{body:{type:'object',additi
   const pending=(await client.query("SELECT COALESCE(sum(amount_minor),0)::text AS amount FROM marketplace_payout_requests WHERE beneficiary_type='owner' AND beneficiary_id=$1 AND currency='USD' AND status='requested'",[req.user.id])).rows[0];
   const pendingAmount=BigInt(pending?.amount||'0'),available=calculatePayoutRequestAvailability(balance,pendingAmount);
   if(available<BigInt(req.body.amountMinor)){await client.query('ROLLBACK');return reply.code(409).send({error:'Insufficient unreserved USD owner earnings balance',availableMinor:available.toString(),pendingPayoutMinor:pendingAmount.toString()});}
-  const {rows}=await client.query("INSERT INTO marketplace_payout_requests(beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,payout_provider,idempotency_key,payout_asset,payout_network,payout_amount_units) VALUES('owner',$1,$2,$3,'USD',$8,$4,$5,$6,$7) RETURNING id,beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,payout_provider,payout_asset,payout_network,payout_amount_units,status,requested_at",[req.user.id,destination.id,req.body.amountMinor,idempotencyKey,asset,network,units,destination.provider]);
+  const {rows}=await client.query("INSERT INTO marketplace_payout_requests(beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,payout_provider,idempotency_key,payout_asset,payout_network,payout_amount_units,provider_fee_disclosure_version,provider_fee_acknowledged_at) VALUES('owner',$1,$2,$3,'USD',$8,$4,$5,$6,$7,$9,now()) RETURNING id,beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,payout_provider,payout_asset,payout_network,payout_amount_units,status,requested_at",[req.user.id,destination.id,req.body.amountMinor,idempotencyKey,asset,network,units,destination.provider,PROVIDER_FEE_DISCLOSURE_VERSION]);
   await client.query('COMMIT');return reply.code(201).send(rows[0]);
  }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Payout request key conflict; retry with the same Idempotency-Key'});throw error;}finally{client.release();}
 });
@@ -1771,13 +1772,13 @@ app.post('/api/v1/publisher/payout-destinations/alternative',{config:{rateLimit:
  }else{
   kind='crypto';
   if(provider==='usdt_trc20'){
-   if(!/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(value))return reply.code(400).send({error:'USDT TRC-20 requires a valid TRON mainnet address'});
+   if(!isValidPayoutAddress('usdt_trc20',value))return reply.code(400).send({error:'USDT TRC-20 requires a valid TRON mainnet address'});
    asset='USDT';network='TRC20';
   }else if(provider==='usdt_bep20'){
-   if(!/^0x[0-9a-fA-F]{40}$/.test(value))return reply.code(400).send({error:'USDT BEP-20 requires a valid EVM address'});
+   if(!isValidPayoutAddress('usdt_bep20',value))return reply.code(400).send({error:'USDT BEP-20 requires a valid EVM address'});
    asset='USDT';network='BEP20';
   }else if(provider==='usdc_solana'){
-   if(!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(value))return reply.code(400).send({error:'USDC Solana requires a valid Solana address'});
+   if(!isValidPayoutAddress('usdc_solana',value))return reply.code(400).send({error:'USDC Solana requires a valid Solana address'});
    asset='USDC';network='SOLANA';
   }
   masked=value.slice(0,6)+'…'+value.slice(-4);
@@ -1820,10 +1821,11 @@ app.post('/api/v1/publisher/payout-destinations/:id/verify-signature',{config:{r
   await client.query('COMMIT');return {id:destination.id,ownershipProof:'verified',destinationStatus:'pending',nextStep:'Independent admin review'};
  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 });
-app.post('/api/v1/publisher/payouts/alternative',{schema:{body:{type:'object',additionalProperties:false,required:['destinationId','amountMinor'],properties:{destinationId:{type:'string',format:'uuid'},amountMinor:{type:'integer',minimum:1,maximum:1000000000}}}}},async(req,reply)=>{
+app.post('/api/v1/publisher/payouts/alternative',{schema:{body:{type:'object',additionalProperties:false,required:['destinationId','amountMinor','providerFeeAcknowledged','feeDisclosureVersion'],properties:{destinationId:{type:'string',format:'uuid'},amountMinor:{type:'integer',minimum:1,maximum:1000000000},providerFeeAcknowledged:{type:'boolean',const:true},feeDisclosureVersion:{type:'string',maxLength:64}}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  const idempotencyKey=String(req.headers['idempotency-key']||'');
  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(idempotencyKey))return reply.code(400).send({error:'A valid UUID Idempotency-Key header is required'});
+if(req.body.feeDisclosureVersion!==PROVIDER_FEE_DISCLOSURE_VERSION)return reply.code(409).send({error:'The payout fee disclosure changed; reload and confirm the current provider fee notice',feeDisclosureVersion:PROVIDER_FEE_DISCLOSURE_VERSION});
  const client=await pool.connect();
  try{
   await client.query('BEGIN');
@@ -1843,7 +1845,7 @@ app.post('/api/v1/publisher/payouts/alternative',{schema:{body:{type:'object',ad
   const pending=(await client.query("SELECT COALESCE(sum(amount_minor),0)::text AS amount FROM marketplace_payout_requests WHERE beneficiary_type='developer' AND beneficiary_id=$1 AND currency='USD' AND status='requested'",[profile.id])).rows[0];
   const pendingAmount=BigInt(pending?.amount||'0'),available=calculatePayoutRequestAvailability(balance,pendingAmount);
   if(available<BigInt(req.body.amountMinor)){await client.query('ROLLBACK');return reply.code(409).send({error:'Insufficient unreserved seller USD earnings balance',availableMinor:available.toString(),pendingPayoutMinor:pendingAmount.toString()});}
-  const inserted=await client.query("INSERT INTO marketplace_payout_requests(beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,payout_provider,idempotency_key,payout_asset,payout_network,payout_amount_units) VALUES('developer',$1,$2,$3,'USD',$4,$5,$6,$7,$8) RETURNING id,beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,payout_provider,payout_asset,payout_network,payout_amount_units,status,requested_at",[profile.id,destination.id,req.body.amountMinor,destination.provider,idempotencyKey,asset,network,units]);
+  const inserted=await client.query("INSERT INTO marketplace_payout_requests(beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,payout_provider,idempotency_key,payout_asset,payout_network,payout_amount_units,provider_fee_disclosure_version,provider_fee_acknowledged_at) VALUES('developer',$1,$2,$3,'USD',$4,$5,$6,$7,$8,$9,now()) RETURNING id,beneficiary_type,beneficiary_id,destination_id,amount_minor,currency,payout_provider,payout_asset,payout_network,payout_amount_units,status,requested_at",[profile.id,destination.id,req.body.amountMinor,destination.provider,idempotencyKey,asset,network,units,PROVIDER_FEE_DISCLOSURE_VERSION]);
   await client.query('COMMIT');return reply.code(201).send(inserted.rows[0]);
  }catch(error){await client.query('ROLLBACK');if(error.code==='23505')return reply.code(409).send({error:'Payout request key conflict; retry with the same Idempotency-Key'});throw error;}finally{client.release();}
 });
