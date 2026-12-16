@@ -6,7 +6,7 @@ const CATALOG_URLS = Object.freeze({
   openapi_catalog: 'https://openapicatalog.com/llms-full.txt'
 });
 const MAX_CATALOG_BYTES = 50 * 1024 * 1024;
-const MAX_CATALOG_ENTRIES = 30000;
+const MAX_CATALOG_ENTRIES = 50000;
 
 function text(value, max = 4000) {
   return typeof value === 'string' ? value.trim().slice(0, max) : '';
@@ -34,46 +34,48 @@ export function normalizeApisGuruDirectory(directory) {
   for (const [providerName, provider] of Object.entries(directory)) {
     if (!provider || typeof provider !== 'object') continue;
     for (const [apiName, api] of Object.entries(provider)) {
-      const selected = pickVersion(api);
-      if (!selected) continue;
-      const [version, detail] = selected;
-      const info = detail?.info || {};
-      const specUrl = safeHttpsUrl(detail?.swaggerUrl);
-      if (!specUrl) continue;
-      const categories = Array.isArray(detail?.['x-apisguru-categories']) ? detail['x-apisguru-categories'] : [];
-      const origin = Array.isArray(detail?.['x-origin']) ? detail['x-origin'][0] : null;
-      const docs = safeHttpsUrl(info?.['x-apiClientRegistration'] || info?.externalDocs?.url || detail?.externalDocs?.url);
-      const sourceUrl = safeHttpsUrl(origin?.url || info?.termsOfService || detail?.externalDocs?.url);
-      const logo = safeHttpsUrl(detail?.['x-logo']?.url);
-      const license = info?.license || {};
-      entries.push({
-        sourceItemKey: providerName + '/' + apiName,
-        providerName: text(providerName, 200),
-        name: text(info?.title || apiName, 200) || apiName,
-        description: text(info?.description || '', 4000),
-        category: slugCategory(categories[0]),
-        apiVersion: text(info?.version || version, 100),
-        specFormat: String(detail?.swaggerUrl || '').endsWith('.yaml') || String(detail?.swaggerUrl || '').endsWith('.yml') ? 'openapi' : 'openapi',
-        specUrl,
-        documentationUrl: safeHttpsUrl(detail?.externalDocs?.url || info?.externalDocs?.url),
-        sourceUrl,
-        logoUrl: logo,
-        licenseName: text(license?.name, 160),
-        licenseUrl: safeHttpsUrl(license?.url),
-        rawMetadata: {
-          providerName,
-          apiName,
-          version,
-          preferred: Boolean(detail?.['x-preferred']),
-          categories,
-          added: detail?.added || null,
-          updated: detail?.updated || null,
-          contact: info?.contact || null,
-          termsOfService: safeHttpsUrl(info?.termsOfService),
-          origin: origin ? { format: origin.format || null, url: safeHttpsUrl(origin.url) } : null
-        }
+      const versions = Object.entries(api?.versions || {}).sort((a,b) => {
+        const preferred = Number(Boolean(b[1]?.['x-preferred'])) - Number(Boolean(a[1]?.['x-preferred']));
+        return preferred || String(b[0]).localeCompare(String(a[0]),undefined,{numeric:true});
       });
-      if (entries.length >= MAX_CATALOG_ENTRIES) return entries;
+      for (const [version, detail] of versions) {
+        const info = detail?.info || {};
+        const specUrl = safeHttpsUrl(detail?.swaggerUrl);
+        if (!specUrl) continue;
+        const categories = Array.isArray(detail?.['x-apisguru-categories']) ? detail['x-apisguru-categories'] : [];
+        const origin = Array.isArray(detail?.['x-origin']) ? detail['x-origin'][0] : null;
+        const sourceUrl = safeHttpsUrl(origin?.url || info?.termsOfService || detail?.externalDocs?.url);
+        const logo = safeHttpsUrl(detail?.['x-logo']?.url);
+        const license = info?.license || {};
+        entries.push({
+          sourceItemKey: providerName + '/' + apiName + '/' + version,
+          providerName: text(providerName, 200),
+          name: text(info?.title || apiName, 200) || apiName,
+          description: text(info?.description || '', 4000),
+          category: slugCategory(categories[0]),
+          apiVersion: text(info?.version || version, 100),
+          specFormat: 'openapi',
+          specUrl,
+          documentationUrl: safeHttpsUrl(detail?.externalDocs?.url || info?.externalDocs?.url),
+          sourceUrl,
+          logoUrl: logo,
+          licenseName: text(license?.name, 160),
+          licenseUrl: safeHttpsUrl(license?.url),
+          rawMetadata: {
+            providerName,
+            apiName,
+            version,
+            preferred: Boolean(detail?.['x-preferred']),
+            categories,
+            added: detail?.added || null,
+            updated: detail?.updated || null,
+            contact: info?.contact || null,
+            termsOfService: safeHttpsUrl(info?.termsOfService),
+            origin: origin ? { format: origin.format || null, url: safeHttpsUrl(origin.url) } : null
+          }
+        });
+        if (entries.length >= MAX_CATALOG_ENTRIES) return entries;
+      }
     }
   }
   return entries;
