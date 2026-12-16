@@ -5,6 +5,7 @@ import { roleAccessDenial } from '../src/authz.js';
 
 const server=await readFile(new URL('../src/server.js',import.meta.url),'utf8');
 const seller=await readFile(new URL('../public/seller.js',import.meta.url),'utf8');
+const sellerHtml=await readFile(new URL('../public/seller.html',import.meta.url),'utf8');
 const adminUi=await readFile(new URL('../public/app.js',import.meta.url),'utf8');
 const payoutStart=server.indexOf("app.get('/api/v1/publisher/finance'");
 const payoutEnd=server.indexOf("app.post('/api/v1/admin/owner-profiles/:id/review'",payoutStart);
@@ -54,12 +55,31 @@ test('admin can verify seller and owner destinations without cross-beneficiary l
  assert.match(destinationReview,/beneficiary_type IN \('owner','developer'\)/);
 });
 
-test('seller payout UI preserves idempotency key across retries and never shows full bank number',()=>{
+test('seller payout UI preserves idempotency key across retries and has no bank destination form',()=>{
  assert.match(seller,/ioam-seller-payout-retry:/);
  assert.match(seller,/headers:\{'Idempotency-Key':key\}/);
  assert.match(seller,/localStorage\.removeItem\(keyStore\)/);
- assert.match(seller,/account_last4/);
  assert.doesNotMatch(seller,/account_number_ciphertext/);
+ assert.doesNotMatch(sellerHtml,/id="seller-destination-form"/);
+ assert.doesNotMatch(sellerHtml,/id="seller-payout-form"/);
+ assert.doesNotMatch(seller,/seller-bank-number/);
+});
+
+test('seller wallet card shows wallet and owner-approval status side by side',()=>{
+ assert.match(seller,/Waiting approval/);
+ assert.match(seller,/Wallet verified/);
+ assert.match(seller,/Approved/);
+});
+
+test('owner inbox lists seller approval requests with accept and reject',async()=>{
+ const ownerHtml=await readFile(new URL('../public/owner.html',import.meta.url),'utf8');
+ const ownerJs=await readFile(new URL('../public/owner.js',import.meta.url),'utf8');
+ assert.match(ownerHtml,/id="owner-inbox"/);
+ assert.match(ownerHtml,/id="owner-inbox-badge"/);
+ assert.match(ownerJs,/data-inbox-accept/);
+ assert.match(ownerJs,/data-inbox-reject/);
+ assert.match(ownerJs,/\/approve/);
+ assert.match(ownerJs,/decision:'rejected'/);
 });
 
 test('admin payout queues include owner and seller requests without exposing encrypted bank numbers',()=>{

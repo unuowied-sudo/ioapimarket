@@ -22,6 +22,7 @@ $('profile-form').onsubmit=async e=>{e.preventDefault();try{await api('/api/v1/o
 $('login').onclick=async()=>{try{const d=await api('/api/v1/auth/login',{method:'POST',body:JSON.stringify({email:$('email').value,password:$('password').value})});if(d.user.role!=='owner')throw new Error('This portal requires an Owner account. Your role is '+d.user.role+'.');token=d.token;user=d.user;$('login-card').classList.add('hidden');$('workspace').classList.remove('hidden');$('logout').classList.remove('hidden');$('current-account').classList.remove('hidden');$('current-account-email').textContent=user.email;}catch(e){$('login-message').textContent=e.message;return}
  try{await load()}catch(e){notice('Owner finance could not be loaded: '+e.message)}
  loadSellers().catch(e=>{$('sellers-list').textContent='Sellers could not be loaded: '+e.message});
+ loadInbox().catch(()=>{});clearInterval(window.__inboxTimer);window.__inboxTimer=setInterval(()=>{if(token)loadInbox().catch(()=>{})},60000);
  loadApiLibraryClaims().catch(e=>notice('API Library claims could not be loaded: '+e.message));window.loadModernizationQueue?.()};
 $('logout').onclick=async()=>{try{await api('/api/v1/auth/logout',{method:'POST',body:'{}'})}catch{}token=null;user=null;$('workspace').classList.add('hidden');$('login-card').classList.remove('hidden');$('logout').classList.add('hidden');$('current-account').classList.add('hidden');$('current-account-email').textContent='';$('password').value=''};
 async function loadApiLibraryClaims(){
@@ -108,3 +109,22 @@ async function loadSellers(){
 }
 $('sellers-list').onclick=async e=>{const a=e.target.closest('[data-seller-approve]');if(a){a.disabled=true;try{const r=await api('/api/v1/admin/publisher-profiles/'+encodeURIComponent(a.dataset.id)+'/approve',{method:'POST',body:'{}'});notice('Seller verified'+'. Their signed wallets are connected automatically.');await loadSellers()}catch(err){notice(err.message);a.disabled=false}return}const b=e.target.closest('[data-seller-review]');if(!b)return;b.disabled=true;try{await api('/api/v1/admin/publisher-profiles/'+encodeURIComponent(b.dataset.id)+'/review',{method:'POST',body:JSON.stringify({decision:b.dataset.sellerReview})});notice('Seller '+b.dataset.sellerReview+'.');await loadSellers()}catch(err){notice(err.message);b.disabled=false}};
 $('sellers-refresh').onclick=async()=>{const b=$('sellers-refresh');b.disabled=true;b.textContent='Refreshing…';try{await loadSellers()}catch(e){notice('Sellers could not be loaded: '+e.message)}finally{b.disabled=false;b.textContent='Refresh'}};
+
+function ownerToast(message,kind='success'){const t=$('toast');if(!t)return notice(message);t.textContent=message;t.className='toast '+kind;clearTimeout(ownerToast.timer);ownerToast.timer=setTimeout(()=>t.classList.add('hidden'),kind==='error'?8000:5000);}
+// Approval requests: Sellers waiting for owner approval who have already connected and signed a payout wallet.
+async function loadInbox(){
+ const d=await api('/api/v1/admin/publisher-profiles');
+ const requests=(d.profiles||[]).filter(p=>(p.status==='unverified'||p.status==='pending')&&(p.wallets||[]).some(w=>w.status==='verified'));
+ const badge=$('owner-inbox-badge');badge.textContent=String(requests.length);badge.classList.toggle('hidden',!requests.length);
+ $('owner-inbox').innerHTML=requests.length?requests.map(p=>'<article class="item"><b>'+esc(p.displayName)+'</b><div class="small muted">'+esc(p.accountEmail)+'</div><div class="small">'+(p.wallets||[]).filter(w=>w.status==='verified').map(w=>esc(w.provider)+' · '+esc(w.masked||'protected')).join('<br>')+'</div><div class="row" style="justify-content:flex-start;gap:8px"><button data-inbox-accept data-id="'+esc(p.id)+'">Accept</button><button class="secondary" data-inbox-reject data-id="'+esc(p.id)+'">Reject</button></div></article>').join(''):'<p class="muted small">You’re all caught up. New Seller approval requests will appear here.</p>';
+}
+$('owner-inbox').onclick=async e=>{
+ const accept=e.target.closest('[data-inbox-accept]'),reject=e.target.closest('[data-inbox-reject]'),b=accept||reject;if(!b)return;
+ e.preventDefault();b.disabled=true;
+ try{
+  if(accept)await api('/api/v1/admin/publisher-profiles/'+encodeURIComponent(b.dataset.id)+'/approve',{method:'POST',body:'{}'});
+  else await api('/api/v1/admin/publisher-profiles/'+encodeURIComponent(b.dataset.id)+'/review',{method:'POST',body:JSON.stringify({decision:'rejected'})});
+  ownerToast(accept?'Seller approved. Their wallet can now receive payouts.':'Seller rejected.');
+  await Promise.allSettled([loadInbox(),loadSellers()]);
+ }catch(err){ownerToast('Failed: '+err.message,'error');b.disabled=false}
+};
