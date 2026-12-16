@@ -26,6 +26,7 @@ import { calculatePerformance, validateMetricInput } from './analytics/performan
 import { verifyBridgeSignature, validateTelegramBridgeEvent, payloadHash } from './integrations/telegram-bridge.js';
 import { validateClaimRequest, validatePublishResult, deriveClaimToken } from './integrations/telegram-dispatch.js';
 import { openApiTools, callOpenApiTool, validateBuyerToolArgs } from './marketplace/buyer-mcp.js';
+import { importApisGuruCatalog, fetchCatalogOpenApiSpec } from './marketplace/api-catalog-import.js';
 import { encryptBankAccount, decryptBankAccount, bankAccountFingerprint, encryptPayoutIdentifier, decryptPayoutIdentifier, payoutIdentifierFingerprint, ensureBillingAccount, postBalancedTransaction, getBillingBalance, buildUsageLedgerPostings, buildOwnerRevenueAllocationPostings, calculatePayoutRequestAvailability, lockBillingAccounts, providerClearingOwnerRef } from './marketplace/billing.js';
 import { createPayPalOrder, capturePayPalOrder, verifyBep20Payment, verifySolanaPayment, verifyTrc20Payment, amountMinorToTokenUnits, tronAddressHex, uniqueStablecoinAmount } from './marketplace/alternative-payments.js';
 import { verifyOwnerPayoutWalletSignature } from './marketplace/payout-ownership.js';
@@ -608,6 +609,89 @@ app.post('/mcp/v1',async(req,reply)=>{
   return replayResponse;
  }
  return {jsonrpc:'2.0',id,error:{code:-32601,message:'Method not found'}};
+});
+app.post('/api/v1/admin/api-library/import',{schema:{body:{type:'object',additionalProperties:false,required:['source'],properties:{source:{type:'string',enum:['apis_guru']}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin access required'});
+ try{return await importApisGuruCatalog(pool,req.user.id);}
+ catch(error){req.log.error({err:error},'API catalog import failed');await pool.query("UPDATE marketplace_api_catalog_sources SET last_error_code='SOURCE_IMPORT_FAILED',updated_at=now() WHERE source_key='apis_guru'").catch(()=>{});return reply.code(502).send({error:'API catalog source could not be imported'});}
+});
+app.get('/api/v1/admin/api-library',async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin access required'});
+ const q=String(req.query.q||'').trim().slice(0,120),status=String(req.query.status||'').trim();
+ const limit=Math.min(Math.max(Number.parseInt(req.query.limit||'100',10)||100,1),200),offset=Math.max(Number.parseInt(req.query.offset||'0',10)||0,0);
+ const [items,summary,sources]=await Promise.all([
+  pool.query("SELECT e.id,e.provider_name,e.name,e.description,e.category,e.api_version,e.spec_format,e.spec_url,e.documentation_url,e.source_url,e.logo_url,e.license_name,e.license_url,e.status,e.linked_listing_id,e.first_seen_at,e.last_seen_at,s.display_name AS source_name FROM marketplace_api_catalog_entries e JOIN marketplace_api_catalog_sources s ON s.id=e.source_id WHERE ($1='' OR e.name ILIKE '%'||$1||'%' OR e.provider_name ILIKE '%'||$1||'%' OR e.description ILIKE '%'||$1||'%') AND ($2='' OR e.status=$2) ORDER BY e.last_seen_at DESC,e.name LIMIT $3 OFFSET $4",[q,status,limit,offset]),
+  pool.query("SELECT status,count(*)::int AS count FROM marketplace_api_catalog_entries GROUP BY status ORDER BY status"),
+  pool.query("SELECT source_key,display_name,last_imported_at,last_import_count,last_error_code FROM marketplace_api_catalog_sources ORDER BY display_name")
+ ]);
+ return {items:items.rows,summary:summary.rows,sources:sources.rows,limit,offset};
+});
+app.get('/api/v1/publisher/api-library',async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const profile=(await pool.query("SELECT id FROM developer_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
+ if(!profile)return reply.code(409).send({error:'Create a Seller profile first'});
+ const q=String(req.query.q||'').trim().slice(0,120),category=String(req.query.category||'').trim().slice(0,80);
+ const limit=Math.min(Math.max(Number.parseInt(req.query.limit||'50',10)||50,1),100);
+ const {rows}=await pool.query("SELECT e.id,e.provider_name,e.name,e.description,e.category,e.api_version,e.spec_format,e.spec_url,e.documentation_url,e.source_url,e.logo_url,e.license_name,e.license_url,e.status,EXISTS(SELECT 1 FROM marketplace_api_catalog_claims c WHERE c.catalog_entry_id=e.id AND c.developer_id=$1 AND c.status='pending') AS claim_pending FROM marketplace_api_catalog_entries e WHERE e.status IN ('discovered','claim_pending','claimed') AND ($2='' OR e.name ILIKE '%'||$2||'%' OR e.provider_name ILIKE '%'||$2||'%' OR e.description ILIKE '%'||$2||'%') AND ($3='' OR e.category ILIKE $3) ORDER BY e.name LIMIT $4",[profile.id,q,category,limit]);
+ return {items:rows};
+});
+app.post('/api/v1/publisher/api-library/:id/claim',{schema:{body:{type:'object',additionalProperties:false,required:['evidenceUrl','attestation'],properties:{evidenceUrl:{type:'string',format:'uri',maxLength:2048},attestation:{type:'string',minLength:30,maxLength:2000}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const profile=(await pool.query("SELECT id,verification_status FROM developer_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
+ if(!profile)return reply.code(409).send({error:'Create a Seller profile first'});
+ if(profile.verification_status!=='verified')return reply.code(403).send({error:'Seller verification is required before claiming a catalog API'});
+ let evidence;try{evidence=new URL(req.body.evidenceUrl);}catch{return reply.code(400).send({error:'Invalid ownership evidence URL'});}
+ if(evidence.protocol!=='https:'||evidence.username||evidence.password)return reply.code(400).send({error:'Ownership evidence must be a public HTTPS URL'});
+ const entry=(await pool.query("SELECT id,status FROM marketplace_api_catalog_entries WHERE id=$1",[req.params.id])).rows[0];
+ if(!entry)return reply.code(404).send({error:'API catalog entry not found'});
+ if(!['discovered','claim_pending','claimed'].includes(entry.status))return reply.code(409).send({error:'This catalog entry cannot be claimed'});
+ try{
+  const claim=(await pool.query("INSERT INTO marketplace_api_catalog_claims(catalog_entry_id,developer_id,claimant_user_id,evidence_url,attestation) VALUES($1,$2,$3,$4,$5) RETURNING id,status,created_at",[entry.id,profile.id,req.user.id,evidence.toString(),req.body.attestation.trim()])).rows[0];
+  await pool.query("UPDATE marketplace_api_catalog_entries SET status='claim_pending',updated_at=now() WHERE id=$1 AND status='discovered'",[entry.id]);
+  await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'marketplace.api_catalog_claim_submitted','api_catalog_entry',$2,$3::jsonb)",[req.user.id,entry.id,JSON.stringify({claimId:claim.id,developerId:profile.id})]);
+  return reply.code(201).send(claim);
+ }catch(error){if(error.code==='23505')return reply.code(409).send({error:'A claim for this Seller and API is already pending'});throw error;}
+});
+app.post('/api/v1/admin/api-library/claims/:id/review',{schema:{body:{type:'object',additionalProperties:false,required:['decision'],properties:{decision:{type:'string',enum:['approved','rejected']},note:{type:'string',maxLength:1000}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin access required'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const claim=(await client.query("SELECT c.id,c.catalog_entry_id,c.developer_id,c.status FROM marketplace_api_catalog_claims c WHERE c.id=$1 FOR UPDATE",[req.params.id])).rows[0];
+  if(!claim){await client.query('ROLLBACK');return reply.code(404).send({error:'Catalog claim not found'});}
+  if(claim.status!=='pending'){await client.query('ROLLBACK');return reply.code(409).send({error:'Catalog claim has already been reviewed'});}
+  const decision=req.body.decision;
+  await client.query("UPDATE marketplace_api_catalog_claims SET status=$1,reviewed_by=$2,review_note=$3,reviewed_at=now() WHERE id=$4",[decision,req.user.id,req.body.note||null,claim.id]);
+  if(decision==='approved')await client.query("UPDATE marketplace_api_catalog_entries SET status='claimed',updated_at=now() WHERE id=$1",[claim.catalog_entry_id]);
+  else if(!(await client.query("SELECT 1 FROM marketplace_api_catalog_claims WHERE catalog_entry_id=$1 AND status='pending' AND id<>$2 LIMIT 1",[claim.catalog_entry_id,claim.id])).rowCount)await client.query("UPDATE marketplace_api_catalog_entries SET status='discovered',updated_at=now() WHERE id=$1 AND status='claim_pending'",[claim.catalog_entry_id]);
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'marketplace.api_catalog_claim_reviewed','api_catalog_claim',$2,$3::jsonb)",[req.user.id,claim.id,JSON.stringify({decision,developerId:claim.developer_id,catalogEntryId:claim.catalog_entry_id})]);
+  await client.query('COMMIT');return {id:claim.id,status:decision};
+ }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+});
+app.post('/api/v1/publisher/api-library/:id/import',{schema:{body:{type:'object',additionalProperties:false,required:['slug','baseUrl','healthCheckUrl','upstreamAuthRef','privacyDeclaration'],properties:{slug:{type:'string',pattern:'^[a-z0-9]+(-[a-z0-9]+)*$',maxLength:100},baseUrl:{type:'string',format:'uri',maxLength:2048},healthCheckUrl:{type:'string',format:'uri',maxLength:2048},upstreamAuthRef:{type:'string',pattern:'^MCP_SECRET_[A-Z0-9_]{1,64}$'},privacyDeclaration:{type:'object'},rateLimitPerMinute:{type:'integer',minimum:1,maximum:100000},timeoutMs:{type:'integer',minimum:1000,maximum:120000}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ const profile=(await pool.query("SELECT id,verification_status FROM developer_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
+ if(!profile||profile.verification_status!=='verified')return reply.code(403).send({error:'A verified Seller profile is required'});
+ if(!validateSecretEnvName(req.body.upstreamAuthRef))return reply.code(400).send({error:'Invalid upstream secret reference'});
+ const base=validateRemoteEndpoint(req.body.baseUrl,process.env.MARKETPLACE_UPSTREAM_ALLOWED_HOSTS||''),health=validateRemoteEndpoint(req.body.healthCheckUrl,process.env.MARKETPLACE_UPSTREAM_ALLOWED_HOSTS||'');
+ if(!base.ok||!health.ok)return reply.code(400).send({error:base.error||health.error});
+ if(base.url.origin!==health.url.origin)return reply.code(400).send({error:'Health check must use the same upstream origin'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const entry=(await client.query("SELECT e.* FROM marketplace_api_catalog_entries e WHERE e.id=$1 AND e.status='claimed' AND EXISTS(SELECT 1 FROM marketplace_api_catalog_claims c WHERE c.catalog_entry_id=e.id AND c.developer_id=$2 AND c.status='approved') FOR UPDATE",[req.params.id,profile.id])).rows[0];
+  if(!entry){await client.query('ROLLBACK');return reply.code(404).send({error:'Approved ownership claim is required before importing this API'});}
+  if(entry.linked_listing_id){await client.query('ROLLBACK');return reply.code(409).send({error:'This catalog API is already linked to a marketplace listing'});}
+  const spec=await fetchCatalogOpenApiSpec(entry.spec_url);
+  const listing=(await client.query("INSERT INTO api_listings(developer_id,slug,name,category,description,use_cases,base_url,health_check_url,openapi_document,upstream_auth_ref,rate_limit_per_minute,timeout_ms,privacy_declaration) VALUES($1,$2,$3,$4,$5,'[]'::jsonb,$6,$7,$8::jsonb,$9,$10,$11,$12::jsonb) RETURNING id,slug,name,status,created_at",[profile.id,req.body.slug,entry.name,entry.category,(entry.description||'Imported API definition. Complete documentation and pricing before review.').slice(0,4000),base.url.toString(),health.url.toString(),JSON.stringify(spec),req.body.upstreamAuthRef,req.body.rateLimitPerMinute||60,req.body.timeoutMs||30000,JSON.stringify(req.body.privacyDeclaration)])).rows[0];
+  await client.query("UPDATE marketplace_api_catalog_entries SET status='imported',linked_listing_id=$2,updated_at=now() WHERE id=$1",[entry.id,listing.id]);
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'marketplace.api_catalog_listing_imported','api_listing',$2,$3::jsonb)",[req.user.id,listing.id,JSON.stringify({catalogEntryId:entry.id,sourceId:entry.source_id})]);
+  await client.query('COMMIT');
+  return reply.code(201).send({listing,catalogEntryId:entry.id,nextStep:'Configure Basic, Plus and Pro pricing, then submit for security review.'});
+ }catch(error){await client.query('ROLLBACK');req.log.warn({err:error},'Seller catalog API import failed');return reply.code(422).send({error:'API specification could not be safely imported'});}finally{client.release();}
 });
 app.get('/api/v1/publisher/overview',async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
