@@ -26,6 +26,7 @@ import { calculatePerformance, validateMetricInput } from './analytics/performan
 import { verifyBridgeSignature, validateTelegramBridgeEvent, payloadHash } from './integrations/telegram-bridge.js';
 import { validateClaimRequest, validatePublishResult, deriveClaimToken } from './integrations/telegram-dispatch.js';
 import { openApiTools, callOpenApiTool, validateBuyerToolArgs } from './marketplace/buyer-mcp.js';
+import { modernizeOpenApi } from './marketplace/api-modernizer.js';
 import { importApisGuruCatalog, importOpenApiCatalog, importOpenApiSpecUrl, fetchCatalogOpenApiSpec } from './marketplace/api-catalog-import.js';
 import { encryptBankAccount, decryptBankAccount, bankAccountFingerprint, encryptPayoutIdentifier, decryptPayoutIdentifier, payoutIdentifierFingerprint, ensureBillingAccount, postBalancedTransaction, getBillingBalance, buildUsageLedgerPostings, buildOwnerRevenueAllocationPostings, calculatePayoutRequestAvailability, lockBillingAccounts, providerClearingOwnerRef } from './marketplace/billing.js';
 import { createPayPalOrder, capturePayPalOrder, verifyBep20Payment, verifySolanaPayment, verifyTrc20Payment, amountMinorToTokenUnits, tronAddressHex, uniqueStablecoinAmount } from './marketplace/alternative-payments.js';
@@ -702,14 +703,16 @@ app.post('/api/v1/publisher/api-library/:id/import',{schema:{body:{type:'object'
   const entry=(await client.query("SELECT e.* FROM marketplace_api_catalog_entries e WHERE e.id=$1 AND e.status='claimed' AND EXISTS(SELECT 1 FROM marketplace_api_catalog_claims c WHERE c.catalog_entry_id=e.id AND c.developer_id=$2 AND c.status='approved') FOR UPDATE",[req.params.id,profile.id])).rows[0];
   if(!entry){await client.query('ROLLBACK');return reply.code(409).send({error:'API ownership claim changed during import'});}
   if(entry.linked_listing_id){await client.query('ROLLBACK');return reply.code(409).send({error:'This catalog API is already linked to a marketplace listing'});}
+  let modern;try{modern=modernizeOpenApi(spec,{sourceName:'catalog:'+entry.source_id,sourceUrl:entry.source_url,specUrl:entry.spec_url,licenseName:entry.license_name,licenseUrl:entry.license_url,termsUrl:entry.terms_url,category:entry.category,name:entry.name,timeoutMs:req.body.timeoutMs||30000});}catch(error){await client.query('ROLLBACK');req.log.warn({err:error},'Catalog OpenAPI modernization failed');return reply.code(422).send({error:'API specification could not be safely modernized'});}
   const importedName=String(entry.name||'Imported API').trim().slice(0,160)||'Imported API';
   const rawDescription=String(entry.description||'').trim();
   const importedDescription=(rawDescription.length>=20?rawDescription:'Imported API definition. Seller must complete documentation, verify rights, and configure pricing before review.').slice(0,4000);
-  const listing=(await client.query("INSERT INTO api_listings(developer_id,slug,name,category,description,use_cases,base_url,health_check_url,openapi_document,upstream_auth_ref,rate_limit_per_minute,timeout_ms,privacy_declaration) VALUES($1,$2,$3,$4,$5,'[]'::jsonb,$6,$7,$8::jsonb,$9,$10,$11,$12::jsonb) RETURNING id,slug,name,status,created_at",[profile.id,req.body.slug,importedName,entry.category,importedDescription,base.url.toString(),health.url.toString(),JSON.stringify(spec),req.body.upstreamAuthRef,req.body.rateLimitPerMinute||60,req.body.timeoutMs||30000,JSON.stringify(req.body.privacyDeclaration)])).rows[0];
+  const listing=(await client.query("INSERT INTO api_listings(developer_id,slug,name,category,description,use_cases,base_url,health_check_url,openapi_document,upstream_auth_ref,rate_limit_per_minute,timeout_ms,privacy_declaration) VALUES($1,$2,$3,$4,$5,'[]'::jsonb,$6,$7,$8::jsonb,$9,$10,$11,$12::jsonb) RETURNING id,slug,name,status,created_at",[profile.id,req.body.slug,importedName,entry.category,importedDescription,base.url.toString(),health.url.toString(),JSON.stringify(modern.transformedSpec),req.body.upstreamAuthRef,req.body.rateLimitPerMinute||60,req.body.timeoutMs||30000,JSON.stringify(req.body.privacyDeclaration)])).rows[0];
+  await client.query("INSERT INTO marketplace_api_modernizations(listing_id,catalog_entry_id,transform_version,source_format,source_sha256,transformed_sha256,source_spec,transformed_spec,changes,review_items,limitations,metrics,provenance,sdk_metadata,quality_score,security_score,efficiency_score,review_required,review_status) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9::jsonb,$10::jsonb,$11::jsonb,$12::jsonb,$13::jsonb,$14::jsonb,$15,$16,$17,$18,$19)",[listing.id,entry.id,modern.transformVersion,modern.sourceFormat,modern.sourceSha256,modern.transformedSha256,JSON.stringify(spec),JSON.stringify(modern.transformedSpec),JSON.stringify(modern.changes),JSON.stringify(modern.reviewItems),JSON.stringify(modern.limitations),JSON.stringify(modern.metrics),JSON.stringify(modern.provenance),JSON.stringify(modern.sdk),modern.scores.quality,modern.scores.security,modern.scores.efficiency,modern.reviewRequired,modern.reviewRequired?'pending':'not_required']);
   await client.query("UPDATE marketplace_api_catalog_entries SET status='imported',linked_listing_id=$2,updated_at=now() WHERE id=$1",[entry.id,listing.id]);
   await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'marketplace.api_catalog_listing_imported','api_listing',$2,$3::jsonb)",[req.user.id,listing.id,JSON.stringify({catalogEntryId:entry.id,sourceId:entry.source_id})]);
   await client.query('COMMIT');
-  return reply.code(201).send({listing,catalogEntryId:entry.id,nextStep:'Configure Basic, Plus and Pro pricing, then submit for security review.'});
+  return reply.code(201).send({listing,catalogEntryId:entry.id,modernization:{transformVersion:modern.transformVersion,scores:modern.scores,metrics:modern.metrics,changes:modern.changes,reviewRequired:modern.reviewRequired,reviewItems:modern.reviewItems,limitations:modern.limitations},nextStep:'Configure Basic, Plus and Pro pricing, then submit for security review.'});
  }catch(error){await client.query('ROLLBACK');req.log.warn({err:error},'Seller catalog API import failed');return reply.code(422).send({error:'API specification could not be safely imported'});}finally{client.release();}
 });
 app.get('/api/v1/publisher/overview',async(req,reply)=>{
@@ -795,6 +798,20 @@ app.post('/api/v1/publisher/mcp-servers/:id/listing',{schema:{body:{type:'object
  [server.developer_id,req.body.slug,req.body.name.trim(),req.body.category,req.body.description.trim(),JSON.stringify(req.body.useCases||[]),server.endpoint,JSON.stringify(emptyOpenApi),server.secret_ref||'MCP_SECRET_NOT_USED',JSON.stringify(req.body.privacyDeclaration),server.id]);
  return reply.code(201).send(rows[0]);
 });
+app.get('/api/v1/admin/api-modernizations',async(req,reply)=>{
+ if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin access required'});
+ const status=['pending','approved','rejected','not_required'].includes(req.query.status)?req.query.status:'pending';
+ const limit=Math.min(Math.max(Number(req.query.limit)||50,1),100),offset=Math.max(Number(req.query.offset)||0,0);
+ const {rows}=await pool.query("SELECT m.id,m.listing_id,l.name AS listing_name,m.transform_version,m.source_format,m.source_sha256,m.transformed_sha256,m.changes,m.review_items,m.limitations,m.metrics,m.provenance,m.quality_score,m.security_score,m.efficiency_score,m.review_status,m.created_at FROM marketplace_api_modernizations m JOIN api_listings l ON l.id=m.listing_id WHERE m.review_status=$1 ORDER BY m.created_at ASC LIMIT $2 OFFSET $3",[status,limit,offset]);
+ return {items:rows,limit,offset};
+});
+app.post('/api/v1/admin/api-modernizations/:id/review',{schema:{body:{type:'object',additionalProperties:false,required:['decision','note'],properties:{decision:{type:'string',enum:['approved','rejected']},note:{type:'string',minLength:10,maxLength:2000}}}}},async(req,reply)=>{
+ if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin review required'});
+ const {rows}=await pool.query("UPDATE marketplace_api_modernizations SET review_status=$1,reviewed_by=$2,review_note=$3,reviewed_at=now() WHERE id=$4 AND review_status='pending' RETURNING id,listing_id,review_status",[req.body.decision,req.user.id,req.body.note.trim(),req.params.id]);
+ if(!rows[0])return reply.code(409).send({error:'Modernization not found or already reviewed'});
+ await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'marketplace.api_modernization_reviewed','api_listing',$2,$3::jsonb)",[req.user.id,rows[0].listing_id,JSON.stringify({decision:req.body.decision,modernizationId:rows[0].id})]);
+ return rows[0];
+});
 app.post('/api/v1/admin/apis/:id/review',{schema:{body:{type:'object',additionalProperties:false,required:['decision','checklist'],properties:{decision:{type:'string',enum:['pass','conditional','fail']},checklist:{type:'object',additionalProperties:false,required:['ssrfEgress','tlsVerification','upstreamAuthentication','healthCheck'],properties:{ssrfEgress:{type:'boolean'},tlsVerification:{type:'boolean'},upstreamAuthentication:{type:'boolean'},healthCheck:{type:'boolean'}}},findings:{type:'array',maxItems:30,items:{type:'string',maxLength:500}},evidenceUrl:{type:'string',format:'uri',maxLength:2048}}}}},async(req,reply)=>{
  if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin review required'});
  const allEvidence=['ssrfEgress','tlsVerification','upstreamAuthentication','healthCheck'].every(key=>req.body.checklist[key]===true);
@@ -807,6 +824,10 @@ app.post('/api/v1/admin/apis/:id/review',{schema:{body:{type:'object',additional
   if(req.body.decision==='pass'){
    const configured=await client.query("SELECT (EXISTS(SELECT 1 FROM api_listing_plans WHERE listing_id=$1 AND is_active=true) OR EXISTS(SELECT 1 FROM api_listing_pricing WHERE listing_id=$1 AND is_active=true)) AS ok",[listing.id]);
    if(!configured.rows[0].ok){await client.query('ROLLBACK');return reply.code(409).send({error:'A listing must have at least one active pricing plan before approval'});}
+  }
+  if(req.body.decision==='pass'){
+   const blocked=await client.query("SELECT 1 FROM marketplace_api_modernizations WHERE listing_id=$1 AND review_status IN ('pending','rejected') LIMIT 1",[listing.id]);
+   if(blocked.rowCount){await client.query('ROLLBACK');return reply.code(409).send({error:'Imported API modernization has unresolved breaking or ambiguous changes; review them before approval'});}
   }
   const status=req.body.decision==='pass'?'approved':req.body.decision==='conditional'?'reviewing':'rejected';
   await client.query("INSERT INTO api_listing_reviews(listing_id,reviewer_id,decision,checklist,findings,evidence_url) VALUES($1,$2,$3,$4::jsonb,$5::jsonb,$6)",
