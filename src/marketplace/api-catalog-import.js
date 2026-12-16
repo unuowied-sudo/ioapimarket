@@ -31,51 +31,51 @@ function pickVersion(api) {
 export function normalizeApisGuruDirectory(directory) {
   if (!directory || typeof directory !== 'object' || Array.isArray(directory)) throw new Error('Invalid APIs.guru directory response');
   const entries = [];
-  for (const [providerName, provider] of Object.entries(directory)) {
-    if (!provider || typeof provider !== 'object') continue;
-    for (const [apiName, api] of Object.entries(provider)) {
-      const versions = Object.entries(api?.versions || {}).sort((a,b) => {
-        const preferred = Number(Boolean(b[1]?.['x-preferred'])) - Number(Boolean(a[1]?.['x-preferred']));
-        return preferred || String(b[0]).localeCompare(String(a[0]),undefined,{numeric:true});
+  for (const [apiKey, api] of Object.entries(directory)) {
+    const versions = Object.entries(api?.versions || {}).sort((a,b) => {
+      const preferred = Number(b[0] === api?.preferred) - Number(a[0] === api?.preferred);
+      return preferred || String(b[0]).localeCompare(String(a[0]),undefined,{numeric:true});
+    });
+    for (const [version, detail] of versions) {
+      const info = detail?.info || {};
+      const specUrl = safeHttpsUrl(detail?.swaggerUrl);
+      if (!specUrl) continue;
+      const categories = Array.isArray(info?.['x-apisguru-categories']) ? info['x-apisguru-categories'] : [];
+      const originValue = detail?.['x-origin'] || info?.['x-origin'] || null;
+      const origin = Array.isArray(originValue) ? originValue[0] : originValue;
+      const sourceUrl = safeHttpsUrl(origin?.url || info?.termsOfService || detail?.externalDocs?.url);
+      const logo = safeHttpsUrl(detail?.['x-logo']?.url || info?.['x-logo']?.url);
+      const license = info?.license || {};
+      const providerName = text(info?.['x-providerName'] || apiKey.split(':')[0], 200);
+      const preferred = version === api?.preferred || detail?.['x-preferred'] === true || String(detail?.['x-preferred']).toLowerCase() === 'true';
+      entries.push({
+        sourceItemKey: apiKey + '/' + version,
+        providerName,
+        name: text(info?.title || apiKey, 200) || apiKey,
+        description: text(info?.description || '', 4000),
+        category: slugCategory(categories[0]),
+        apiVersion: text(info?.version || version, 100),
+        specFormat: 'openapi',
+        specUrl,
+        documentationUrl: safeHttpsUrl(detail?.externalDocs?.url || info?.externalDocs?.url),
+        sourceUrl,
+        logoUrl: logo,
+        licenseName: text(license?.name, 160),
+        licenseUrl: safeHttpsUrl(license?.url),
+        rawMetadata: {
+          apiKey,
+          preferredVersion: api?.preferred || null,
+          version,
+          preferred,
+          added: detail?.added || api?.added || null,
+          updated: detail?.updated || null,
+          categories,
+          contact: info?.contact || null,
+          termsOfService: safeHttpsUrl(info?.termsOfService),
+          origin: origin ? { format: origin.format || null, url: safeHttpsUrl(origin.url) } : null
+        }
       });
-      for (const [version, detail] of versions) {
-        const info = detail?.info || {};
-        const specUrl = safeHttpsUrl(detail?.swaggerUrl);
-        if (!specUrl) continue;
-        const categories = Array.isArray(detail?.['x-apisguru-categories']) ? detail['x-apisguru-categories'] : [];
-        const origin = Array.isArray(detail?.['x-origin']) ? detail['x-origin'][0] : null;
-        const sourceUrl = safeHttpsUrl(origin?.url || info?.termsOfService || detail?.externalDocs?.url);
-        const logo = safeHttpsUrl(detail?.['x-logo']?.url);
-        const license = info?.license || {};
-        entries.push({
-          sourceItemKey: providerName + '/' + apiName + '/' + version,
-          providerName: text(providerName, 200),
-          name: text(info?.title || apiName, 200) || apiName,
-          description: text(info?.description || '', 4000),
-          category: slugCategory(categories[0]),
-          apiVersion: text(info?.version || version, 100),
-          specFormat: 'openapi',
-          specUrl,
-          documentationUrl: safeHttpsUrl(detail?.externalDocs?.url || info?.externalDocs?.url),
-          sourceUrl,
-          logoUrl: logo,
-          licenseName: text(license?.name, 160),
-          licenseUrl: safeHttpsUrl(license?.url),
-          rawMetadata: {
-            providerName,
-            apiName,
-            version,
-            preferred: Boolean(detail?.['x-preferred']),
-            categories,
-            added: detail?.added || null,
-            updated: detail?.updated || null,
-            contact: info?.contact || null,
-            termsOfService: safeHttpsUrl(info?.termsOfService),
-            origin: origin ? { format: origin.format || null, url: safeHttpsUrl(origin.url) } : null
-          }
-        });
-        if (entries.length >= MAX_CATALOG_ENTRIES) return entries;
-      }
+      if (entries.length >= MAX_CATALOG_ENTRIES) return entries;
     }
   }
   return entries;
@@ -115,6 +115,7 @@ export async function importApisGuruCatalog(pool, actorId) {
     directory = await readBoundedJson(response);
   } finally { await pinned.close(); }
   const entries = normalizeApisGuruDirectory(directory);
+  if (!entries.length) throw new Error('APIs.guru directory contained no valid OpenAPI specification URLs');
   const client = await pool.connect();
   let inserted = 0, updated = 0;
   try {
