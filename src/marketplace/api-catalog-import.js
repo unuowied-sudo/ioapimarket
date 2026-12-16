@@ -219,6 +219,7 @@ async function readBoundedText(response, maxBytes = 10 * 1024 * 1024) {
 export function normalizeOpenApiCatalogIndex(indexText) {
   if (typeof indexText !== 'string' || indexText.length > 10 * 1024 * 1024) throw new Error('Invalid OpenAPI Catalog index');
   const entries = [];
+  const seen = new Set();
   let category = 'General';
   for (const line of indexText.split(/\r?\n/)) {
     const heading = /^##\s+(.+?)\s+\(\d+\)\s*$/.exec(line);
@@ -226,6 +227,8 @@ export function normalizeOpenApiCatalogIndex(indexText) {
     const match = /^- \[([^\]]{1,200})\]\(https:\/\/openapicatalog\.com\/apis\/([a-z0-9-]{1,180})\) \(([^)\r\n]{1,160})\):\s*(.*)$/i.exec(line);
     if (!match) continue;
     const [, name, slug, provider, description] = match;
+    if (seen.has(slug)) continue;
+    seen.add(slug);
     entries.push({
       sourceItemKey: slug,
       providerName: text(provider, 160),
