@@ -36,10 +36,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Generate lockfile and install dependencies
-        run: |
-          npm install --package-lock-only --ignore-scripts
-          npm ci --ignore-scripts
+      - name: Install dependencies from committed lockfile
+        run: npm ci --ignore-scripts
       - name: Apply complete migration chain to disposable PostgreSQL
         run: npm run db:migrate
         env:
