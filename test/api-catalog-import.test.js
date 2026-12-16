@@ -26,18 +26,20 @@ const directory={
 test('normalizes public APIs.guru entries into safe catalog metadata',()=>{
  const entries=normalizeApisGuruDirectory(directory);
  assert.equal(entries.length,1);
- assert.equal(entries[0].sourceItemKey,'example.com/example.com:petstore');
+ assert.equal(entries[0].sourceItemKey,'example.com/example.com:petstore/1.0.0');
  assert.equal(entries[0].name,'Pet Store API');
  assert.equal(entries[0].category,'Developer tools');
  assert.equal(entries[0].specUrl,'https://api.apis.guru/v2/specs/example.com/petstore/1.0.0/openapi.json');
  assert.equal(entries[0].licenseName,'Apache-2.0');
 });
 
-test('prefers preferred API versions and excludes non-HTTPS specification URLs',()=>{
+test('imports every valid published API version and excludes non-HTTPS specifications',()=>{
  const input=structuredClone(directory);
+ input['example.com']['example.com:petstore'].versions['1.1.0']={swaggerUrl:'https://api.apis.guru/v2/specs/example.com/petstore/1.1.0/openapi.json',info:{title:'Pet Store API',version:'1.1.0'}};
  input['example.com']['example.com:petstore'].versions['2.0.0']={swaggerUrl:'http://internal.example/openapi.json',info:{title:'Bad URL'}};
- assert.equal(normalizeApisGuruDirectory(input).length,1);
- assert.equal(normalizeApisGuruDirectory(input)[0].apiVersion,'1.0.0');
+ const entries=normalizeApisGuruDirectory(input);
+ assert.equal(entries.length,2);
+ assert.deepEqual(entries.map(x=>x.apiVersion).sort(),['1.0.0','1.1.0']);
 });
 
 test('normalizes OpenAPI Catalog full-index entries and categories',()=>{
