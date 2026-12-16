@@ -151,6 +151,7 @@ export async function importApisGuruCatalog(pool, actorId) {
 export async function fetchCatalogOpenApiSpec(specUrl) {
   const parsed = safeHttpsUrl(specUrl);
   if (!parsed) throw new Error('Catalog specification URL must use HTTPS');
+  if (new URL(parsed).search) throw new Error('Catalog specification URL cannot contain query parameters or embedded access tokens');
   const hostname = new URL(parsed).hostname.toLowerCase();
   const allowedHosts = [...new Set(['api.apis.guru','raw.githubusercontent.com','openapicatalog.com',...(process.env.MARKETPLACE_CATALOG_ALLOWED_HOSTS||'').split(',').map(host=>host.trim().toLowerCase()).filter(Boolean)])];
   if (!allowedHosts.includes(hostname)) throw new Error('This specification host is not enabled for automatic import');
