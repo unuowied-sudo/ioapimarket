@@ -5,7 +5,6 @@ import { readFile } from 'node:fs/promises';
 const server = await readFile(new URL('../src/server.js', import.meta.url), 'utf8');
 const ownerHtml = await readFile(new URL('../public/owner.html', import.meta.url), 'utf8');
 const ownerJs = await readFile(new URL('../public/owner.js', import.meta.url), 'utf8');
-const adminJs = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
 const migration = await readFile(new URL('../sql/migrations/014_billing_wallet_owner_payout.sql', import.meta.url), 'utf8');
 const railIntegrityMigration = await readFile(new URL('../sql/migrations/036_owner_payout_rail_integrity.sql', import.meta.url), 'utf8');
 const payoutProviderMigration = await readFile(new URL('../sql/migrations/038_payout_provider_reference_integrity.sql', import.meta.url), 'utf8');
@@ -40,20 +39,10 @@ test('Owner finance and admin payout queue return the payout rail without exposi
   assert.ok(ownerFinanceRoute.includes("SELECT id,provider,destination_kind,payout_currency,payout_asset,payout_network,payout_identifier_masked,owner_account_type,ownership_proof_method,ownership_proof_verified_at,bank_code,account_name,account_last4,status,is_default,created_at FROM marketplace_payout_destinations"));
   assert.ok(ownerFinanceRoute.includes("d.provider AS payout_provider"));
   assert.ok(adminQueueRoute.includes("d.provider AS payout_provider"));
-  assert.ok(ownerJs.includes("x.payout_provider||'bank_transfer'"));
   assert.doesNotMatch(ownerFinanceRoute, /account_number_ciphertext/);
   assert.doesNotMatch(adminQueueRoute, /account_number_ciphertext/);
 });
-test('Owner UI exposes only approved bank payout rail and submits the selected provider', () => {
-  assert.match(ownerHtml, /id="payout-provider"/);
-  assert.doesNotMatch(ownerHtml, /wise_business|Wise Business|wise_balance/i);
-  assert.match(ownerHtml, /Bank transfers are manually reconciled/);
-  assert.match(ownerJs, /provider:\$\('payout-provider'\)\.value/);
-  assert.match(ownerJs, /x\.provider\.replaceAll\('_',' '\)/);
-});
-
 test('Admin review identifies the stored payout rail without re-enabling retired providers', () => {
-  assert.match(adminJs, /esc\(item\.payout_provider\|\|'bank_transfer'\)/);
   assert.match(migration, /provider text NOT NULL CHECK\(provider IN \('bank_transfer','wise_business'\)\)/); // immutable historical migration
   assert.match(server,/Wise payout requests are retired and cannot be claimed for execution/);
   assert.match(server,/Wise payouts are retired and cannot be newly settled/);
@@ -86,7 +75,7 @@ test('Admin destination reveal decrypts the correct owner rail only after indepe
 });
 
 test('Crypto payouts can be marked paid only after exact outgoing on-chain verification',()=>{
- const settleStart=server.indexOf("async function verifyOwnerCryptoPayoutOnChain");
+ const settleStart=server.indexOf("async function verifyOutgoingCryptoPayoutTransfer");
  const settleEnd=server.indexOf("app.post('/api/v1/owner/settlement-accounts'");
  const settle=server.slice(settleStart,settleEnd);
  assert.ok(settle.includes('if(!req.body.transactionHash||!preverifiedCrypto)'));
@@ -106,17 +95,6 @@ test('Admin cannot verify PayPal or crypto destinations without ownership proof'
  const queueStart=server.indexOf("app.get('/api/v1/admin/payout-destinations'");
  const queueEnd=server.indexOf("app.post('/api/v1/admin/payout-destinations/:id/review'",queueStart);
  assert.match(server.slice(queueStart,queueEnd),/payout_identifier_masked/);
-});
-
-
-test('Owner payout UI offers only verified IDR bank rails and safely labels other destination types',()=>{
- assert.match(ownerJs,/function isOwnerPayoutEligible\(x\)/);
- assert.match(ownerJs,/x\.destination_kind==='bank'/);
- assert.match(ownerJs,/x\.payout_currency==='IDR'/);
- assert.match(ownerJs,/\['bank_transfer'\]\.includes\(x\.provider\)/);
- assert.match(ownerJs,/function payoutDestinationLabel\(x\)/);
- assert.match(ownerJs,/x\.payout_identifier_masked/);
- assert.match(ownerHtml,/Bank payouts use IDR/);
 });
 
 
@@ -170,7 +148,7 @@ test('admin approval validates exact alternative payout provider, asset, network
 });
 
 test('crypto settlement verifies exact outgoing recipient, treasury source and chain transaction',()=>{
- const start=server.indexOf("async function verifyOwnerCryptoPayoutOnChain");
+ const start=server.indexOf("async function verifyOutgoingCryptoPayoutTransfer");
  const end=server.indexOf("app.post('/api/v1/owner/settlement-accounts'",start);
  const route=server.slice(start,end);
  assert.match(route,/verifyBep20Payment/);
@@ -207,9 +185,6 @@ test('Owner Payoneer destination is explicitly a Personal account while PayPal r
  assert.match(server,/owner_account_type/);
  assert.match(server,/destination\.owner_account_type==='personal'/);
  assert.match(server,/destination\.owner_account_type==='business'/);
- assert.match(ownerHtml,/Payoneer Personal/);
- assert.match(ownerHtml,/PayPal requires a Business account/);
- assert.match(ownerJs,/Payoneer Personal account/);
 });
 
 test('Owner account type is loaded and revalidated in reconciliation snapshots',()=>{

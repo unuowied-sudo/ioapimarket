@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { classifyUpstreamOutcome, preflightError } from '../src/marketplace/buyer-mcp.js';
 
 const server=await readFile(new URL('../src/server.js',import.meta.url),'utf8');
 const runtime=await readFile(new URL('../src/mcp/runtime.js',import.meta.url),'utf8');
@@ -11,16 +12,32 @@ test('remote MCP timeout is bounded and configured from the listing',()=>{
  assert.match(server,/runtime\.callTool\(tool\.remoteConnectionId,tool\.remoteToolName,args,\{timeoutMs:tool\.listing\?\.timeout_ms\}\)/);
 });
 
-test('upstream errors and transport failures remain unresolved until reconciliation',()=>{
- assert.match(server,/if\(result\?\.isError\)\{[\s\S]*?outcome='unknown'/);
- assert.match(server,/outcome='unknown';[\s\S]*?Upstream request failed without a trustworthy execution result/);
- assert.ok(server.includes('HTTP/API error responses can follow a committed upstream side effect'));
- assert.ok(server.includes('Transport failures and timeouts are ambiguous for both remote MCP and'));
+test('only provably unexecuted calls are refunded automatically; ambiguous ones wait for reconciliation',()=>{
+ assert.match(server,/outcome=classifyUpstreamOutcome\(\{result,method:tool\.method,remote:Boolean\(tool\.remoteConnectionId\)\}\)/);
+ assert.match(server,/outcome=classifyUpstreamOutcome\(\{error\}\)/);
+ assert.ok(server.includes('Upstream request failed without a trustworthy execution result'));
  assert.ok(server.includes("status='unknown',updated_at=now() WHERE id=$1 AND status='processing'"));
  assert.match(server,/unknownReason\|\|'Upstream outcome could not be confirmed\.'/);
  assert.match(server,/outcome==='unknown'\?\{jsonrpc:'2\.0',id,error:\{code:-32006/);
  assert.ok(refunds.includes("FROM marketplace_buyer_tool_usage u"));
  assert.ok(refunds.includes("i.updated_at<now()-interval '3 minutes'"));
+});
+
+test('upstream outcome classification',()=>{
+ const status=(code,extra={})=>({isError:code>=400,_meta:{ioapimarket:{status:code}},...extra});
+ assert.equal(classifyUpstreamOutcome({result:status(200),method:'POST'}),'success');
+ assert.equal(classifyUpstreamOutcome({result:status(400),method:'POST'}),'failure');
+ assert.equal(classifyUpstreamOutcome({result:status(401),method:'POST'}),'failure');
+ assert.equal(classifyUpstreamOutcome({result:status(429),method:'POST'}),'failure');
+ assert.equal(classifyUpstreamOutcome({result:status(408),method:'POST'}),'unknown');
+ assert.equal(classifyUpstreamOutcome({result:status(500),method:'POST'}),'unknown');
+ assert.equal(classifyUpstreamOutcome({result:status(502),method:'GET'}),'failure');
+ assert.equal(classifyUpstreamOutcome({result:{isError:true},remote:true}),'unknown');
+ assert.equal(classifyUpstreamOutcome({error:Object.assign(new Error('x'),{code:'ECONNREFUSED'})}),'failure');
+ assert.equal(classifyUpstreamOutcome({error:Object.assign(new Error('x'),{cause:{code:'ENOTFOUND'}})}),'failure');
+ assert.equal(classifyUpstreamOutcome({error:preflightError('Missing path parameter: id')}),'failure');
+ assert.equal(classifyUpstreamOutcome({error:Object.assign(new Error('x'),{code:'UND_ERR_HEADERS_TIMEOUT'})}),'unknown');
+ assert.equal(classifyUpstreamOutcome({error:Object.assign(new Error('x'),{code:'ECONNRESET'})}),'unknown');
 });
 
 test('admin reconciliation supports billed and unbilled calls without replaying upstream',()=>{

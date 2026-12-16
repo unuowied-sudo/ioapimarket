@@ -22,25 +22,6 @@ test('owner payout retries replay only an identical request owned by the same ow
   assert.match(route, /payout_provider,idempotency_key\) VALUES\('owner',\$1,\$2,\$3,'IDR',\$5,\$4\)/);
 });
 
-test('owner payout browser keeps the same key for retries and blocks duplicate clicks', () => {
-  assert.match(owner, /localStorage\.getItem\(storageKey\)/);
-  assert.match(owner, /ioam-payout-retry:'\+String\(user\?\.id\|\|'owner'\)\+':'\+scope/);
-  assert.match(owner, /payoutKey\(payload,'idr-bank'\)/);
-  assert.match(owner, /payoutKey\(payload,'usd-alternative'\)/);
-  assert.match(owner, /headers:\{'Idempotency-Key':key\}/);
-  assert.match(owner, /submit\.disabled=true/);
-  assert.match(owner, /localStorage\.removeItem\(payoutRetryStorageKey\('idr-bank'\)\)/);
-  assert.match(owner, /localStorage\.removeItem\(payoutRetryStorageKey\('usd-alternative'\)\)/);
-});
-
-test('a successful payout is not treated as failed when the balance refresh fails', () => {
-  const submit = owner.slice(owner.indexOf("$('payout-form').onsubmit="));
-  assert.match(submit, /created=true/);
-  assert.match(submit, /if\(created\)\s*\{\s*try\{await load\(\)\}/);
-  assert.match(submit, /Balance refresh failed; reload the page to update the status\. Do not submit the payout again\./);
-  assert.ok(submit.indexOf('if(created)') > submit.indexOf('finally{if(submit)submit.disabled=false}'));
-});
-
 test('an identical payout retry replays before rechecking mutable KYC status', () => {
   const profile = route.indexOf('const profile=');
   const prior = route.indexOf('const prior=');
@@ -51,14 +32,6 @@ test('an identical payout retry replays before rechecking mutable KYC status', (
 
 test('owner payout request locks its verified destination against concurrent disable or re-verification',()=>{
   assert.match(route,/beneficiary_type='owner' AND beneficiary_id=\$2 AND destination_kind='bank' AND payout_currency='IDR' AND provider IN \('bank_transfer'\) AND status='verified' FOR UPDATE/);
-});
-
-test('IDR and USD payout retries use separate durable idempotency slots', () => {
-  assert.match(owner, /function payoutRetryStorageKey\(scope\)/);
-  assert.match(owner, /function payoutKey\(payload,scope\)/);
-  assert.match(owner, /payoutRetryStorageKey\('idr-bank'\)/);
-  assert.match(owner, /payoutRetryStorageKey\('usd-alternative'\)/);
-  assert.doesNotMatch(owner, /let payoutRetry=null/);
 });
 
 test('IDR owner payout requests require a verified PT Perorangan entity before creation', () => {

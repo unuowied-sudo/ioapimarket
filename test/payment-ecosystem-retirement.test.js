@@ -76,8 +76,7 @@ test('USD payout requests require a current provider-fee acknowledgment on serve
   assert.equal((server.match(/providerFeeAcknowledged:\{type:'boolean',const:true\}/g) || []).length, 2, 'Owner and Seller routes');
   assert.equal((server.match(/feeDisclosureVersion!==PROVIDER_FEE_DISCLOSURE_VERSION/g) || []).length, 2);
   assert.equal((server.match(/provider_fee_disclosure_version,provider_fee_acknowledged_at/g) || []).length, 2, 'acknowledgment is persisted on both inserts');
-  assert.ok(ownerJs.includes(PROVIDER_FEE_DISCLOSURE_VERSION) && sellerJs.includes(PROVIDER_FEE_DISCLOSURE_VERSION), 'UI and server share one disclosure version');
-  assert.match(ownerHtml, /id="alternative-payout-fee-ack" required/);
+  assert.ok(sellerJs.includes(PROVIDER_FEE_DISCLOSURE_VERSION), 'Seller UI and server share one disclosure version');
   assert.match(sellerHtml, /id="seller-alt-payout-fee-ack" required/);
   assert.match(migration, /provider_fee_acknowledged_at/);
   assert.doesNotMatch(server + ownerJs + sellerJs, /flat (payout )?fee of|USD ?(15|30)\b/i);

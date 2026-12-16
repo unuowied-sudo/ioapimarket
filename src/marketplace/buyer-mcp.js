@@ -1,4 +1,5 @@
-import { createPinnedFetch, validateRemoteEndpoint } from '../mcp/policy.js';
+import { createPinnedFetch, validateRemoteEndpoint, sellerHostPolicy } from '../mcp/policy.js';
+import { decryptMcpCredential } from '../mcp/credentials.js';
 
 const HTTP_METHODS = new Set(['get','post','put','patch','delete']);
 const safeName = value => String(value).replace(/[^a-zA-Z0-9_.-]/g,'_').slice(0,96);
@@ -22,6 +23,8 @@ export function openApiTools(listing) {
       for (const parameter of parameters) {
         if (!parameter || !['path','query','header'].includes(parameter.in) || typeof parameter.name !== 'string') continue;
         if (parameter.in === 'header' && isUnsafeOutboundHeader(parameter.name)) continue;
+        // The Seller's own key is injected by the gateway; Buyers never see or override it.
+        if (['header','query'].includes(parameter.in) && listing.upstream_auth_name && parameter.name.toLowerCase() === String(listing.upstream_auth_name).toLowerCase()) continue;
         properties[parameter.name] = parameter.schema || { type:'string' };
         if (parameter.required || parameter.in === 'path') required.push(parameter.name);
       }
@@ -131,6 +134,81 @@ export function validateBuyerToolArgs(tool,args={}) {
  return validateOpenApiToolArgs(tool,args);
 }
 
+/** An error raised before any byte was sent upstream: the call cannot have had a side effect. */
+export function preflightError(message) {
+  const error = new Error(message);
+  error.code = 'UPSTREAM_NOT_SENT';
+  return error;
+}
+
+// Connection-level failures where the request never reached the upstream application.
+const NOT_SENT_NETWORK_CODES = new Set(['UPSTREAM_NOT_SENT', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT',
+  'MCP_HOST_MISMATCH', 'MCP_DNS_FAMILY_UNAVAILABLE', 'CERT_HAS_EXPIRED', 'ERR_TLS_CERT_ALTNAME_INVALID', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY']);
+
+/**
+ * Decide whether a paid Buyer call can be refunded automatically.
+ * - 'success': upstream answered 2xx/3xx.
+ * - 'failure': provably no side effect (never sent, rejected with 4xx, or a read-only
+ *   GET/HEAD that failed) -> the charge is refunded and the quota restored automatically.
+ * - 'unknown': the upstream may have committed a change (timeouts, 5xx on writes,
+ *   remote MCP tool errors) -> held for the owner to reconcile.
+ */
+export function classifyUpstreamOutcome({ result = null, error = null, method = null, remote = false } = {}) {
+  if (error) {
+    const code = String(error?.cause?.code || error?.code || '');
+    return NOT_SENT_NETWORK_CODES.has(code) ? 'failure' : 'unknown';
+  }
+  if (!result?.isError) return 'success';
+  if (remote) return 'unknown';
+  const status = Number(result?._meta?.ioapimarket?.status || 0);
+  if (status >= 400 && status < 500 && status !== 408) return 'failure';
+  if (status >= 500 && SAFE_METHODS.has(String(method || '').toUpperCase())) return 'failure';
+  return 'unknown';
+}
+
+export const UPSTREAM_AUTH_TYPES = ['none', 'bearer', 'header', 'query'];
+export const UPSTREAM_AUTH_NAME_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/;
+
+/** True when calls carry a Seller credential, so responses must never be shared through the cache. */
+export function hasUpstreamCredential(listing) {
+  const type = listing?.upstream_auth_type || (listing?.upstream_auth_ref ? 'env_ref' : 'none');
+  return type !== 'none';
+}
+
+/** Validates a Seller-chosen auth style; returns an error message or null. */
+export function validateUpstreamAuthInput({ type = 'none', name = null, secret = null } = {}) {
+  if (!UPSTREAM_AUTH_TYPES.includes(type)) return 'Unsupported upstream authentication type';
+  if (type === 'none') return secret ? 'Do not send a credential when the API needs no authentication' : null;
+  if (typeof secret !== 'string' || secret.length < 1 || secret.length > 4096 || /[\r\n]/.test(secret)) return 'Enter the API key or token for this API (single line, up to 4096 characters)';
+  if (type === 'header' || type === 'query') {
+    if (typeof name !== 'string' || !UPSTREAM_AUTH_NAME_PATTERN.test(name)) return 'Enter the header or query parameter name the API expects (letters, numbers, dot, dash, underscore)';
+    if (type === 'header' && !/^authorization$/i.test(name) && isUnsafeOutboundHeader(name)) return 'That header name cannot carry an API key';
+  } else if (name) return 'A parameter name is only used with header or query authentication';
+  return null;
+}
+
+/** Adds the Seller's own upstream credential to an outbound request. Never logged or cached. */
+export function applyUpstreamCredential(listing, headers, url, { decrypt = decryptMcpCredential, env = process.env } = {}) {
+  const type = listing.upstream_auth_type || (listing.upstream_auth_ref ? 'env_ref' : 'none');
+  if (type === 'none') return;
+  let secret;
+  if (type === 'env_ref') {
+    // Legacy listings created before Sellers could enter their own key.
+    secret = env[listing.upstream_auth_ref];
+    if (!secret) throw preflightError('Seller upstream credential is not configured');
+    headers.set('Authorization', 'Bearer ' + secret);
+    return;
+  }
+  try {
+    secret = decrypt({ ciphertext: listing.upstream_credential_ciphertext, nonce: listing.upstream_credential_nonce, tag: listing.upstream_credential_tag, version: Number(listing.upstream_credential_version) });
+  } catch { throw preflightError('Seller upstream credential cannot be decrypted'); }
+  if (type === 'bearer') headers.set('Authorization', 'Bearer ' + secret);
+  else if (type === 'header') headers.set(listing.upstream_auth_name, secret);
+  else if (type === 'query') url.searchParams.set(listing.upstream_auth_name, secret);
+  else throw preflightError('Unsupported upstream authentication type');
+}
+
 const RETRY_STATUSES = new Set([502, 503, 504]);
 const RETRY_NETWORK_CODES = new Set(['ECONNRESET', 'ECONNREFUSED', 'EPIPE', 'EAI_AGAIN', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT']);
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -162,7 +240,7 @@ export function effectiveAttempts(policy, tool, args = {}) {
 export function cacheTtlSeconds(policy, tool, listing) {
   if (tool.method !== 'GET' || !policy?.cache?.eligible) return 0;
   // Authenticated operations and listings carrying a platform-held upstream credential are never cached.
-  if (listing.upstream_auth_ref) return 0;
+  if (hasUpstreamCredential(listing)) return 0;
   const ttl = Number(policy.cache.ttlSeconds ?? policy.cache.defaultTtlSeconds);
   return Number.isFinite(ttl) && ttl > 0 ? Math.min(Math.floor(ttl), CACHE_MAX_TTL_SECONDS) : 0;
 }
@@ -184,18 +262,18 @@ async function readBounded(response, maxBytes) {
 
 export async function callOpenApiTool(listing, tool, args = {}, options = {}) {
   const { createFetch = createPinnedFetch, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), now = Date.now, cache = defaultCache, observe = () => {} } = options;
-  const endpoint = validateRemoteEndpoint(listing.base_url, process.env.MARKETPLACE_UPSTREAM_ALLOWED_HOSTS || '');
-  if (!endpoint.ok) throw new Error(endpoint.error);
+  const endpoint = validateRemoteEndpoint(listing.base_url, sellerHostPolicy(process.env.MARKETPLACE_UPSTREAM_ALLOWED_HOSTS));
+  if (!endpoint.ok) throw preflightError(endpoint.error);
   const safeBase = endpoint.url;
   const path = tool.path.replace(/\{([^}]+)\}/g, (_, key) => {
     const value = args[key];
-    if (value === undefined || value === null) throw new Error('Missing path parameter: ' + key);
+    if (value === undefined || value === null) throw preflightError('Missing path parameter: ' + key);
     return encodeURIComponent(String(value));
   });
   const basePath = safeBase.pathname.replace(/\/$/,'');
   const target = new URL(path.replace(/^\//,''), safeBase.origin + basePath + '/');
   if (target.origin !== safeBase.origin || !(target.pathname === basePath || target.pathname.startsWith(basePath + '/'))) {
-    throw new Error('OpenAPI operation escaped the registered upstream base path');
+    throw preflightError('OpenAPI operation escaped the registered upstream base path');
   }
   const headers = new Headers({ Accept:'application/json' });
   const url = new URL(target);
@@ -204,14 +282,10 @@ export async function callOpenApiTool(listing, tool, args = {}, options = {}) {
     if (!Object.hasOwn(args, parameter.name)) continue;
     const value = args[parameter.name];
     if (parameter.in === 'query') url.searchParams.set(parameter.name,String(value));
-    if (parameter.in === 'header') { if (isUnsafeOutboundHeader(parameter.name)) throw new Error('OpenAPI operation requested a restricted outbound header'); headers.set(parameter.name,String(value)); }
+    if (parameter.in === 'header') { if (isUnsafeOutboundHeader(parameter.name)) throw preflightError('OpenAPI operation requested a restricted outbound header'); headers.set(parameter.name,String(value)); }
   }
   if (Object.hasOwn(args,'body')) { headers.set('Content-Type','application/json'); body=JSON.stringify(args.body); }
-  if (listing.upstream_auth_ref) {
-    const secret = process.env[listing.upstream_auth_ref];
-    if (!secret) throw new Error('Seller upstream credential is not configured');
-    headers.set('Authorization','Bearer ' + secret);
-  }
+  applyUpstreamCredential(listing, headers, url);
 
   const policy = operationPolicy(listing, tool);
   const started = now();
@@ -226,7 +300,9 @@ export async function callOpenApiTool(listing, tool, args = {}, options = {}) {
     if (hit) cache.delete(cacheKey);
   }
 
-  const pinned = await createFetch(listing.base_url, process.env.MARKETPLACE_UPSTREAM_ALLOWED_HOSTS || '');
+  let pinned;
+  try { pinned = await createFetch(listing.base_url, sellerHostPolicy(process.env.MARKETPLACE_UPSTREAM_ALLOWED_HOSTS)); }
+  catch (error) { throw preflightError(error?.message || 'Upstream endpoint could not be resolved'); }
   try {
     let attempt = 0, response, lastError;
     while (attempt < maxAttempts) {

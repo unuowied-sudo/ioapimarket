@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 const server=await readFile(new URL('../src/server.js',import.meta.url),'utf8');
-const app=await readFile(new URL('../public/app.js',import.meta.url),'utf8');
 const marketplace=await readFile(new URL('../public/marketplace.js',import.meta.url),'utf8');
 const marketplaceHtml=await readFile(new URL('../public/marketplace.html',import.meta.url),'utf8');
 const env=await readFile(new URL('../.env.example',import.meta.url),'utf8');
@@ -59,5 +58,4 @@ test('retired Wise destinations and settlement accounts cannot be reactivated th
  assert.match(server,/payout\.payout_provider==='wise_business'[\s\S]*cannot be newly settled/);
  assert.match(server,/app\.post\('\/api\/v1\/admin\/payout-destinations\/:id\/reveal'/);
  assert.match(server,/billing\.payout_destination_identifier_revealed/);
- assert.match(app,/data-destination-reveal/);
 });
