@@ -42,9 +42,12 @@ function isPrivateIPv6(ip) {
   if (value === null) return true;
   // Only global-unicast space (2000::/3) is accepted for remote MCP hosts.
   if ((value >> 125n) !== 1n) return true;
-  // Exclude documentation, benchmarking, transition and translation ranges.
-  if ((value >> 112n) === 0x2001n) return true; // 2001::/16 special-purpose and transition allocations
+  // Exclude non-global special-purpose, documentation, transition and translation ranges.
+  const first32 = value >> 96n;
+  if (first32 >= 0x20010000n && first32 <= 0x200101ffn) return true; // 2001:0000::/23 IETF special-purpose allocations
+  if (first32 === 0x20010db8n) return true; // 2001:db8::/32 documentation
   if ((value >> 112n) === 0x2002n) return true; // 2002::/16 (6to4)
+  if ((value >> 108n) === 0x3fff0n) return true; // 3fff::/20 documentation
   if ((value >> 32n) === 0x64ff9b000000000000000000n) return true; // 64:ff9b::/96
   if ((value >> 80n) === 0x64ff9b0001n) return true; // 64:ff9b:1::/48
   return false;
