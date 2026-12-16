@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeApisGuruDirectory } from '../src/marketplace/api-catalog-import.js';
+import { normalizeApisGuruDirectory, normalizeOpenApiCatalogIndex } from '../src/marketplace/api-catalog-import.js';
 import { readFile } from 'node:fs/promises';
 const server=await readFile(new URL('../src/server.js',import.meta.url),'utf8');
 const migration=await readFile(new URL('../sql/migrations/060_unified_api_catalog.sql',import.meta.url),'utf8');
@@ -37,6 +37,15 @@ test('prefers preferred API versions and excludes non-HTTPS specification URLs',
  input['example.com']['example.com:petstore'].versions['2.0.0']={swaggerUrl:'http://internal.example/openapi.json',info:{title:'Bad URL'}};
  assert.equal(normalizeApisGuruDirectory(input).length,1);
  assert.equal(normalizeApisGuruDirectory(input)[0].apiVersion,'1.0.0');
+});
+
+test('normalizes OpenAPI Catalog full-index entries and categories',()=>{
+ const entries=normalizeOpenApiCatalogIndex('# Catalog\\n## Cloud & Infrastructure (2)\\n- [Kubernetes](https://openapicatalog.com/apis/kubernetes) (kubernetes): Cluster API\\n');
+ assert.equal(entries.length,1);
+ assert.equal(entries[0].name,'Kubernetes');
+ assert.equal(entries[0].providerName,'kubernetes');
+ assert.equal(entries[0].category,'Cloud & Infrastructure');
+ assert.equal(entries[0].specUrl,'https://openapicatalog.com/apis/kubernetes/openapi.json');
 });
 
 test('rejects malformed directory payloads',()=>{
