@@ -928,7 +928,7 @@ app.get('/api/v1/storefront/categories', async (req, reply) => {
  const {rows}=await pool.query(`SELECT category,sum(listing_count)::int AS listing_count FROM (
   SELECT category,count(*)::int AS listing_count FROM api_listings WHERE status='approved' GROUP BY category
   UNION ALL
-  SELECT category,count(*)::int AS listing_count FROM marketplace_api_catalog_entries WHERE status NOT IN ('rejected','suspended') AND linked_listing_id IS NULL GROUP BY category
+  SELECT e.category,count(*)::int AS listing_count FROM marketplace_api_catalog_entries e WHERE e.status NOT IN ('rejected','suspended') AND NOT EXISTS (SELECT 1 FROM api_listings l WHERE l.id=e.linked_listing_id AND l.status='approved') GROUP BY e.category
  ) categories GROUP BY category ORDER BY lower(category)`);
  return {items:rows};
 });
