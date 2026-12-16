@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createPinnedFetch } from '../mcp/policy.js';
+import { modernizeOpenApi } from './api-modernizer.js';
 
 const CATALOG_URLS = Object.freeze({
   apis_guru: 'https://api.apis.guru/v2/list.json',
@@ -149,20 +150,27 @@ export async function importApisGuruCatalog(pool, actorId) {
   } finally { client.release(); }
 }
 
-export async function fetchCatalogOpenApiSpec(specUrl) {
+const SPEC_CONTENT_TYPES = /^(application\/(json|[a-z0-9.+-]+\+json|octet-stream)|text\/plain)$/i;
+export const SPEC_MAX_BYTES = 2 * 1024 * 1024;
+export async function fetchCatalogOpenApiSpec(specUrl, { createFetch = createPinnedFetch, timeoutMs = 20000 } = {}) {
   const parsed = safeHttpsUrl(specUrl);
   if (!parsed) throw new Error('Catalog specification URL must use HTTPS');
+  if (new URL(parsed).port) throw new Error('Catalog specification URL must use the default HTTPS port');
   if (new URL(parsed).search) throw new Error('Catalog specification URL cannot contain query parameters or embedded access tokens');
   const hostname = new URL(parsed).hostname.toLowerCase();
   const allowedHosts = [...new Set(['api.apis.guru','raw.githubusercontent.com','openapicatalog.com',...(process.env.MARKETPLACE_CATALOG_ALLOWED_HOSTS||'').split(',').map(host=>host.trim().toLowerCase()).filter(Boolean)])];
   if (!allowedHosts.includes(hostname)) throw new Error('This specification host is not enabled for automatic import');
-  const pinned = await createPinnedFetch(parsed, allowedHosts.join(','));
+  const pinned = await createFetch(parsed, allowedHosts.join(','));
   try {
     const response = await pinned.fetch(parsed, {
       headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(20000)
+      signal: AbortSignal.timeout(timeoutMs)
     });
+    if (response.status >= 300 && response.status < 400) throw new Error('API specification source attempted a redirect; redirects are not followed');
     if (!response.ok) throw new Error('API specification source returned HTTP ' + response.status);
+    const contentType = String(response.headers.get('content-type') || '').split(';')[0].trim();
+    if (!SPEC_CONTENT_TYPES.test(contentType)) throw new Error('API specification source returned an unsupported content type');
+    if (response.headers.get('content-encoding') && !/^(identity|gzip|br|deflate)$/i.test(response.headers.get('content-encoding'))) throw new Error('API specification uses an unsupported content encoding');
     const declared = Number(response.headers.get('content-length') || 0);
     if (declared > 2 * 1024 * 1024) throw new Error('API specification exceeds the 2 MB import limit');
     const reader = response.body?.getReader();
@@ -291,10 +299,26 @@ export async function importOpenApiCatalog(pool, actorId) {
   finally { client.release(); }
 }
 
-export async function importOpenApiSpecUrl(pool, actorId, { specUrl, providerName = '', category = 'General' }) {
+export function modernizationPreview(modern) {
+  return {
+    transformVersion: modern.transformVersion, sourceFormat: modern.sourceFormat,
+    sourceSha256: modern.sourceSha256, transformedSha256: modern.transformedSha256,
+    scores: modern.scores, metrics: modern.metrics,
+    changes: modern.changes.map(({ code, count }) => ({ code, count })),
+    reviewRequired: modern.reviewRequired, reviewItems: modern.reviewItems.slice(0, 50),
+    limitations: modern.limitations.slice(0, 20)
+  };
+}
+
+export async function importOpenApiSpecUrl(pool, actorId, { specUrl, providerName = '', category = 'General' }, { fetchSpec = fetchCatalogOpenApiSpec } = {}) {
   const parsed = safeHttpsUrl(specUrl);
   if (!parsed) throw new Error('API specification URL must use HTTPS');
-  const document = await fetchCatalogOpenApiSpec(parsed);
+  const document = await fetchSpec(parsed);
+  const license0 = document.info?.license || {};
+  // Every direct import is audited and modernized before it becomes a catalog entry; a spec
+  // that cannot be safely normalized is rejected rather than stored as a raw copy.
+  const modern = modernizeOpenApi(document, { sourceName: 'manual_openapi', sourceUrl: new URL(parsed).origin, specUrl: parsed, licenseName: text(license0.name,160), licenseUrl: safeHttpsUrl(license0.url), category: slugCategory(category), name: text(document.info?.title,200) });
+  const preview = modernizationPreview(modern);
   const info = document.info || {};
   const host = new URL(parsed).hostname;
   const provider = text(providerName,160) || host;
@@ -311,12 +335,12 @@ export async function importOpenApiSpecUrl(pool, actorId, { specUrl, providerNam
     )).rows[0];
     const result = await client.query(
       "INSERT INTO marketplace_api_catalog_entries(source_id,source_item_key,provider_name,name,description,category,api_version,spec_format,spec_url,documentation_url,source_url,license_name,license_url,raw_metadata) VALUES($1,$2,$3,$4,$5,$6,$7,'openapi',$8,$9,$10,$11,$12,$13::jsonb) ON CONFLICT(source_id,source_item_key) DO UPDATE SET provider_name=EXCLUDED.provider_name,name=EXCLUDED.name,description=EXCLUDED.description,category=EXCLUDED.category,api_version=EXCLUDED.api_version,spec_url=EXCLUDED.spec_url,documentation_url=EXCLUDED.documentation_url,source_url=EXCLUDED.source_url,license_name=EXCLUDED.license_name,license_url=EXCLUDED.license_url,raw_metadata=EXCLUDED.raw_metadata,last_seen_at=now(),updated_at=now() WHERE marketplace_api_catalog_entries.status NOT IN ('claimed','imported','rejected','suspended') RETURNING id,status",
-      [source.id,itemKey,provider,name,description,slugCategory(category),text(info.version,100),parsed,safeHttpsUrl(info.externalDocs?.url),new URL(parsed).origin,text(license.name,160),safeHttpsUrl(license.url),JSON.stringify({source:'manual_openapi',specUrl:parsed,servers:document.servers||[],pathCount:Object.keys(document.paths||{}).length})]
+      [source.id,itemKey,provider,name,description,slugCategory(category),text(info.version,100),parsed,safeHttpsUrl(info.externalDocs?.url),new URL(parsed).origin,text(license.name,160),safeHttpsUrl(license.url),JSON.stringify({source:'manual_openapi',specUrl:parsed,servers:document.servers||[],pathCount:Object.keys(document.paths||{}).length,modernizationPreview:preview})]
     );
     await client.query("UPDATE marketplace_api_catalog_sources SET last_imported_at=now(),last_import_count=last_import_count+1,last_error_code=NULL,updated_at=now() WHERE id=$1",[source.id]);
-    await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'marketplace.api_catalog_imported','api_catalog_source',$2,$3::jsonb)",[actorId,source.id,JSON.stringify({source:'manual_openapi',specUrl:parsed,listingId:result.rows[0]?.id||null})]);
+    await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'marketplace.api_catalog_imported','api_catalog_source',$2,$3::jsonb)",[actorId,source.id,JSON.stringify({source:'manual_openapi',specUrl:parsed,listingId:result.rows[0]?.id||null,transformVersion:preview.transformVersion,scores:preview.scores,reviewRequired:preview.reviewRequired})]);
     await client.query('COMMIT');
-    return {source:'manual_openapi',name,providerName:provider,status:result.rows[0]?.status||'already_claimed',catalogEntryId:result.rows[0]?.id||null};
+    return {source:'manual_openapi',name,providerName:provider,status:result.rows[0]?.status||'already_claimed',catalogEntryId:result.rows[0]?.id||null,modernization:preview};
   } catch(error) { await client.query('ROLLBACK'); throw error; }
   finally { client.release(); }
 }

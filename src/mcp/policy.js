@@ -96,7 +96,7 @@ export async function assertPublicEndpoint(value, allowlist = '') {
  * unchanged, so Undici still performs normal TLS certificate/SNI validation.
  * Redirects are rejected; callers must explicitly register the final URL.
  */
-export async function createPinnedFetch(value, allowlist = '') {
+export async function createPinnedFetch(value, allowlist = '', { resolver = lookup, fetchImpl = undiciFetch } = {}) {
   const endpoint = validateRemoteEndpoint(value, allowlist);
   if (!endpoint.ok) throw new Error(endpoint.error);
   const host = endpoint.url.hostname.replace(/^\[|\]$/g, '');
@@ -105,7 +105,7 @@ export async function createPinnedFetch(value, allowlist = '') {
     records = [{ address: host, family: isIP(host) }];
     if (isNonPublicIP(host)) throw new Error('Private or reserved IP addresses are not permitted');
   } else {
-    records = await lookup(host, { all: true, verbatim: true });
+    records = await resolver(host, { all: true, verbatim: true });
     if (!records.length || records.some(record => isNonPublicIP(record.address))) {
       throw new Error('Endpoint resolves to a private or reserved network address');
     }
@@ -143,7 +143,7 @@ export async function createPinnedFetch(value, allowlist = '') {
       if (requestUrl.origin !== endpoint.url.origin || requestUrl.hostname.toLowerCase() !== endpoint.url.hostname.toLowerCase()) {
         throw new Error('Outbound request escaped the pinned endpoint origin');
       }
-      return undiciFetch(input, { ...init, redirect: 'error', dispatcher });
+      return fetchImpl(input, { ...init, redirect: 'error', dispatcher });
     },
     async close() {
       await dispatcher.close();

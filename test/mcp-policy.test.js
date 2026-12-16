@@ -39,7 +39,8 @@ test('MCP and OpenAPI outbound clients both use the pinned fetch implementation'
   const buyer=await fs.readFile(new URL('../src/marketplace/buyer-mcp.js',import.meta.url),'utf8');
   assert.match(runtime,/createPinnedFetch\(item\.endpoint/);
   assert.match(runtime,/fetch:\s*pinned\.fetch/);
-  assert.match(buyer,/createPinnedFetch\(listing\.base_url/);
+  assert.match(buyer,/createFetch = createPinnedFetch/);
+  assert.match(buyer,/createFetch\(listing\.base_url/);
   assert.match(buyer,/pinned\.fetch\(url/);
   assert.match(buyer,/await pinned\.close\(\)/);
 });

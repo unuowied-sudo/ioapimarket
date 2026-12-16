@@ -26,7 +26,7 @@ import { calculatePerformance, validateMetricInput } from './analytics/performan
 import { verifyBridgeSignature, validateTelegramBridgeEvent, payloadHash } from './integrations/telegram-bridge.js';
 import { validateClaimRequest, validatePublishResult, deriveClaimToken } from './integrations/telegram-dispatch.js';
 import { openApiTools, callOpenApiTool, validateBuyerToolArgs } from './marketplace/buyer-mcp.js';
-import { modernizeOpenApi } from './marketplace/api-modernizer.js';
+import { modernizeOpenApi, diffSpecs } from './marketplace/api-modernizer.js';
 import { importApisGuruCatalog, importOpenApiCatalog, importOpenApiSpecUrl, fetchCatalogOpenApiSpec } from './marketplace/api-catalog-import.js';
 import { encryptBankAccount, decryptBankAccount, bankAccountFingerprint, encryptPayoutIdentifier, decryptPayoutIdentifier, payoutIdentifierFingerprint, ensureBillingAccount, postBalancedTransaction, getBillingBalance, buildUsageLedgerPostings, buildOwnerRevenueAllocationPostings, calculatePayoutRequestAvailability, lockBillingAccounts, providerClearingOwnerRef } from './marketplace/billing.js';
 import { createPayPalOrder, capturePayPalOrder, verifyBep20Payment, verifySolanaPayment, verifyTrc20Payment, amountMinorToTokenUnits, tronAddressHex, uniqueStablecoinAmount } from './marketplace/alternative-payments.js';
@@ -564,7 +564,7 @@ app.post('/mcp/v1',async(req,reply)=>{
   } catch(error){await reservation.query('ROLLBACK');throw error;} finally {reservation.release();}
   const started=Date.now();let outcome='success',result,unknownReason='';
   try {
-   result=tool.remoteConnectionId?await runtime.callTool(tool.remoteConnectionId,tool.remoteToolName,args,{timeoutMs:tool.listing?.timeout_ms}):await callOpenApiTool(tool.listing,tool,args);
+   result=tool.remoteConnectionId?await runtime.callTool(tool.remoteConnectionId,tool.remoteToolName,args,{timeoutMs:tool.listing?.timeout_ms}):await callOpenApiTool(tool.listing,tool,args,{observe:event=>app.log.info(event,'OpenAPI upstream call')});
    // A remote tool's isError response does not prove that no side effect occurred.
    // Keep the charge unresolved until an operator reconciles the upstream outcome.
    if(result?.isError){
@@ -630,7 +630,7 @@ app.get('/api/v1/admin/api-library',async(req,reply)=>{
  const q=String(req.query.q||'').trim().slice(0,120),status=String(req.query.status||'').trim();
  const limit=Math.min(Math.max(Number.parseInt(req.query.limit||'100',10)||100,1),200),offset=Math.max(Number.parseInt(req.query.offset||'0',10)||0,0);
  const [items,summary,sources]=await Promise.all([
-  pool.query("SELECT e.id,e.provider_name,e.name,e.description,e.category,e.api_version,e.spec_format,e.spec_url,e.documentation_url,e.source_url,e.logo_url,e.license_name,e.license_url,e.status,e.linked_listing_id,e.first_seen_at,e.last_seen_at,s.display_name AS source_name FROM marketplace_api_catalog_entries e JOIN marketplace_api_catalog_sources s ON s.id=e.source_id WHERE ($1='' OR e.name ILIKE '%'||$1||'%' OR e.provider_name ILIKE '%'||$1||'%' OR e.description ILIKE '%'||$1||'%') AND ($2='' OR e.status=$2) ORDER BY e.last_seen_at DESC,e.name LIMIT $3 OFFSET $4",[q,status,limit,offset]),
+  pool.query("SELECT e.id,e.provider_name,e.name,e.description,e.category,e.api_version,e.spec_format,e.spec_url,e.documentation_url,e.source_url,e.logo_url,e.license_name,e.license_url,e.status,e.linked_listing_id,e.first_seen_at,e.last_seen_at,e.raw_metadata->'modernizationPreview' AS modernization_preview,s.display_name AS source_name FROM marketplace_api_catalog_entries e JOIN marketplace_api_catalog_sources s ON s.id=e.source_id WHERE ($1='' OR e.name ILIKE '%'||$1||'%' OR e.provider_name ILIKE '%'||$1||'%' OR e.description ILIKE '%'||$1||'%') AND ($2='' OR e.status=$2) ORDER BY e.last_seen_at DESC,e.name LIMIT $3 OFFSET $4",[q,status,limit,offset]),
   pool.query("SELECT status,count(*)::int AS count FROM marketplace_api_catalog_entries GROUP BY status ORDER BY status"),
   pool.query("SELECT source_key,display_name,last_imported_at,last_import_count,last_error_code FROM marketplace_api_catalog_sources ORDER BY display_name")
  ]);
@@ -804,6 +804,16 @@ app.get('/api/v1/admin/api-modernizations',async(req,reply)=>{
  const limit=Math.min(Math.max(Number(req.query.limit)||50,1),100),offset=Math.max(Number(req.query.offset)||0,0);
  const {rows}=await pool.query("SELECT m.id,m.listing_id,l.name AS listing_name,m.transform_version,m.source_format,m.source_sha256,m.transformed_sha256,m.changes,m.review_items,m.limitations,m.metrics,m.provenance,m.quality_score,m.security_score,m.efficiency_score,m.review_status,m.created_at FROM marketplace_api_modernizations m JOIN api_listings l ON l.id=m.listing_id WHERE m.review_status=$1 ORDER BY m.created_at ASC LIMIT $2 OFFSET $3",[status,limit,offset]);
  return {items:rows,limit,offset};
+});
+app.get('/api/v1/admin/api-modernizations/:id',async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin access required'});
+ if(!/^[0-9a-f-]{36}$/i.test(req.params.id))return reply.code(400).send({error:'Invalid modernization id'});
+ const m=(await pool.query("SELECT m.id,m.listing_id,l.name AS listing_name,l.status AS listing_status,m.transform_version,m.source_format,m.source_sha256,m.transformed_sha256,m.source_spec,m.transformed_spec,m.changes,m.review_items,m.limitations,m.metrics,m.provenance,m.sdk_metadata,m.quality_score,m.security_score,m.efficiency_score,m.review_required,m.review_status,m.review_note,m.reviewed_at,m.created_at FROM marketplace_api_modernizations m JOIN api_listings l ON l.id=m.listing_id WHERE m.id=$1",[req.params.id])).rows[0];
+ if(!m)return reply.code(404).send({error:'Modernization not found'});
+ const {source_spec,transformed_spec,...rest}=m;
+ const audit=(await pool.query("SELECT action,actor_id,created_at,metadata FROM audit_events WHERE resource_type='api_listing' AND resource_id=$1 AND action LIKE 'marketplace.api_%' ORDER BY created_at ASC LIMIT 50",[m.listing_id])).rows;
+ return {...rest,diff:diffSpecs(source_spec,transformed_spec),audit};
 });
 app.post('/api/v1/admin/api-modernizations/:id/review',{schema:{body:{type:'object',additionalProperties:false,required:['decision','note'],properties:{decision:{type:'string',enum:['approved','rejected']},note:{type:'string',minLength:10,maxLength:2000}}}}},async(req,reply)=>{
  if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin review required'});

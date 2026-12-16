@@ -499,3 +499,33 @@ export function validateOperationInput(transformed, operationId, input = {}) {
   }
   return { ok: false, errors: ['Unknown operation ' + operationId] };
 }
+
+// ---- Structural source/transformed diff for Admin review --------------------------------------
+// Returns a bounded list of JSON-pointer level differences. Values are summarised, never echoed in
+// full, so a large or secret-bearing source document cannot be amplified into the review response.
+export function diffSpecs(source, transformed, { maxEntries = 400 } = {}) {
+  const entries = [];
+  let total = 0;
+  const brief = value => {
+    if (value === undefined) return undefined;
+    const text = typeof value === 'string' ? value : JSON.stringify(value);
+    return text.length > 120 ? text.slice(0, 117) + '...' : text;
+  };
+  const push = (kind, pointer, before, after) => { total++; if (entries.length < maxEntries) entries.push({ kind, path: pointer, before: brief(before), after: brief(after) }); };
+  const walk = (a, b, pointer, depth) => {
+    if (JSON.stringify(a) === JSON.stringify(b)) return;
+    const bothObjects = isObject(a) && isObject(b), bothArrays = Array.isArray(a) && Array.isArray(b);
+    if (depth > 8 || (!bothObjects && !bothArrays)) { push('changed', pointer || '/', a, b); return; }
+    const keys = bothObjects ? new Set([...Object.keys(a), ...Object.keys(b)]) : new Set(Array.from({ length: Math.max(a.length, b.length) }, (_, i) => String(i)));
+    for (const key of keys) {
+      const child = pointer + '/' + String(key).replace(/~/g, '~0').replace(/\//g, '~1');
+      const left = a[key], right = b[key];
+      if (left === undefined) push('added', child, undefined, right);
+      else if (right === undefined) push('removed', child, left, undefined);
+      else walk(left, right, child, depth + 1);
+    }
+  };
+  walk(source, transformed, '', 0);
+  const summary = entries.reduce((acc, e) => { acc[e.kind] = (acc[e.kind] || 0) + 1; return acc; }, {});
+  return { total, truncated: total > entries.length, summary, entries };
+}
