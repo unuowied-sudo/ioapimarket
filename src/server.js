@@ -539,7 +539,7 @@ app.post('/mcp/v1',async(req,reply)=>{
     if(walletHold){await reservation.query('ROLLBACK');return {jsonrpc:'2.0',id,error:{code:-32007,message:'Wallet spending is temporarily locked pending payment-provider review'}};}
     const balance=BigInt(await getBillingBalance(reservation,{type:'buyer_wallet',ownerRef:key.customer_id,currency}));
     if(balance<charge){await reservation.query('ROLLBACK');return {jsonrpc:'2.0',id,error:{code:-32004,message:'Insufficient wallet balance for this paid call',requiredMinor:charge.toString(),currency}};}
-    const bps=Number.parseInt(process.env.MARKETPLACE_COMMISSION_BPS||'1500',10);
+    const bps=MARKETPLACE_COMMISSION_BPS;
     const split=calculateRevenueSplit(charge,bps);
     const postings=buildUsageLedgerPostings({walletId,sellerId,platformId,amountMinor:charge.toString(),platformFeeMinor:split.platformFeeMinor,developerEarningMinor:split.developerEarningMinor,direction:'charge'});
     await postBalancedTransaction(reservation,{idempotencyKey:'marketplace-call:'+usageId,source:'marketplace_call_usage',description:'Marketplace paid Skill call '+tool.listingSlug,metadata:{listingId:tool.listingId,customerId:key.customer_id,toolName:name,chargeModel:ent.charge_model},postings});
