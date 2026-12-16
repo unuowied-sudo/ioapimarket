@@ -314,3 +314,15 @@ test('seller interface includes safe PayPal/crypto challenge and USD payout flow
  assert.match(seller,/payout_identifier_masked/);
  assert.doesNotMatch(seller,/payout_identifier_ciphertext/);
 });
+
+test('seller can type a wallet address and hand off to the wallet app when no wallet is injected',async()=>{
+ const html=await readFile(new URL('../public/seller.html',import.meta.url),'utf8');
+ const wc=await readFile(new URL('../public/wallet-connect.js',import.meta.url),'utf8');
+ assert.match(html,/id="seller-alt-address"/);
+ assert.match(html,/id="seller-wallet-open-link"/);
+ assert.match(seller,/showOpenInWallet\(provider,typed\)/);
+ assert.match(seller,/not the address you entered/);
+ assert.match(wc,/metamask\.app\.link\/dapp\//);
+ assert.match(wc,/phantom\.app\/ul\/browse\//);
+ assert.match(wc,/tronlinkoutside:\/\/pull\.activity/);
+});

@@ -30,7 +30,7 @@ function renderSellerFinance(data){
  const destinations=Array.isArray(data.destinations)?data.destinations:[];
  const approved=p?.verification_status==='verified';
  const usdWallets=destinations.filter(x=>x.destination_kind!=='bank'&&x.status!=='disabled');
- $('seller-destinations').innerHTML=usdWallets.length?usdWallets.map(x=>{const label=x.provider.replace('usdt_','USDT ').replace('usdc_','USDC ').replace('_business','').toUpperCase()+' · '+(x.payout_identifier_masked||'protected');const walletOk=x.status==='verified';const walletPill='<span class="pill '+(walletOk?'good':'warn')+'">'+(walletOk?'Wallet verified':(x.destination_kind==='crypto'?'Not signed yet':'Under review'))+'</span>';const ownerPill='<span class="pill '+(approved?'good':'warn')+'">'+(approved?'Approved':'Waiting approval')+'</span>';return '<article class="item"><strong>'+esc(label)+'</strong><div class="row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap;margin-top:6px">'+walletPill+ownerPill+'</div>'+(x.destination_kind==='crypto'&&!walletOk?'<p class="muted small">Press Connect wallet again to sign and finish.</p>':'')+'</article>'}).join(''):'<p class="muted small">No payout wallet connected yet.</p>';
+ $('seller-destinations').innerHTML=usdWallets.length?usdWallets.map(x=>{const label=x.provider.replace('usdt_','USDT ').replace('usdc_','USDC ').replace('_business','').toUpperCase()+' · '+(x.payout_identifier_masked||'protected');const walletOk=x.status==='verified';const walletPill='<span class="pill '+(walletOk?'good':'warn')+'">'+(walletOk?'Wallet verified':(x.destination_kind==='crypto'?'Not signed yet':'Under review'))+'</span>';const ownerPill='<span class="pill '+(approved?'good':'warn')+'">'+(approved?'Approved':'Waiting approval')+'</span>';return '<article class="item"><strong>'+esc(label)+'</strong><div class="row" style="justify-content:flex-start;gap:8px;flex-wrap:wrap;margin-top:6px">'+walletPill+ownerPill+'</div>'+(x.destination_kind==='crypto'&&!walletOk?'<p class="muted small">Enter this full address above and press Connect wallet to sign. On a phone, use the Open in wallet app button.</p>':'')+'</article>'}).join(''):'<p class="muted small">No payout wallet connected yet.</p>';
  const altSelect=$('seller-alt-payout-destination'),altPrevious=altSelect.value,usdDestinations=destinations.filter(x=>x.status==='verified'&&x.payout_currency==='USD'&&['paypal','crypto'].includes(x.destination_kind));
  altSelect.innerHTML='<option value="">Select a verified USD destination</option>'+usdDestinations.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.provider)+' · '+esc(x.payout_identifier_masked||'protected')+'</option>').join('');
  if(usdDestinations.some(x=>x.id===altPrevious))altSelect.value=altPrevious;
@@ -106,7 +106,9 @@ document.querySelectorAll('[data-tab]').forEach(tab=>tab.addEventListener('click
 }));
 const params=new URLSearchParams(location.search);if(params.get('login')==='success'){history.replaceState({},'',location.pathname);notice('Google sign-in successful.');}restoreSeller();
 function toast(message,kind='success'){const t=$('toast');t.textContent=message;t.className='toast '+kind;clearTimeout(toast.timer);toast.timer=setTimeout(()=>t.classList.add('hidden'),kind==='error'?8000:5000);}
-function syncPayoutMethod(){const paypal=$('seller-alt-provider').value==='paypal_business';$('seller-alt-identifier-field').classList.toggle('hidden',!paypal);$('seller-alt-identifier').required=paypal;$('seller-connect-wallet').textContent=paypal?'Save PayPal':'Connect wallet';}
+function syncPayoutMethod(){const provider=$('seller-alt-provider').value,paypal=provider==='paypal_business';$('seller-alt-identifier-field').classList.toggle('hidden',!paypal);$('seller-alt-identifier').required=paypal;$('seller-alt-address-field').classList.toggle('hidden',paypal);const app=window.IOMWallet?.appName(provider);$('seller-alt-address').placeholder=app?'Paste your '+app+' wallet address':'Paste your wallet address';$('seller-connect-wallet').textContent=paypal?'Save PayPal':'Connect wallet';if($('seller-wallet-open').dataset.provider!==provider)$('seller-wallet-open').classList.add('hidden');}
+function showOpenInWallet(provider,address){const W=window.IOMWallet,app=W.appName(provider),url=new URL('/seller.html',location.origin);url.searchParams.set('wallet',provider);url.searchParams.set('address',address);const box=$('seller-wallet-open');box.dataset.provider=provider;$('seller-wallet-open-text').textContent='Address saved. To finish, open this page in the '+app+' app, sign in, then press Connect wallet there.';const link=$('seller-wallet-open-link');link.href=W.openInAppUrl(provider,url.toString());link.textContent='Open in '+app;box.classList.remove('hidden');}
+(function prefillFromLink(){const q=new URLSearchParams(location.search),provider=q.get('wallet'),address=q.get('address');if(!provider||!window.IOMWallet?.supports(provider))return;$('seller-alt-provider').value=provider;if(address&&window.IOMWallet.validAddress(provider,address))$('seller-alt-address').value=address;})();
 $('seller-alt-provider').addEventListener('change',syncPayoutMethod);syncPayoutMethod();
 async function registerOrResumeWallet(provider,address){
  try{return await api('/api/v1/publisher/payout-destinations/alternative',{method:'POST',body:JSON.stringify({provider,payoutIdentifier:address})});}
@@ -133,9 +135,23 @@ $('seller-alternative-destination-form').onsubmit=async e=>{
    toast('PayPal saved. It will be checked before the first PayPal payout.');
   }else{
    if(!W||!W.supports(provider))throw new Error('This payout method is not available yet.');
-   if(!W.available(provider))throw new Error('No '+W.walletName(provider)+' found. On a phone, open this page inside the wallet app\'s browser.');
+   const typed=$('seller-alt-address').value.trim();
+   if(typed&&!W.validAddress(provider,typed))throw new Error('That is not a valid '+W.appName(provider)+' address for this network.');
+   if(!W.available(provider)){
+    // Normal browser without the wallet: save the typed address, then hand off to the wallet app to sign.
+    if(!typed)throw new Error('Enter your wallet address first.');
+    button.textContent='Saving…';
+    const saved=await registerOrResumeWallet(provider,typed);
+    await load();
+    if(saved.status==='verified'){toast('Wallet already connected: '+typed.slice(0,6)+'\u2026'+typed.slice(-4));return;}
+    showOpenInWallet(provider,typed);
+    toast('Address saved. Open it in '+W.appName(provider)+' to sign and finish.','info');
+    return;
+   }
    button.textContent='Connecting wallet…';
    const address=await W.connect(provider);
+   const same=provider==='usdt_bep20'?typed.toLowerCase()===String(address).toLowerCase():typed===address;
+   if(typed&&!same)throw new Error('Your wallet is on '+address.slice(0,6)+'\u2026'+address.slice(-4)+', not the address you entered. Switch account in the wallet or clear the address field.');
    const destination=await registerOrResumeWallet(provider,address);
    if(destination.status!=='verified'){
     const challenge=await api('/api/v1/publisher/payout-destinations/'+encodeURIComponent(destination.id)+'/ownership-challenge',{method:'POST',body:'{}'});
@@ -144,6 +160,7 @@ $('seller-alternative-destination-form').onsubmit=async e=>{
     button.textContent='Verifying…';
     await api('/api/v1/publisher/payout-destinations/'+encodeURIComponent(destination.id)+'/verify-signature',{method:'POST',body:JSON.stringify({message:challenge.message,signature:String(signature).trim()})});
    }
+   $('seller-alt-address').value='';$('seller-wallet-open').classList.add('hidden');
    toast('Wallet connected: '+address.slice(0,6)+'\u2026'+address.slice(-4));
   }
   await load();
