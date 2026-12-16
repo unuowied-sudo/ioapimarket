@@ -1,0 +1,140 @@
+const CATALOG_URLS = Object.freeze({
+  apis_guru: 'https://api.apis.guru/v2/list.json'
+});
+const MAX_CATALOG_BYTES = 50 * 1024 * 1024;
+const MAX_CATALOG_ENTRIES = 30000;
+
+function text(value, max = 4000) {
+  return typeof value === 'string' ? value.trim().slice(0, max) : '';
+}
+function safeHttpsUrl(value) {
+  try {
+    const url = new URL(String(value || ''));
+    return url.protocol === 'https:' && !url.username && !url.password ? url.toString() : null;
+  } catch { return null; }
+}
+function slugCategory(value) {
+  const normalized = text(value, 80).replace(/[^a-z0-9 &-]/gi, '').trim();
+  return normalized || 'General';
+}
+function pickVersion(api) {
+  const versions = Object.entries(api?.versions || {});
+  if (!versions.length) return null;
+  const preferred = versions.find(([, value]) => value?.['x-preferred'] === true);
+  if (preferred) return preferred;
+  return versions.sort((a,b) => String(b[0]).localeCompare(String(a[0]),undefined,{numeric:true}))[0];
+}
+export function normalizeApisGuruDirectory(directory) {
+  if (!directory || typeof directory !== 'object' || Array.isArray(directory)) throw new Error('Invalid APIs.guru directory response');
+  const entries = [];
+  for (const [providerName, provider] of Object.entries(directory)) {
+    if (!provider || typeof provider !== 'object') continue;
+    for (const [apiName, api] of Object.entries(provider)) {
+      const selected = pickVersion(api);
+      if (!selected) continue;
+      const [version, detail] = selected;
+      const info = detail?.info || {};
+      const specUrl = safeHttpsUrl(detail?.swaggerUrl || detail?.swaggerYamlUrl);
+      if (!specUrl) continue;
+      const categories = Array.isArray(detail?.['x-apisguru-categories']) ? detail['x-apisguru-categories'] : [];
+      const origin = Array.isArray(detail?.['x-origin']) ? detail['x-origin'][0] : null;
+      const docs = safeHttpsUrl(info?.['x-apiClientRegistration'] || info?.externalDocs?.url || detail?.externalDocs?.url);
+      const sourceUrl = safeHttpsUrl(origin?.url || info?.termsOfService || detail?.externalDocs?.url);
+      const logo = safeHttpsUrl(detail?.['x-logo']?.url);
+      const license = info?.license || {};
+      entries.push({
+        sourceItemKey: providerName + '/' + apiName,
+        providerName: text(providerName, 200),
+        name: text(info?.title || apiName, 200) || apiName,
+        description: text(info?.description || '', 4000),
+        category: slugCategory(categories[0]),
+        apiVersion: text(info?.version || version, 100),
+        specFormat: String(detail?.swaggerUrl || '').endsWith('.yaml') || String(detail?.swaggerUrl || '').endsWith('.yml') ? 'openapi' : 'openapi',
+        specUrl,
+        documentationUrl: safeHttpsUrl(detail?.externalDocs?.url || info?.externalDocs?.url),
+        sourceUrl,
+        logoUrl: logo,
+        licenseName: text(license?.name, 160),
+        licenseUrl: safeHttpsUrl(license?.url),
+        rawMetadata: {
+          providerName,
+          apiName,
+          version,
+          preferred: Boolean(detail?.['x-preferred']),
+          categories,
+          added: detail?.added || null,
+          updated: detail?.updated || null,
+          contact: info?.contact || null,
+          termsOfService: safeHttpsUrl(info?.termsOfService),
+          origin: origin ? { format: origin.format || null, url: safeHttpsUrl(origin.url) } : null
+        }
+      });
+      if (entries.length >= MAX_CATALOG_ENTRIES) return entries;
+    }
+  }
+  return entries;
+}
+async function readBoundedJson(response) {
+  if (!response.ok) throw new Error('API catalog source returned HTTP ' + response.status);
+  const declared = Number(response.headers.get('content-length') || 0);
+  if (declared > MAX_CATALOG_BYTES) throw new Error('API catalog source exceeds import size limit');
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error('API catalog source returned an empty body');
+  const chunks = [];
+  let size = 0;
+  while (true) {
+    const part = await reader.read();
+    if (part.done) break;
+    size += part.value.byteLength;
+    if (size > MAX_CATALOG_BYTES) {
+      await reader.cancel();
+      throw new Error('API catalog source exceeds import size limit');
+    }
+    chunks.push(part.value);
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  try { return JSON.parse(new TextDecoder().decode(bytes)); }
+  catch { throw new Error('API catalog source returned invalid JSON'); }
+}
+export async function importApisGuruCatalog(pool, actorId) {
+  const response = await fetch(CATALOG_URLS.apis_guru, {
+    headers: { Accept: 'application/json', 'User-Agent': 'IO-API-Market-Catalog-Importer/1.0' },
+    signal: AbortSignal.timeout(45000),
+    redirect: 'error'
+  });
+  const directory = await readBoundedJson(response);
+  const entries = normalizeApisGuruDirectory(directory);
+  const client = await pool.connect();
+  let inserted = 0, updated = 0;
+  try {
+    await client.query('BEGIN');
+    const source = (await client.query(
+      "INSERT INTO marketplace_api_catalog_sources(source_key,display_name,source_url) VALUES('apis_guru','APIs.guru OpenAPI Directory',$1) ON CONFLICT(source_key) DO UPDATE SET last_error_code=NULL,updated_at=now() RETURNING id",
+      [CATALOG_URLS.apis_guru]
+    )).rows[0];
+    for (let offset = 0; offset < entries.length; offset += 200) {
+      const batch = entries.slice(offset, offset + 200);
+      const values = [], params = [];
+      for (const item of batch) {
+        const base = params.length;
+        params.push(source.id,item.sourceItemKey,item.providerName,item.name,item.description,item.category,item.apiVersion,item.specFormat,item.specUrl,item.documentationUrl,item.sourceUrl,item.logoUrl,item.licenseName,item.licenseUrl,JSON.stringify(item.rawMetadata));
+        values.push('(' + params.slice(base).map((_,i) => '$' + (base+i+1)).join(',') + ')');
+      }
+      const sql = "INSERT INTO marketplace_api_catalog_entries(source_id,source_item_key,provider_name,name,description,category,api_version,spec_format,spec_url,documentation_url,source_url,logo_url,license_name,license_url,raw_metadata) VALUES " +
+        values.join(',') +
+        " ON CONFLICT(source_id,source_item_key) DO UPDATE SET provider_name=EXCLUDED.provider_name,name=EXCLUDED.name,description=EXCLUDED.description,category=EXCLUDED.category,api_version=EXCLUDED.api_version,spec_format=EXCLUDED.spec_format,spec_url=EXCLUDED.spec_url,documentation_url=EXCLUDED.documentation_url,source_url=EXCLUDED.source_url,logo_url=EXCLUDED.logo_url,license_name=EXCLUDED.license_name,license_url=EXCLUDED.license_url,raw_metadata=EXCLUDED.raw_metadata,last_seen_at=now(),updated_at=now() WHERE marketplace_api_catalog_entries.status NOT IN ('claimed','imported','rejected','suspended') RETURNING (xmax=0) AS inserted";
+      const result = await client.query(sql,params);
+      inserted += result.rows.filter(row => row.inserted).length;
+      updated += result.rows.filter(row => !row.inserted).length;
+    }
+    await client.query("UPDATE marketplace_api_catalog_sources SET last_imported_at=now(),last_import_count=$2,last_error_code=NULL,updated_at=now() WHERE id=$1",[source.id,entries.length]);
+    await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'marketplace.api_catalog_imported','api_catalog_source',$2,$3::jsonb)",[actorId,source.id,JSON.stringify({source:'apis_guru',discovered:entries.length,inserted,updated})]);
+    await client.query('COMMIT');
+    return { source: 'apis_guru', discovered: entries.length, inserted, updated };
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally { client.release(); }
+}
