@@ -46,7 +46,12 @@ $('listing-reviews').onclick=async e=>{
 async function loadSellerPayouts(){
  const d=await api('/api/v1/owner/seller-payouts');const items=d.items||[];
  $('seller-payout-count').textContent=items.length;
- $('seller-payouts').innerHTML=items.length?items.map(x=>'<article class="item"><div class="row"><b>'+esc(x.seller_name)+' · '+usd(x.amount_minor)+'</b><span class="pill">'+esc(x.payout_asset+' '+x.payout_network)+'</span></div><p class="small">Send exactly <b>'+esc(tokenAmount(x))+' '+esc(x.payout_asset)+'</b> on '+esc(x.payout_network)+' to:</p><p><code style="word-break:break-all">'+esc(x.destination_address||'address unavailable')+'</code></p>'+(x.treasury_ready?'':'<p class="small">Set the '+esc(x.payout_network)+' payout treasury address in Railway first; the transfer must come from that wallet.</p>')+(x.auto_send_tx_hash?'<p class="small">Sent automatically · <code style="word-break:break-all">'+esc(x.auto_send_tx_hash)+'</code></p>':'')+'<div class="row" style="justify-content:flex-start;gap:8px">'+(x.auto_send_ready||x.auto_send_tx_hash?'<button data-payout-send="'+esc(x.id)+'">'+(x.auto_send_tx_hash?'Check payout status':'Confirm payout')+'</button>':'')+(x.auto_send_tx_hash?'':'<button class="secondary" data-payout-reject="'+esc(x.id)+'">Reject</button>')+'</div>'+(x.auto_send_tx_hash?'':'<details'+(x.auto_send_ready?'':' open')+'><summary class="small">'+(x.auto_send_ready?'Pay manually instead':'Pay manually (no hot wallet key set for this network)')+'</summary><div class="form"><div class="wide"><label>Transaction hash</label><input data-payout-hash="'+esc(x.id)+'" maxlength="120" autocomplete="off" placeholder="Paste the transaction hash after sending"></div></div><button data-payout-pay="'+esc(x.id)+'"'+(x.treasury_ready?'':' disabled')+'>Confirm paid</button></details>')+'</article>').join(''):'<p class="muted small">No Seller payout requests.</p>';
+ $('seller-payouts').innerHTML=items.length?items.map(x=>x.destination_kind==='paypal'?paypalPayoutCard(x):cryptoPayoutCard(x)).join(''):'<p class="muted small">No Seller payout requests.</p>';
+}
+function cryptoPayoutCard(x){return '<article class="item"><div class="row"><b>'+esc(x.seller_name)+' · '+usd(x.amount_minor)+'</b><span class="pill">'+esc(x.payout_asset+' '+x.payout_network)+'</span></div><p class="small">Send exactly <b>'+esc(tokenAmount(x))+' '+esc(x.payout_asset)+'</b> on '+esc(x.payout_network)+' to:</p><p><code style="word-break:break-all">'+esc(x.destination_address||'address unavailable')+'</code></p>'+(x.treasury_ready?'':'<p class="small">Set the '+esc(x.payout_network)+' payout treasury address in Railway first; the transfer must come from that wallet.</p>')+(x.auto_send_tx_hash?'<p class="small">Sent automatically · <code style="word-break:break-all">'+esc(x.auto_send_tx_hash)+'</code></p>':'')+'<div class="row" style="justify-content:flex-start;gap:8px">'+(x.auto_send_ready||x.auto_send_tx_hash?'<button data-payout-send="'+esc(x.id)+'">'+(x.auto_send_tx_hash?'Check payout status':'Confirm payout')+'</button>':'')+(x.auto_send_tx_hash?'':'<button class="secondary" data-payout-reject="'+esc(x.id)+'">Reject</button>')+'</div>'+(x.auto_send_tx_hash?'':'<details'+(x.auto_send_ready?'':' open')+'><summary class="small">'+(x.auto_send_ready?'Pay manually instead':'Pay manually (no hot wallet key set for this network)')+'</summary><div class="form"><div class="wide"><label>Transaction hash</label><input data-payout-hash="'+esc(x.id)+'" maxlength="120" autocomplete="off" placeholder="Paste the transaction hash after sending"></div></div><button data-payout-pay="'+esc(x.id)+'"'+(x.treasury_ready?'':' disabled')+'>Confirm paid</button></details>')+'</article>';}
+function paypalPayoutCard(x){
+ const sent=Boolean(x.auto_send_tx_hash),inFlight=Boolean(x.paypal_sending);
+ return '<article class="item"><div class="row"><b>'+esc(x.seller_name)+' · '+usd(x.amount_minor)+'</b><span class="pill">PayPal</span></div><p class="small">Send <b>'+esc(usd(x.amount_minor))+'</b> from your PayPal Business balance to the Seller\'s PayPal:</p><p><code style="word-break:break-all">'+esc(x.destination_address||'email unavailable')+'</code></p>'+(x.treasury_ready?'':'<p class="small">Set PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET in Railway first.</p>')+(sent?'<p class="small">Sent with PayPal Payouts · batch <code>'+esc(x.auto_send_tx_hash)+'</code></p>':inFlight?'<p class="small">Sending started; PayPal has not confirmed it yet. Press Confirm payout again: PayPal never pays the same batch twice.</p>':'')+'<div class="row" style="justify-content:flex-start;gap:8px">'+(x.auto_send_ready||sent?'<button data-payout-send="'+esc(x.id)+'" data-payout-rail="paypal">'+(sent?'Check payout status':'Confirm payout')+'</button>':'')+(sent||inFlight?'':'<button class="secondary" data-payout-reject="'+esc(x.id)+'">Reject</button>')+'</div></article>';
 }
 function tokenAmount(x){const decimals=x.payout_network==='BEP20'?18:6;const units=BigInt(String(x.payout_amount_units||'0'));const base=10n**BigInt(decimals);const frac=String(units%base).padStart(decimals,'0').replace(/0+$/,'');return (units/base).toString()+(frac?'.'+frac:'');}
 $('seller-payouts').onclick=async e=>{
@@ -55,18 +60,21 @@ $('seller-payouts').onclick=async e=>{
  try{
   if(send){
    const id=send.dataset.payoutSend;
-   if(!send.textContent.startsWith('Check')&&!window.confirm('Send this payout now from the hot wallet?')){b.disabled=false;return;}
+   const viaPayPal=send.dataset.payoutRail==='paypal';
+   if(!send.textContent.startsWith('Check')&&!window.confirm(viaPayPal?'Send this payout now from your PayPal Business balance?':'Send this payout now from the hot wallet?')){b.disabled=false;return;}
    send.textContent='Sending…';
    const sent=await api('/api/v1/owner/seller-payouts/'+encodeURIComponent(id)+'/send',{method:'POST',body:'{}'});
    if(sent.status==='broadcast_uncertain')ownerToast(sent.error,'info');
+   if(!sent.transactionHash){await Promise.allSettled([loadSellerPayouts(),loadInbox()]);return;}
    send.textContent='Waiting for confirmation…';
-   let done=false;
+   let done=false,note='';
    for(let i=0;i<18&&!done;i++){
     const r=await api('/api/v1/owner/seller-payouts/'+encodeURIComponent(id)+'/pay',{method:'POST',body:JSON.stringify({transactionHash:sent.transactionHash})});
     if(r.status==='paid'){done=true;break;}
+    if(r.message){note=r.message;break;}
     await new Promise(res=>setTimeout(res,10000));
    }
-   ownerToast(done?'Payout sent and verified on-chain.':'Payout sent. Confirmation is taking longer; press Check payout status later.',done?'success':'info');
+   ownerToast(done?(viaPayPal?'Payout sent and confirmed by PayPal.':'Payout sent and verified on-chain.'):(note||'Payout sent. Confirmation is taking longer; press Check payout status later.'),done?'success':'info');
   }else if(pay){
    const hash=$('seller-payouts').querySelector('[data-payout-hash="'+CSS.escape(pay.dataset.payoutPay)+'"]')?.value.trim()||'';
    if(hash.length<32)throw new Error('Paste the transaction hash first.');

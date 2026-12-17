@@ -76,7 +76,7 @@ test('send route stores the transaction id before broadcasting and never resends
  assert.match(route,/dailyLimitMinor/);
  assert.match(route,/provider==='usdt_bep20'\)\{await client\.query\('ROLLBACK'\);return reply\.code\(409\)/);
  assert.match(server,/auto_send_tx_hash&&snapshot\.auto_send_tx_hash!==transactionHash/);
- assert.match(server,/status='requested' AND auto_send_tx_hash IS NULL RETURNING/);
+ assert.match(server,/status='requested' AND auto_send_tx_hash IS NULL AND auto_send_started_at IS NULL RETURNING/);
  assert.doesNotMatch(route,/PRIVATE_KEY|SECRET_KEY/);
 });
 

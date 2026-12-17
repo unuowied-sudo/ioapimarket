@@ -33,7 +33,7 @@ function renderSellerFinance(data){
  $('seller-destinations').innerHTML=usdWallets.length?usdWallets.map(x=>walletCard(x,approved)).join(''):'<p class="muted small">No payout wallet connected yet.</p>';
  window.__sellerPayoutPolicy=data.payoutPolicy||{minimumMinor:100,walletCoolingHours:24};if($('seller-cooling-hours'))$('seller-cooling-hours').textContent=String(window.__sellerPayoutPolicy.walletCoolingHours);
  scheduleTransferCheck(usdWallets.filter(x=>x.status==='pending'&&x.transfer_challenge));
- const altSelect=$('seller-alt-payout-destination'),altPrevious=altSelect.value,usdDestinations=destinations.filter(x=>x.status==='verified'&&x.payout_currency==='USD'&&x.destination_kind==='crypto');
+ const altSelect=$('seller-alt-payout-destination'),altPrevious=altSelect.value,usdDestinations=destinations.filter(x=>x.status==='verified'&&x.payout_currency==='USD'&&['crypto','paypal'].includes(x.destination_kind));
  altSelect.innerHTML='<option value="">Select a verified USD destination</option>'+usdDestinations.map(x=>{const cooling=coolingUntil(x);return '<option value="'+esc(x.id)+'"'+(cooling?' disabled':'')+'>'+esc(x.label?x.label+' · ':'')+esc(networkName(x.provider))+' · '+esc(x.payout_identifier_masked||'protected')+(cooling?' (opens '+esc(cooling.toLocaleString())+')':'')+'</option>'}).join('');
  if(usdDestinations.some(x=>x.id===altPrevious&&!coolingUntil(x)))altSelect.value=altPrevious;syncFirstPayoutHint();
  const verified=p?.verification_status==='verified';
@@ -46,7 +46,7 @@ function renderSellerFinance(data){
 const NETWORK_NAMES={usdt_bep20:'USDT BEP-20',usdt_trc20:'USDT TRC-20',usdc_solana:'USDC Solana',paypal_business:'PayPal'};
 function networkName(provider){return NETWORK_NAMES[provider]||String(provider||'').toUpperCase();}
 function coolingUntil(x){const t=x?.payout_cooling_until?new Date(x.payout_cooling_until):null;return t&&t.getTime()>Date.now()?t:null;}
-const PROOF_LABELS={wallet_signature:'Verified by signature',verification_transfer:'Verified by transfer',address_confirmation:'Address confirmed (not proven)'};
+const PROOF_LABELS={wallet_signature:'Verified by signature',verification_transfer:'Verified by transfer',address_confirmation:'Address confirmed (not proven)',seller_paypal_email:'PayPal email confirmed'};
 function walletCard(x,approved){
  const walletOk=x.status==='verified',challenge=x.transfer_challenge,cooling=coolingUntil(x);
  const walletPill='<span class="pill '+(walletOk?'good':'warn')+'">'+esc(walletOk?(PROOF_LABELS[x.ownership_proof_method]||'Wallet verified'):(challenge?'Waiting for transfer':(x.destination_kind==='crypto'?'Not verified yet':'Under review')))+'</span>';
@@ -187,7 +187,7 @@ document.querySelectorAll('[data-tab]').forEach(tab=>tab.addEventListener('click
 const params=new URLSearchParams(location.search);if(params.get('login')==='success'){history.replaceState({},'',location.pathname);notice('Google sign-in successful.');}restoreSeller();
 function toast(message,kind='success'){const t=$('toast');t.textContent=message;t.className='toast '+kind;clearTimeout(toast.timer);toast.timer=setTimeout(()=>t.classList.add('hidden'),kind==='error'?8000:5000);}
 function verifyMethod(){return document.querySelector('input[name="seller-verify-method"]:checked')?.value||'transfer';}
-function syncPayoutMethod(){const provider=$('seller-alt-provider').value,paypal=provider==='paypal_business',method=verifyMethod();$('seller-alt-confirm-field').classList.toggle('hidden',paypal||method==='signature');$('seller-confirm-ack-field').classList.toggle('hidden',method!=='confirm');$('seller-alt-identifier-field').classList.toggle('hidden',!paypal);$('seller-alt-identifier').required=paypal;$('seller-alt-address-field').classList.toggle('hidden',paypal);const app=window.IOMWallet?.appName(provider);$('seller-alt-address').placeholder=app?'Paste your '+app+' wallet address':'Paste your wallet address';$('seller-connect-wallet').textContent=paypal?'Save PayPal':method==='signature'?'Connect wallet & sign':'Connect wallet';if($('seller-wallet-open').dataset.provider!==provider)$('seller-wallet-open').classList.add('hidden');}
+function syncPayoutMethod(){const provider=$('seller-alt-provider').value,paypal=provider==='paypal_business',method=verifyMethod();$('seller-alt-confirm-field').classList.toggle('hidden',paypal||method==='signature');$('seller-confirm-ack-field').classList.toggle('hidden',paypal||method!=='confirm');$('seller-verify-method').classList.toggle('hidden',paypal);$('seller-alt-identifier-confirm-field').classList.toggle('hidden',!paypal);$('seller-paypal-ack-field').classList.toggle('hidden',!paypal);$('seller-alt-identifier-field').classList.toggle('hidden',!paypal);$('seller-alt-identifier').required=paypal;$('seller-alt-address-field').classList.toggle('hidden',paypal);const app=window.IOMWallet?.appName(provider);$('seller-alt-address').placeholder=app?'Paste your '+app+' wallet address':'Paste your wallet address';$('seller-connect-wallet').textContent=paypal?'Save PayPal':method==='signature'?'Connect wallet & sign':'Connect wallet';if($('seller-wallet-open').dataset.provider!==provider)$('seller-wallet-open').classList.add('hidden');}
 function showOpenInWallet(provider,address){if(verifyMethod()!=='signature')return;const W=window.IOMWallet,app=W.appName(provider),url=new URL('/seller.html',location.origin);url.searchParams.set('wallet',provider);url.searchParams.set('address',address);const box=$('seller-wallet-open');box.dataset.provider=provider;$('seller-wallet-open-text').textContent='Address saved. To finish, open this page in the '+app+' app, sign in, then press Connect wallet there.';const link=$('seller-wallet-open-link');link.href=W.openInAppUrl(provider,url.toString());link.textContent='Open in '+app;box.classList.remove('hidden');}
 (function prefillFromLink(){const q=new URLSearchParams(location.search),provider=q.get('wallet'),address=q.get('address');if(!provider||!window.IOMWallet?.supports(provider))return;$('seller-alt-provider').value=provider;if(address&&window.IOMWallet.validAddress(provider,address))$('seller-alt-address').value=address;})();
 $('seller-alt-provider').addEventListener('change',syncPayoutMethod);document.querySelectorAll('input[name="seller-verify-method"]').forEach(r=>r.addEventListener('change',syncPayoutMethod));syncPayoutMethod();
@@ -209,12 +209,14 @@ $('seller-alternative-destination-form').onsubmit=async e=>{
  button.disabled=true;
  try{
   if(provider==='paypal_business'){
-   const email=$('seller-alt-identifier').value.trim();
+   const email=$('seller-alt-identifier').value.trim(),again=$('seller-alt-identifier-confirm').value.trim(),name=($('seller-alt-label')?.value||'').trim();
    if(!email)throw new Error('Enter your PayPal email.');
+   if(email.toLowerCase()!==again.toLowerCase())throw new Error('The two PayPal emails do not match.');
+   if(!$('seller-paypal-ack').checked)throw new Error('Tick the box to confirm this is your own PayPal email.');
    button.textContent='Saving…';
-   await api('/api/v1/publisher/payout-destinations/alternative',{method:'POST',body:JSON.stringify({provider,payoutIdentifier:email})});
-   $('seller-alt-identifier').value='';
-   toast('PayPal saved. It will be checked before the first PayPal payout.');
+   const saved=await api('/api/v1/publisher/payout-destinations/paypal',{method:'POST',body:JSON.stringify(name?{email,emailConfirmation:again,acknowledgeEmailChecked:true,label:name}:{email,emailConfirmation:again,acknowledgeEmailChecked:true})});
+   $('seller-alt-identifier').value='';$('seller-alt-identifier-confirm').value='';$('seller-paypal-ack').checked=false;$('seller-alt-label').value='';
+   toast(saved.alreadyConnected?'This PayPal email is already connected.':'PayPal saved. Payouts to it open after the '+(saved.coolingHours??window.__sellerPayoutPolicy?.walletCoolingHours??24)+'-hour security wait.');
   }else{
    if(!W||!W.supports(provider))throw new Error('This payout method is not available yet.');
    const typed=$('seller-alt-address').value.trim(),method=verifyMethod();
