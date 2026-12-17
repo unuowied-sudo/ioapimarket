@@ -94,9 +94,14 @@ $('refunds').onclick=async e=>{
  catch(err){ownerToast('Failed: '+err.message,'error');b.disabled=false}
 };
 
+function claimRights(x){
+ if(!x.seller_terms_version||x.commercial_resale_allowed!==true)return '<p class="small"><b>No resale permission declared.</b> Reject and ask the Seller to claim again with the license scope.</p>';
+ const basis={owner:'API owner',licensed:'Licensed',reseller_agreement:'Reseller agreement'}[x.rights_basis]||x.rights_basis;
+ return '<p class="small">Rights: '+esc(basis)+' · Commercial resale allowed · '+(x.modification_allowed?'Repackaging allowed':'<b>No modification allowed</b>')+' · '+(x.attribution_required?'Attribution: “'+esc(x.attribution_text)+'”':'No attribution required')+' · '+(x.rights_expires_at?'Expires '+esc(new Date(x.rights_expires_at).toLocaleDateString()):'No expiry')+(x.license_name?' · Catalogue license: '+esc(x.license_name):'')+'</p>';
+}
 async function loadApiLibraryClaims(){
  const data=await api('/api/v1/admin/api-library/claims');
- $('api-library-claims').innerHTML=data.items.length?data.items.map(x=>'<article class="item"><div class="row"><b>'+esc(x.api_name)+'</b><span class="pill">'+esc(x.status)+'</span></div><p class="muted small">'+esc(x.seller_name)+' · '+esc(x.technical_email)+' · '+esc(x.provider_name)+'</p><p>'+esc(x.attestation)+'</p><p class="small"><a href="'+esc(x.evidence_url)+'" target="_blank" rel="noopener noreferrer">Review ownership evidence</a></p><div class="row"><button type="button" data-api-claim-review="approved" data-id="'+esc(x.id)+'">Approve claim</button><button type="button" class="secondary" data-api-claim-review="rejected" data-id="'+esc(x.id)+'">Reject claim</button></div></article>').join(''):'<p class="muted small">No pending API ownership claims.</p>';
+ $('api-library-claims').innerHTML=data.items.length?data.items.map(x=>'<article class="item"><div class="row"><b>'+esc(x.api_name)+'</b><span class="pill">'+esc(x.status)+'</span></div><p class="muted small">'+esc(x.seller_name)+' · '+esc(x.technical_email)+' · '+esc(x.provider_name)+'</p><p>'+esc(x.attestation)+'</p>'+claimRights(x)+'<p class="small"><a href="'+esc(x.evidence_url)+'" target="_blank" rel="noopener noreferrer">Review ownership evidence</a>'+(x.license_proof_url?' · <a href="'+esc(x.license_proof_url)+'" target="_blank" rel="noopener noreferrer">Review written license</a>':'')+'</p><div class="row"><button type="button" data-api-claim-review="approved" data-id="'+esc(x.id)+'">Approve claim</button><button type="button" class="secondary" data-api-claim-review="rejected" data-id="'+esc(x.id)+'">Reject claim</button></div></article>').join(''):'<p class="muted small">No pending API ownership claims.</p>';
 }
 $('api-library-claims').addEventListener('click',async e=>{
  const button=e.target.closest('[data-api-claim-review]');if(!button)return;
