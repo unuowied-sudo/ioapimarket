@@ -1056,7 +1056,7 @@ app.get('/api/v1/storefront/apis', async (req, reply) => {
   WHERE l.status='approved' AND (l.rights_expires_at IS NULL OR l.rights_expires_at>now()) AND ($1='' OR l.category ILIKE $1) AND
    ($2='' OR l.name ILIKE '%'||$2||'%' OR l.description ILIKE '%'||$2||'%')
   ORDER BY ${orderBy} LIMIT $3 OFFSET $4`,[category,q,limit,offset]);
- const total=(await pool.query(`SELECT count(*)::int AS total FROM api_listings WHERE status='approved'
+ const total=(await pool.query(`SELECT count(*)::int AS total FROM api_listings WHERE status='approved' AND (rights_expires_at IS NULL OR rights_expires_at>now())
   AND ($1='' OR category ILIKE $1) AND ($2='' OR name ILIKE '%'||$2||'%' OR description ILIKE '%'||$2||'%')`,[category,q])).rows[0].total;
  return {items:rows,total,limit,offset,sort};
 });
