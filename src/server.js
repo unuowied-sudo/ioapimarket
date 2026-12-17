@@ -2834,6 +2834,8 @@ try {
     throw new Error('Production startup blocked: DATABASE_URL is required.');
   }
   await app.listen({ port, host });
+  // Public addresses and readiness only; key values are never logged.
+  for(const [rail,status] of Object.entries(hotWalletStatus()))app.log.info({rail,configured:Boolean(status.configured),ready:Boolean(status.ready),address:status.address||null,matchesTreasury:Boolean(status.matchesTreasury),error:status.error||null},'Payout hot wallet '+rail+': '+(status.ready?'auto-send ready':status.configured?'NOT ready':'not configured'));
   if(pool){
    refundWorkerTimer=setInterval(()=>processDueMarketplaceRefunds(pool,app.log).catch(error=>app.log.error({err:error},'Marketplace refund worker failed')),15000);
    refundWorkerTimer.unref();
