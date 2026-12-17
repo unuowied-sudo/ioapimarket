@@ -7,7 +7,7 @@ A developer profile contains legal/display name, technical notification email, s
 
 Supported Seller payout destinations:
 - Indonesian bank transfer in IDR, with the account holder name matching the verified developer legal name.
-- PayPal in USD, with independent PayPal destination ownership review and exact PayPal Payouts item verification at settlement.
+- PayPal in USD: the Seller types their own PayPal email twice (seller_paypal_email, cooling period applies). The Owner presses Confirm payout and the server sends it with the PayPal Payouts API from the platform PayPal balance (idempotent sender_batch_id); the Seller balance is debited only after PayPal reports the item SUCCESS.
 - USDT TRC-20 in USD, with signed wallet-ownership proof and exact TRON solidified-transfer verification.
 - USDT BEP-20 in USD, with signed wallet-ownership proof and exact BNB Smart Chain transfer verification.
 - USDC Solana in USD, with signed wallet-ownership proof and exact finalized Solana transfer verification.

@@ -50,7 +50,7 @@ test('Owner can resolve unknown Buyer calls and review Seller listings', () => {
 test('Seller plans are USD-only because Buyers can only fund USD wallets', () => {
   assert.match(server, /currency:\{type:'string',enum:\['USD'\]\},billingInterval/);
   assert.doesNotMatch(sellerHtml, /<option>IDR<\/option>/);
-  assert.doesNotMatch(sellerHtml, /value="paypal_business"/);
+  assert.match(sellerHtml, /<option value="paypal_business">PayPal \(email\)<\/option>/);
 });
 
 test('Seller upstream auth input validation', () => {

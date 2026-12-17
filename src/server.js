@@ -40,6 +40,7 @@ import { verifyPayPalPayoutBatch } from './marketplace/provider-payouts.js';
 import { getPayoneerMassPayoutConfig } from './integrations/payoneer.js';
 import { runPaymentRuntimeReadiness } from './marketplace/payment-readiness.js';
 import { hotWalletStatus, autoSendLimits, preparePayoutTransfer } from './marketplace/payout-sender.js';
+import { isValidPayPalEmail, maskPayPalEmail, paypalPayoutStatus, createPayPalSellerPayout, classifyPayPalPayoutCheck } from './marketplace/paypal-payouts.js';
 import { listSellerProfiles, approveSellerAndConnectWallets, SELLER_WALLET_ONBOARDING_STATUSES } from './marketplace/seller-profiles.js';
 import { isSellerCryptoProofMethod, payoutAddressProblem, issueTransferChallenge, checkTransferVerification, sweepPendingTransferVerifications, confirmAddressWithoutProof, challengeView, sellerWalletCoolingHours, sellerPayoutMinimumMinor } from './marketplace/seller-wallet-transfer.js';
 const MARKETPLACE_COMMISSION_BPS=1500;
@@ -1880,6 +1881,37 @@ app.post('/api/v1/publisher/payout-destinations/alternative',{config:{rateLimit:
  if(!result.rows[0])return reply.code(409).send({error:'Payout destination already exists or could not be registered'});
  return reply.code(201).send(result.rows[0]);
 });
+// Seller PayPal payout email. The Seller types their own PayPal email twice; payouts are sent to it
+// with the PayPal Payouts API after the usual cooling period. The platform never enters it.
+app.post('/api/v1/publisher/payout-destinations/paypal',{config:{rateLimit:{max:5,timeWindow:'15 minutes'}},schema:{body:{type:'object',additionalProperties:false,required:['email','emailConfirmation','acknowledgeEmailChecked'],properties:{email:{type:'string',minLength:6,maxLength:254},emailConfirmation:{type:'string',minLength:6,maxLength:254},acknowledgeEmailChecked:{type:'boolean',const:true},label:{type:'string',minLength:1,maxLength:60}}}}},async(req,reply)=>{
+ if(!pool)return reply.code(503).send({error:'Database is required'});
+ if(!paypalPayoutStatus().configured)return reply.code(409).send({error:'PayPal payouts are not available right now. Use a crypto wallet instead.'});
+ const profile=(await pool.query("SELECT id,verification_status FROM developer_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
+ if(!profile)return reply.code(409).send({error:'Create a seller profile first'});
+ if(!SELLER_WALLET_ONBOARDING_STATUSES.has(profile.verification_status))return reply.code(409).send({error:'This Seller account cannot add payout destinations; contact the platform owner'});
+ const email=req.body.email.trim().toLowerCase(),again=req.body.emailConfirmation.trim().toLowerCase();
+ if(!isValidPayPalEmail(email))return reply.code(400).send({error:'Enter the email address of your PayPal account'});
+ if(email!==again)return reply.code(400).send({error:'The two email addresses do not match'});
+ const label=typeof req.body.label==='string'&&req.body.label.trim()?req.body.label.trim().slice(0,60):null;
+ let encrypted,fingerprint;
+ try{encrypted=encryptPayoutIdentifier(email);fingerprint=payoutIdentifierFingerprint(email);}catch{return reply.code(400).send({error:'Invalid PayPal email'});}
+ const hours=sellerWalletCoolingHours();
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const existing=(await client.query("SELECT id,status FROM marketplace_payout_destinations WHERE beneficiary_type='developer' AND beneficiary_id=$1 AND provider='paypal_business' AND payout_identifier_fingerprint=$2 FOR UPDATE",[profile.id,fingerprint])).rows[0];
+  let row;
+  if(existing){
+   if(existing.status==='verified'){await client.query('ROLLBACK');return reply.code(200).send({id:existing.id,status:'verified',alreadyConnected:true});}
+   row=(await client.query("UPDATE marketplace_payout_destinations SET status='verified',ownership_proof_method='seller_paypal_email',ownership_proof_verified_at=now(),ownership_verified_by=NULL,payout_cooling_until=now()+make_interval(hours=>$1),label=COALESCE($2,label),updated_at=now() WHERE id=$3 RETURNING id,provider,destination_kind,payout_currency,payout_identifier_masked,label,status,payout_cooling_until,created_at",[hours,label,existing.id])).rows[0];
+  }else{
+   row=(await client.query("INSERT INTO marketplace_payout_destinations(beneficiary_type,beneficiary_id,provider,destination_kind,payout_currency,payout_asset,payout_network,payout_identifier_ciphertext,payout_identifier_fingerprint,payout_identifier_masked,account_fingerprint,status,label,ownership_proof_method,ownership_proof_verified_at,payout_cooling_until) VALUES('developer',$1,'paypal_business','paypal','USD',NULL,NULL,$2,$3,$4,$3,'verified',$5,'seller_paypal_email',now(),now()+make_interval(hours=>$6)) RETURNING id,provider,destination_kind,payout_currency,payout_identifier_masked,label,status,payout_cooling_until,created_at",[profile.id,encrypted,fingerprint,maskPayPalEmail(email),label,hours])).rows[0];
+  }
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.seller_paypal_email_confirmed','payout_destination',$2,$3::jsonb)",[req.user.id,row.id,JSON.stringify({provider:'paypal_business',method:'seller_paypal_email',coolingHours:hours})]);
+  await client.query('COMMIT');
+  return reply.code(201).send({...row,coolingHours:hours});
+ }catch(error){await client.query('ROLLBACK').catch(()=>{});if(error.code==='23505')return reply.code(409).send({error:'This PayPal email is already connected'});throw error;}finally{client.release();}
+});
 app.post('/api/v1/publisher/payout-destinations/:id/ownership-challenge',{config:{rateLimit:{max:10,timeWindow:'15 minutes'}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  const profile=(await pool.query("SELECT id,verification_status FROM developer_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
@@ -1972,7 +2004,7 @@ if(req.body.feeDisclosureVersion!==PROVIDER_FEE_DISCLOSURE_VERSION)return reply.
   if(destination.destination_kind==='crypto'){let problem;try{problem=payoutAddressProblem(destination.provider,decryptPayoutIdentifier(destination.payout_identifier_ciphertext));}catch{problem='Saved payout address could not be read';}if(problem){await client.query('ROLLBACK');return reply.code(409).send({error:problem});}}
   const cryptoRails={usdt_trc20:{asset:'USDT',network:'TRC20',decimals:6},usdt_bep20:{asset:'USDT',network:'BEP20',decimals:18},usdc_solana:{asset:'USDC',network:'SOLANA',decimals:6}};
   let asset=null,network=null,units=null;
-  if(destination.destination_kind==='paypal'){if(destination.provider!=='paypal_business'||destination.payout_asset||destination.payout_network||destination.ownership_proof_method!=='manual_paypal_review'||!destination.ownership_proof_verified_at){await client.query('ROLLBACK');return reply.code(409).send({error:'Independently verified PayPal destination required'});}}
+  if(destination.destination_kind==='paypal'){if(destination.provider!=='paypal_business'||destination.payout_asset||destination.payout_network||!['manual_paypal_review','seller_paypal_email'].includes(destination.ownership_proof_method)||!destination.ownership_proof_verified_at){await client.query('ROLLBACK');return reply.code(409).send({error:'Confirmed PayPal email required'});}if(!paypalPayoutStatus().configured){await client.query('ROLLBACK');return reply.code(409).send({error:'PayPal payouts are not available right now. Choose a crypto wallet instead.'});}}
   else if(destination.destination_kind==='crypto'){const rail=cryptoRails[destination.provider];if(!rail||!cryptoPayoutRailConfigReady(destination.provider)||destination.payout_asset!==rail.asset||destination.payout_network!==rail.network||!isSellerCryptoProofMethod(destination.ownership_proof_method)||!destination.ownership_proof_verified_at){await client.query('ROLLBACK');return reply.code(409).send({error:'Verified crypto rail, treasury configuration and wallet ownership proof required'});}asset=rail.asset;network=rail.network;units=amountMinorToTokenUnits(req.body.amountMinor,rail.decimals);}
   else{await client.query('ROLLBACK');return reply.code(409).send({error:'Unsupported seller payout destination'});}
   await client.query("SELECT pg_advisory_xact_lock(hashtext('developer-alternative-payout'),hashtext($1))",[profile.id]);
@@ -2705,9 +2737,10 @@ app.post('/api/v1/admin/marketplace-refunds/:usageId/resolve',{schema:{body:{typ
 const SELLER_CRYPTO_RAILS={usdt_trc20:{asset:'USDT',network:'TRC20',decimals:6},usdt_bep20:{asset:'USDT',network:'BEP20',decimals:18},usdc_solana:{asset:'USDC',network:'SOLANA',decimals:6}};
 app.get('/api/v1/owner/seller-payouts',async(req,reply)=>{
  if(req.user?.role!=='owner')return reply.code(403).send({error:'Owner role required'});
- const {rows}=await pool.query("SELECT p.id,p.amount_minor,p.currency,p.payout_provider,p.payout_asset,p.payout_network,p.payout_amount_units,p.status,p.requested_at,p.auto_send_tx_hash,dp.display_name AS seller_name,dp.verification_status AS seller_status,d.provider,d.destination_kind,d.status AS destination_status,d.payout_identifier_ciphertext FROM marketplace_payout_requests p JOIN developer_profiles dp ON dp.id=p.beneficiary_id JOIN marketplace_payout_destinations d ON d.id=p.destination_id WHERE p.beneficiary_type='developer' AND p.status='requested' ORDER BY p.requested_at ASC LIMIT 100");
+ const {rows}=await pool.query("SELECT p.id,p.amount_minor,p.currency,p.payout_provider,p.payout_asset,p.payout_network,p.payout_amount_units,p.status,p.requested_at,p.auto_send_tx_hash,p.auto_send_started_at,p.failure_code,dp.display_name AS seller_name,dp.verification_status AS seller_status,d.provider,d.destination_kind,d.status AS destination_status,d.payout_identifier_ciphertext FROM marketplace_payout_requests p JOIN developer_profiles dp ON dp.id=p.beneficiary_id JOIN marketplace_payout_destinations d ON d.id=p.destination_id WHERE p.beneficiary_type='developer' AND p.status='requested' ORDER BY p.requested_at ASC LIMIT 100");
  const hotWallets=hotWalletStatus();
- const items=rows.map(({payout_identifier_ciphertext,...row})=>{let address=null;try{address=row.destination_kind==='crypto'?decryptPayoutIdentifier(payout_identifier_ciphertext):null;}catch{}return {...row,destination_address:address,treasury_ready:cryptoPayoutRailConfigReady(row.provider),auto_send_ready:Boolean(hotWallets[row.provider]?.ready)};});
+ const paypal=paypalPayoutStatus();
+ const items=rows.map(({payout_identifier_ciphertext,...row})=>{let address=null;try{address=['crypto','paypal'].includes(row.destination_kind)?decryptPayoutIdentifier(payout_identifier_ciphertext):null;}catch{}if(row.destination_kind==='paypal')return {...row,destination_address:address,treasury_ready:paypal.configured,auto_send_ready:paypal.ready,paypal_sending:Boolean(row.auto_send_started_at&&!row.auto_send_tx_hash)};return {...row,destination_address:address,treasury_ready:cryptoPayoutRailConfigReady(row.provider),auto_send_ready:Boolean(hotWallets[row.provider]?.ready)};});
  if(items.length)await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.seller_payout_queue_viewed','payout_request',NULL,$2::jsonb)",[req.user.id,JSON.stringify({count:items.length})]);
  return {items};
 });
@@ -2717,6 +2750,11 @@ async function sellerPayoutSnapshot(id){
  if(!snapshot)return fail(404,{error:'Seller payout request not found'});
  if(snapshot.status!=='requested')return fail(409,{error:'Only open payout requests can be paid'});
  if(snapshot.seller_status!=='verified')return fail(409,{error:'Verify the Seller before paying out'});
+ if(snapshot.provider==='paypal_business'){
+  if(snapshot.destination_kind!=='paypal'||snapshot.destination_status!=='verified'||snapshot.payout_provider!=='paypal_business'||snapshot.currency!=='USD'||snapshot.destination_currency!=='USD'||snapshot.payout_asset||snapshot.payout_network||!['manual_paypal_review','seller_paypal_email'].includes(snapshot.ownership_proof_method)||!snapshot.ownership_proof_verified_at)return fail(409,{error:'Seller PayPal email or payout amount is no longer valid'});
+  if(!paypalPayoutStatus().configured)return fail(503,{error:'Set PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET in Railway first'});
+  return {snapshot};
+ }
  const rail=SELLER_CRYPTO_RAILS[snapshot.provider];
  if(!rail||snapshot.destination_kind!=='crypto'||snapshot.destination_status!=='verified'||snapshot.payout_provider!==snapshot.provider||snapshot.currency!=='USD'||snapshot.destination_currency!=='USD'||snapshot.destination_asset!==rail.asset||snapshot.destination_network!==rail.network||snapshot.payout_asset!==rail.asset||snapshot.payout_network!==rail.network||!isSellerCryptoProofMethod(snapshot.ownership_proof_method)||!snapshot.ownership_proof_verified_at||String(snapshot.payout_amount_units)!==amountMinorToTokenUnits(Number(snapshot.amount_minor),rail.decimals))return fail(409,{error:'Seller wallet, rail or token amount is no longer valid'});
  if(!cryptoPayoutRailConfigReady(snapshot.provider))return fail(503,{error:'Set the payout treasury address for this network first (BEP20_PAYOUT_TREASURY_ADDRESS, TRON_PAYOUT_TREASURY_ADDRESS or SOLANA_PAYOUT_TREASURY_OWNER)'});
@@ -2730,6 +2768,7 @@ app.post('/api/v1/owner/seller-payouts/:id/send',{config:{rateLimit:{max:20,time
  const loaded=await sellerPayoutSnapshot(req.params.id);
  if(!loaded.snapshot)return reply.code(loaded.code).send(loaded.body);
  const snapshot=loaded.snapshot;
+ if(snapshot.provider==='paypal_business')return sendSellerPayPalPayout(req,reply,snapshot);
  const wallet=hotWalletStatus()[snapshot.provider];
  if(!wallet?.configured)return reply.code(503).send({error:'No hot wallet key is set for this network in Railway; pay manually or set the key'});
  if(!wallet.ready)return reply.code(503).send({error:wallet.error||'The hot wallet key does not belong to the configured payout treasury address'});
@@ -2763,11 +2802,13 @@ app.post('/api/v1/owner/seller-payouts/:id/send',{config:{rateLimit:{max:20,time
  catch(error){req.log.warn({err:error,provider:snapshot.provider},'Automatic payout broadcast failed');return reply.code(202).send({status:'broadcast_uncertain',transactionHash:prepared.transactionHash,error:'The network did not confirm receipt. Wait a minute and press Send again: it re-checks the same transaction and never sends twice.'});}
  return {status:'sent',transactionHash:prepared.transactionHash};
 });
-app.post('/api/v1/owner/seller-payouts/:id/pay',{schema:{params:{type:'object',properties:{id:{type:'string',format:'uuid'}}},body:{type:'object',additionalProperties:false,required:['transactionHash'],properties:{transactionHash:{type:'string',minLength:32,maxLength:120}}}}},async(req,reply)=>{
+app.post('/api/v1/owner/seller-payouts/:id/pay',{schema:{params:{type:'object',properties:{id:{type:'string',format:'uuid'}}},body:{type:'object',additionalProperties:false,properties:{transactionHash:{type:'string',minLength:8,maxLength:120}}}}},async(req,reply)=>{
  if(req.user?.role!=='owner')return reply.code(403).send({error:'Owner role required'});
  const loaded=await sellerPayoutSnapshot(req.params.id);
  if(!loaded.snapshot)return reply.code(loaded.code).send(loaded.body);
  const snapshot=loaded.snapshot;
+ if(snapshot.provider==='paypal_business')return settleSellerPayPalPayout(req,reply,snapshot);
+ if(typeof req.body?.transactionHash!=='string'||req.body.transactionHash.trim().length<32)return reply.code(400).send({error:'Paste the transaction hash first'});
  const transactionHash=['usdt_bep20','usdt_trc20'].includes(snapshot.provider)?req.body.transactionHash.trim().toLowerCase():req.body.transactionHash.trim();
  if(snapshot.auto_send_tx_hash&&snapshot.auto_send_tx_hash!==transactionHash)return reply.code(409).send({error:'This payout was already sent automatically; only that transaction can settle it',transactionHash:snapshot.auto_send_tx_hash});
  let verification;
@@ -2799,11 +2840,80 @@ app.post('/api/v1/owner/seller-payouts/:id/pay',{schema:{params:{type:'object',p
 });
 app.post('/api/v1/owner/seller-payouts/:id/reject',{schema:{params:{type:'object',properties:{id:{type:'string',format:'uuid'}}},body:{type:'object',additionalProperties:false,properties:{note:{type:'string',maxLength:500}}}}},async(req,reply)=>{
  if(req.user?.role!=='owner')return reply.code(403).send({error:'Owner role required'});
- const result=await pool.query("UPDATE marketplace_payout_requests SET status='cancelled',reviewed_by=$1,review_note=$2,processed_at=now() WHERE id=$3 AND beneficiary_type='developer' AND status='requested' AND auto_send_tx_hash IS NULL RETURNING id,status",[req.user.id,req.body?.note||null,req.params.id]);
+ const result=await pool.query("UPDATE marketplace_payout_requests SET status='cancelled',reviewed_by=$1,review_note=$2,processed_at=now() WHERE id=$3 AND beneficiary_type='developer' AND status='requested' AND auto_send_tx_hash IS NULL AND auto_send_started_at IS NULL RETURNING id,status",[req.user.id,req.body?.note||null,req.params.id]);
  if(!result.rowCount)return reply.code(409).send({error:'Only open Seller payout requests that were not sent automatically can be rejected'});
  await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_reviewed','payout_request',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({decision:'cancel',via:'owner_console',note:req.body?.note||null})]);
  return result.rows[0];
 });
+// PayPal Seller payouts. Confirm payout creates a one-item PayPal Payouts batch from the platform's
+// PayPal balance; the Seller's balance is only debited once PayPal reports the item SUCCESS.
+async function sendSellerPayPalPayout(req,reply,snapshot){
+ const limits=autoSendLimits();
+ if(Number(snapshot.amount_minor)>limits.maxPerPayoutMinor)return reply.code(409).send({error:'This payout is above the automatic send limit (PAYOUT_AUTO_SEND_MAX_MINOR)'});
+ let receiver;try{receiver=decryptPayoutIdentifier(snapshot.payout_identifier_ciphertext);}catch{return reply.code(409).send({error:'Seller PayPal email is unavailable'});}
+ const client=await pool.connect();let attempt;
+ try{
+  await client.query('BEGIN');
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('seller-payout-auto-send'))");
+  const row=(await client.query("SELECT id,status,amount_minor,destination_id,auto_send_tx_hash,auto_send_started_at,auto_send_attempt FROM marketplace_payout_requests WHERE id=$1 FOR UPDATE",[snapshot.id])).rows[0];
+  if(!row||row.status!=='requested'||row.destination_id!==snapshot.destination_id||String(row.amount_minor)!==String(snapshot.amount_minor)){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout request changed; reload and retry'});}
+  if(row.auto_send_tx_hash){await client.query('ROLLBACK');return reply.code(202).send({status:'already_sent',transactionHash:row.auto_send_tx_hash});}
+  attempt=Number(row.auto_send_attempt||0);
+  if(!row.auto_send_started_at){
+   const spent=(await client.query("SELECT COALESCE(SUM(amount_minor),0)::bigint AS total FROM marketplace_payout_requests WHERE auto_send_started_at>now()-interval '24 hours' AND id<>$1",[snapshot.id])).rows[0].total;
+   if(BigInt(spent)+BigInt(snapshot.amount_minor)>BigInt(limits.dailyLimitMinor)){await client.query('ROLLBACK');return reply.code(409).send({error:'The 24-hour automatic payout limit is reached; raise PAYOUT_AUTO_SEND_DAILY_LIMIT_MINOR or try tomorrow'});}
+   await client.query("UPDATE marketplace_payout_requests SET auto_send_started_at=now(),auto_send_by=$1 WHERE id=$2",[req.user.id,snapshot.id]);
+  }
+  await client.query('COMMIT');
+ }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error;}finally{client.release();}
+ let created;
+ try{created=await createPayPalSellerPayout({payoutId:snapshot.id,attempt,receiver,amountMinor:Number(snapshot.amount_minor),currency:'USD'});}
+ catch(error){
+  req.log.warn({err:{message:error.message,name:error.paypalName},payoutId:snapshot.id,definitive:error.definitive},'PayPal seller payout not created');
+  // PayPal rejected it outright: nothing was sent, so free the request and use a new batch id next time.
+  if(error.definitive)await pool.query("UPDATE marketplace_payout_requests SET auto_send_started_at=NULL,auto_send_by=NULL,auto_send_attempt=auto_send_attempt+1 WHERE id=$1 AND status='requested' AND auto_send_tx_hash IS NULL",[snapshot.id]);
+  return reply.code(error.definitive?502:202).send(error.definitive?{error:error.message}:{status:'broadcast_uncertain',error:error.message});
+ }
+ await pool.query("UPDATE marketplace_payout_requests SET auto_send_tx_hash=$1 WHERE id=$2 AND auto_send_tx_hash IS NULL",[created.batchId,snapshot.id]);
+ await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_auto_sent','payout_request',$2,$3::jsonb)",[req.user.id,snapshot.id,JSON.stringify({provider:'paypal_business',payoutBatchId:created.batchId,senderBatchId:created.senderBatchId,mode:paypalPayoutStatus().mode})]);
+ return {status:'sent',transactionHash:created.batchId};
+}
+async function settleSellerPayPalPayout(req,reply,snapshot){
+ const batchId=snapshot.auto_send_tx_hash;
+ if(!batchId)return reply.code(409).send({error:'Press Confirm payout to send this payout through PayPal first'});
+ let receiver;try{receiver=decryptPayoutIdentifier(snapshot.payout_identifier_ciphertext);}catch{return reply.code(409).send({error:'Seller PayPal email is unavailable'});}
+ let check;
+ try{check=await verifyPayPalPayoutBatch({batchId,senderItemId:snapshot.id,receiver,amountMinor:Number(snapshot.amount_minor),currency:'USD'});}
+ catch(error){req.log.warn({err:error},'PayPal payout status unavailable');return reply.code(503).send({error:'PayPal status is unavailable right now; try again shortly'});}
+ const outcome=classifyPayPalPayoutCheck(check);
+ if(outcome.state==='pending')return reply.code(202).send({status:'pending_provider_confirmation',reason:outcome.reason,message:outcome.message||null});
+ if(outcome.state==='mismatch')return reply.code(409).send({error:'The PayPal batch does not match this payout',reason:outcome.reason});
+ if(outcome.state==='failed'){
+  // Nothing reached the Seller and their balance was never debited; they can request again.
+  const failed=await pool.query("UPDATE marketplace_payout_requests SET status='failed',failure_code=$1,review_note=$2,reviewed_by=$3,processed_at=now() WHERE id=$4 AND status='requested' AND auto_send_tx_hash=$5 RETURNING id",[outcome.code,'PayPal reported the payout as not delivered',req.user.id,snapshot.id,batchId]);
+  if(failed.rowCount)await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_settled','payout_request',$2,$3::jsonb)",[req.user.id,snapshot.id,JSON.stringify({status:'failed',via:'owner_console',provider:'paypal_business',payoutBatchId:batchId,failureCode:outcome.code})]);
+  return reply.code(409).send({status:'failed',error:'PayPal did not deliver this payout ('+outcome.code.replace(/^paypal_/,'').replaceAll('_',' ')+'). The Seller keeps the balance and can request again.'});
+ }
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const payout=(await client.query("SELECT * FROM marketplace_payout_requests WHERE id=$1 FOR UPDATE",[snapshot.id])).rows[0];
+  if(!payout||payout.status!=='requested'||payout.auto_send_tx_hash!==batchId||String(payout.amount_minor)!==String(snapshot.amount_minor)){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout request changed during verification; reload and retry'});}
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('developer'),hashtext($1))",[payout.beneficiary_id]);
+  const accountId=await ensureBillingAccount(client,{type:'seller_payable',ownerRef:payout.beneficiary_id,currency:'USD',normalBalance:'credit'});
+  const clearingId=await ensureBillingAccount(client,{type:'payout_clearing',currency:'USD',normalBalance:'credit'});
+  const cashId=await ensureBillingAccount(client,{type:'psp_clearing',ownerRef:providerClearingOwnerRef('paypal_business'),currency:'USD',normalBalance:'debit'});
+  await lockBillingAccounts(client,[accountId,clearingId]);
+  const balance=BigInt(await getBillingBalance(client,{type:'seller_payable',ownerRef:payout.beneficiary_id,currency:'USD'}));
+  if(balance<BigInt(payout.amount_minor))req.log.error({payoutId:payout.id},'PayPal payout delivered but Seller balance is lower than the payout');
+  await postBalancedTransaction(client,{idempotencyKey:'payout-reserve:'+payout.id,source:'seller_payout',description:'Reserve payout '+payout.id,createdBy:req.user.id,postings:[{accountId,debit:payout.amount_minor},{accountId:clearingId,credit:payout.amount_minor}]});
+  await postBalancedTransaction(client,{idempotencyKey:'payout-paid:'+payout.id,source:'seller_payout',description:'Payout settled '+payout.id,metadata:{providerReference:batchId,payoutItemId:check.payoutItemId,transactionId:check.transactionId,provider:'paypal_business'},createdBy:req.user.id,postings:[{accountId:clearingId,debit:payout.amount_minor},{accountId:cashId,credit:payout.amount_minor}]});
+  await client.query("UPDATE marketplace_payout_requests SET status='paid',reviewed_by=$1,execution_claimed_by=$1,execution_claimed_at=now(),settled_by=$1,provider_reference=$2,settlement_evidence_reference=$3,processed_at=now() WHERE id=$4",[req.user.id,batchId,'owner-console:paypal-payouts-api-verified:'+check.payoutItemId,payout.id]);
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_settled','payout_request',$2,$3::jsonb)",[req.user.id,payout.id,JSON.stringify({status:'paid',via:'owner_console',provider:'paypal_business',payoutBatchId:batchId,payoutItemId:check.payoutItemId})]);
+  await client.query('COMMIT');
+  return {id:payout.id,status:'paid',transactionHash:batchId};
+ }catch(error){await client.query('ROLLBACK').catch(()=>{});if(error.code==='23505')return reply.code(409).send({error:'This PayPal batch is already used by another payout'});throw error;}finally{client.release();}
+}
 app.setNotFoundHandler((req,reply)=>req.url.startsWith('/api/')?reply.code(404).send({error:'Not found'}):reply.code(404).type('text/plain').send('Not found'));
 app.addHook('onClose', async()=>{ if(refundWorkerTimer)clearInterval(refundWorkerTimer); if(sellerWalletTransferTimer)clearInterval(sellerWalletTransferTimer); await runtime.closeAll(); if(pool) await pool.end(); });
 async function syncApiCatalogSourcesIfStale(){
