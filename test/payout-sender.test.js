@@ -85,3 +85,9 @@ test('owner console has a one-click confirm payout that polls on-chain verificat
  assert.match(owner,/\/send'/);
  assert.match(owner,/Confirm payout/);
 });
+
+test('startup logs hot wallet readiness with public address only',()=>{
+ const line=server.split('\n').find(l=>l.includes("'Payout hot wallet '"));
+ assert.ok(line);
+ assert.doesNotMatch(line,/PRIVATE_KEY|SECRET_KEY|process\.env/);
+});
