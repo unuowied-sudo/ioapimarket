@@ -137,7 +137,21 @@ $('api-library-results').addEventListener('click',async e=>{
  if(claim){
   const evidenceUrl=window.prompt('Public HTTPS URL proving API ownership or distribution authorization:');if(!evidenceUrl)return;
   const attestation=window.prompt('Attest that you own or are authorized to distribute this API, including evidence details (minimum 30 characters):');if(!attestation)return;
-  try{await api('/api/v1/publisher/api-library/'+encodeURIComponent(claim.dataset.libraryClaim)+'/claim',{method:'POST',body:JSON.stringify({evidenceUrl,attestation})});notice('Ownership claim submitted for independent Admin review.');await loadApiLibrary();}catch(error){notice(error.message)}
+  const basisInput=(window.prompt('How do you hold the rights to sell this API? Type: owner, licensed, or reseller (written reseller agreement)','owner')||'').trim().toLowerCase();if(!basisInput)return;
+  const rightsBasis=basisInput==='reseller'?'reseller_agreement':basisInput;
+  if(!['owner','licensed','reseller_agreement'].includes(rightsBasis)){notice('Type owner, licensed or reseller.');return;}
+  let licenseProofUrl='';
+  if(rightsBasis!=='owner'){licenseProofUrl=(window.prompt('HTTPS link to the written license or permission (keep a copy; Admin reviews it):')||'').trim();if(!licenseProofUrl)return;}
+  if(!window.confirm('Does the license or permission allow COMMERCIAL resale of this API? Press Cancel if it is non-commercial only or you are unsure.')){notice('This API cannot be sold on the Marketplace unless its license allows commercial resale.');return;}
+  const modificationAllowed=window.confirm('Does the license allow modifying or repackaging the API (for example wrapping it as AI tools)? Press Cancel if it forbids changes.');
+  const attributionRequired=window.confirm('Does the license require attribution (crediting the original provider)?');
+  let attributionText='';
+  if(attributionRequired){attributionText=(window.prompt('Attribution text to show buyers, exactly as the license requires (3-300 characters):')||'').trim();if(!attributionText)return;}
+  const rightsExpiresAt=(window.prompt('Date your rights end (YYYY-MM-DD). Leave empty if they do not expire:')||'').trim();
+  if(!window.confirm('Seller resale terms (full text: /seller-terms.html)\n\nI confirm that I hold the rights to sell and repackage this API within the license scope above, that I keep written proof, that I show any required attribution, and that I am responsible for claims from the API provider. ioapimarket may remove the listing if these rights are disputed or expire.'))return;
+  const rights={rightsBasis,commercialResaleAllowed:true,modificationAllowed,attributionRequired,sellerTermsAccepted:true};
+  if(licenseProofUrl)rights.licenseProofUrl=licenseProofUrl;if(attributionRequired)rights.attributionText=attributionText;if(rightsExpiresAt)rights.rightsExpiresAt=rightsExpiresAt;
+  try{await api('/api/v1/publisher/api-library/'+encodeURIComponent(claim.dataset.libraryClaim)+'/claim',{method:'POST',body:JSON.stringify({evidenceUrl,attestation,...rights})});notice('Ownership claim submitted for independent Admin review.');await loadApiLibrary();}catch(error){notice(error.message)}
  }
  if(imp){
   const slug=window.prompt('Unique listing slug (lowercase letters, numbers and hyphens):');if(!slug)return;

@@ -80,6 +80,7 @@ async function openDetail(slug){
   $('detail-panel').classList.remove('hidden');$('detail-name').textContent=item.name;$('detail-category').textContent=item.category;$('detail-description').textContent=item.description;
   const useCases=Array.isArray(item.use_cases)?item.use_cases:[];
   $('detail-usecases').innerHTML=useCases.length?'<strong>Use cases</strong>'+useCases.map(x=>'<div class="review">'+escapeHtml(x)+'</div>').join(''):'';
+  const attribution=$('detail-attribution');attribution.textContent=item.attribution_text?'Attribution: '+item.attribution_text:'';attribution.classList.toggle('hidden',!item.attribution_text);
   $('detail-meta').textContent=Number(item.average_rating||0).toFixed(1)+' / 5 · '+Number(item.review_count||0)+' reviews · Published '+(item.published_at?new Date(item.published_at).toLocaleDateString():'—');
   $('detail-rating').textContent='★'.repeat(Math.round(Number(item.average_rating||0)))+' '+Number(item.average_rating||0).toFixed(1);
   const plans=Array.isArray(item.plans)?item.plans:[];

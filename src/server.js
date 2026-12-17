@@ -27,6 +27,7 @@ import { verifyBridgeSignature, validateTelegramBridgeEvent, payloadHash } from 
 import { validateClaimRequest, validatePublishResult, deriveClaimToken } from './integrations/telegram-dispatch.js';
 import { openApiTools, callOpenApiTool, validateBuyerToolArgs, classifyUpstreamOutcome, validateUpstreamAuthInput } from './marketplace/buyer-mcp.js';
 import { modernizeOpenApi, diffSpecs } from './marketplace/api-modernizer.js';
+import { resaleRightsSchema, resaleRightsRequired, validateResaleRights, modificationReviewItem } from './marketplace/resale-rights.js';
 import { importApisGuruCatalog, importOpenApiCatalog, importOpenApiSpecUrl, fetchCatalogOpenApiSpec } from './marketplace/api-catalog-import.js';
 import { encryptBankAccount, decryptBankAccount, bankAccountFingerprint, encryptPayoutIdentifier, decryptPayoutIdentifier, payoutIdentifierFingerprint, ensureBillingAccount, postBalancedTransaction, getBillingBalance, buildUsageLedgerPostings, buildOwnerRevenueAllocationPostings, calculatePayoutRequestAvailability, lockBillingAccounts, providerClearingOwnerRef } from './marketplace/billing.js';
 import { PROVIDER_FEE_DISCLOSURE_VERSION, PROVIDER_FEE_DISCLOSURE_TEXT, createPayPalOrder, capturePayPalOrder, verifyBep20Payment, verifySolanaPayment, verifyTrc20Payment, amountMinorToTokenUnits, tronAddressHex, uniqueStablecoinAmount } from './marketplace/alternative-payments.js';
@@ -230,7 +231,7 @@ async function getBuyerEntitledListings(customerId) {
  "FROM api_listings l JOIN LATERAL (SELECT e.id,e.order_item_id,e.call_limit,e.calls_used,CASE WHEN e.charge_model IS NULL THEN e.call_limit ELSE e.included_calls END AS included_calls,CASE WHEN e.charge_model IS NULL THEN e.call_limit ELSE e.max_calls END AS max_calls,e.overage_enabled,e.overage_price_minor,e.per_call_price_minor,COALESCE(e.charge_model,'per_skill') AS charge_model,COALESCE(e.currency,o.currency) AS currency,e.status,e.granted_at,e.expires_at FROM api_purchase_entitlements e "+
  "JOIN marketplace_order_items oi ON oi.id=e.order_item_id JOIN marketplace_orders o ON o.id=oi.order_id "+
  "WHERE e.customer_id=$1 AND e.listing_id=l.id AND e.status='active' AND o.status='paid' AND (e.expires_at IS NULL OR e.expires_at>now()) ORDER BY e.granted_at DESC LIMIT 1) e ON true "+
- "JOIN developer_profiles d ON d.id=l.developer_id WHERE l.status='approved' AND d.verification_status='verified' ORDER BY l.name";
+ "JOIN developer_profiles d ON d.id=l.developer_id WHERE l.status='approved' AND d.verification_status='verified' AND (l.rights_expires_at IS NULL OR l.rights_expires_at>now()) ORDER BY l.name";
  return (await pool.query(sql,[customerId])).rows;
 }
 async function buyerTools(customerId,req) {
@@ -282,7 +283,7 @@ app.post('/api/v1/customers/orders',{schema:{body:{type:'object',additionalPrope
  try{
   await client.query('BEGIN');
   await client.query("SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))",[customer.id,req.body.listingId]);
-  const listing=(await client.query("SELECT l.id,l.slug,l.name,l.developer_id FROM api_listings l JOIN developer_profiles d ON d.id=l.developer_id WHERE l.id=$1 AND l.status='approved' AND d.verification_status='verified' FOR SHARE OF l,d",[req.body.listingId])).rows[0];
+  const listing=(await client.query("SELECT l.id,l.slug,l.name,l.developer_id FROM api_listings l JOIN developer_profiles d ON d.id=l.developer_id WHERE l.id=$1 AND l.status='approved' AND d.verification_status='verified' AND (l.rights_expires_at IS NULL OR l.rights_expires_at>now()) FOR SHARE OF l,d",[req.body.listingId])).rows[0];
   if(!listing){await client.query('ROLLBACK');return reply.code(404).send({error:'Approved API listing not found'});}
   const pricing=req.body.planId
    ? (await client.query("SELECT id AS plan_id,tier AS plan_tier,charge_model,currency,CASE WHEN charge_model='per_skill' THEN 'subscription' ELSE 'pay_as_you_go' END AS model,price_minor AS unit_amount_minor,billing_interval,included_calls,0::bigint AS free_calls,per_call_price_minor AS price_per_call_minor,max_calls,overage_enabled,overage_price_minor FROM api_listing_plans WHERE id=$1 AND listing_id=$2 AND is_active=true FOR SHARE",[req.body.planId,listing.id])).rows[0]
@@ -662,27 +663,28 @@ app.get('/api/v1/publisher/api-library',async(req,reply)=>{
  const {rows}=await pool.query("SELECT e.id,e.provider_name,e.name,e.description,e.category,e.api_version,e.spec_format,e.spec_url,e.documentation_url,e.source_url,e.logo_url,e.license_name,e.license_url,e.status,EXISTS(SELECT 1 FROM marketplace_api_catalog_claims c WHERE c.catalog_entry_id=e.id AND c.developer_id=$1 AND c.status='pending') AS claim_pending,EXISTS(SELECT 1 FROM marketplace_api_catalog_claims c WHERE c.catalog_entry_id=e.id AND c.developer_id=$1 AND c.status='approved') AS claim_approved FROM marketplace_api_catalog_entries e WHERE e.status IN ('discovered','claim_pending','claimed') AND ($2='' OR e.name ILIKE '%'||$2||'%' OR e.provider_name ILIKE '%'||$2||'%' OR e.description ILIKE '%'||$2||'%') AND ($3='' OR e.category ILIKE $3) ORDER BY e.name LIMIT $4",[profile.id,q,category,limit]);
  return {items:rows};
 });
-app.post('/api/v1/publisher/api-library/:id/claim',{schema:{body:{type:'object',additionalProperties:false,required:['evidenceUrl','attestation'],properties:{evidenceUrl:{type:'string',format:'uri',maxLength:2048},attestation:{type:'string',minLength:30,maxLength:2000}}}}},async(req,reply)=>{
+app.post('/api/v1/publisher/api-library/:id/claim',{schema:{body:{type:'object',additionalProperties:false,required:['evidenceUrl','attestation',...resaleRightsRequired],properties:{evidenceUrl:{type:'string',format:'uri',maxLength:2048},attestation:{type:'string',minLength:30,maxLength:2000},...resaleRightsSchema}}}},async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  const profile=(await pool.query("SELECT id,verification_status FROM developer_profiles WHERE owner_user_id=$1",[req.user.id])).rows[0];
  if(!profile)return reply.code(409).send({error:'Create a Seller profile first'});
  if(profile.verification_status!=='verified')return reply.code(403).send({error:'Seller verification is required before claiming a catalog API'});
  let evidence;try{evidence=new URL(req.body.evidenceUrl);}catch{return reply.code(400).send({error:'Invalid ownership evidence URL'});}
  if(evidence.protocol!=='https:'||evidence.username||evidence.password)return reply.code(400).send({error:'Ownership evidence must be a public HTTPS URL'});
+ const declared=validateResaleRights(req.body);if(!declared.ok)return reply.code(400).send({error:declared.error});const rights=declared.rights;
  const entry=(await pool.query("SELECT id,status FROM marketplace_api_catalog_entries WHERE id=$1",[req.params.id])).rows[0];
  if(!entry)return reply.code(404).send({error:'API catalog entry not found'});
  if(!['discovered','claim_pending'].includes(entry.status))return reply.code(409).send({error:'This catalog entry is already claimed or unavailable'});
  try{
-  const claim=(await pool.query("INSERT INTO marketplace_api_catalog_claims(catalog_entry_id,developer_id,claimant_user_id,evidence_url,attestation) VALUES($1,$2,$3,$4,$5) RETURNING id,status,created_at",[entry.id,profile.id,req.user.id,evidence.toString(),req.body.attestation.trim()])).rows[0];
+  const claim=(await pool.query("INSERT INTO marketplace_api_catalog_claims(catalog_entry_id,developer_id,claimant_user_id,evidence_url,attestation,rights_basis,license_proof_url,commercial_resale_allowed,modification_allowed,attribution_required,attribution_text,rights_expires_at,seller_terms_version,seller_terms_accepted_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,now()) RETURNING id,status,created_at",[entry.id,profile.id,req.user.id,evidence.toString(),req.body.attestation.trim(),rights.rightsBasis,rights.licenseProofUrl,rights.commercialResaleAllowed,rights.modificationAllowed,rights.attributionRequired,rights.attributionText,rights.rightsExpiresAt,rights.termsVersion])).rows[0];
   await pool.query("UPDATE marketplace_api_catalog_entries SET status='claim_pending',updated_at=now() WHERE id=$1 AND status='discovered'",[entry.id]);
-  await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'marketplace.api_catalog_claim_submitted','api_catalog_entry',$2,$3::jsonb)",[req.user.id,entry.id,JSON.stringify({claimId:claim.id,developerId:profile.id})]);
+  await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'marketplace.api_catalog_claim_submitted','api_catalog_entry',$2,$3::jsonb)",[req.user.id,entry.id,JSON.stringify({claimId:claim.id,developerId:profile.id,rights})]);
   return reply.code(201).send(claim);
  }catch(error){if(error.code==='23505')return reply.code(409).send({error:'A claim for this Seller and API is already pending'});throw error;}
 });
 app.get('/api/v1/admin/api-library/claims',async(req,reply)=>{
  if(!pool)return reply.code(503).send({error:'Database is required'});
  if(!['owner','admin'].includes(req.user.role))return reply.code(403).send({error:'Owner/admin access required'});
- const {rows}=await pool.query("SELECT c.id,c.status,c.evidence_url,c.attestation,c.created_at,e.name AS api_name,e.provider_name,e.spec_url,d.display_name AS seller_name,d.technical_email FROM marketplace_api_catalog_claims c JOIN marketplace_api_catalog_entries e ON e.id=c.catalog_entry_id JOIN developer_profiles d ON d.id=c.developer_id WHERE c.status='pending' ORDER BY c.created_at ASC LIMIT 100");
+ const {rows}=await pool.query("SELECT c.id,c.status,c.evidence_url,c.attestation,c.created_at,c.rights_basis,c.license_proof_url,c.commercial_resale_allowed,c.modification_allowed,c.attribution_required,c.attribution_text,c.rights_expires_at,c.seller_terms_version,e.name AS api_name,e.provider_name,e.license_name,e.license_url,e.spec_url,d.display_name AS seller_name,d.technical_email FROM marketplace_api_catalog_claims c JOIN marketplace_api_catalog_entries e ON e.id=c.catalog_entry_id JOIN developer_profiles d ON d.id=c.developer_id WHERE c.status='pending' ORDER BY c.created_at ASC LIMIT 100");
  return {items:rows};
 });
 app.post('/api/v1/admin/api-library/claims/:id/review',{schema:{body:{type:'object',additionalProperties:false,required:['decision'],properties:{decision:{type:'string',enum:['approved','rejected']},note:{type:'string',maxLength:1000}}}}},async(req,reply)=>{
@@ -691,10 +693,12 @@ app.post('/api/v1/admin/api-library/claims/:id/review',{schema:{body:{type:'obje
  const client=await pool.connect();
  try{
   await client.query('BEGIN');
-  const claim=(await client.query("SELECT c.id,c.catalog_entry_id,c.developer_id,c.status FROM marketplace_api_catalog_claims c JOIN marketplace_api_catalog_entries e ON e.id=c.catalog_entry_id WHERE c.id=$1 FOR UPDATE OF c,e",[req.params.id])).rows[0];
+  const claim=(await client.query("SELECT c.id,c.catalog_entry_id,c.developer_id,c.status,c.commercial_resale_allowed,c.seller_terms_version,c.rights_expires_at FROM marketplace_api_catalog_claims c JOIN marketplace_api_catalog_entries e ON e.id=c.catalog_entry_id WHERE c.id=$1 FOR UPDATE OF c,e",[req.params.id])).rows[0];
   if(!claim){await client.query('ROLLBACK');return reply.code(404).send({error:'Catalog claim not found'});}
   if(claim.status!=='pending'){await client.query('ROLLBACK');return reply.code(409).send({error:'Catalog claim has already been reviewed'});}
   const decision=req.body.decision;
+  if(decision==='approved'&&(claim.commercial_resale_allowed!==true||!claim.seller_terms_version)){await client.query('ROLLBACK');return reply.code(409).send({error:'This claim has no declared resale permission. Reject it and ask the Seller to submit a new claim with the license scope.'});}
+  if(decision==='approved'&&claim.rights_expires_at&&new Date(claim.rights_expires_at)<=new Date()){await client.query('ROLLBACK');return reply.code(409).send({error:'The declared resale rights have already expired.'});}
   await client.query("UPDATE marketplace_api_catalog_claims SET status=$1,reviewed_by=$2,review_note=$3,reviewed_at=now() WHERE id=$4",[decision,req.user.id,req.body.note||null,claim.id]);
   if(decision==='approved'){await client.query("UPDATE marketplace_api_catalog_entries SET status='claimed',updated_at=now() WHERE id=$1",[claim.catalog_entry_id]);await client.query("UPDATE marketplace_api_catalog_claims SET status='rejected',reviewed_by=$2,review_note='Another ownership claim was approved',reviewed_at=now() WHERE catalog_entry_id=$1 AND status='pending' AND id<>$3",[claim.catalog_entry_id,req.user.id,claim.id]);}
   else if(!(await client.query("SELECT 1 FROM marketplace_api_catalog_claims WHERE catalog_entry_id=$1 AND status='pending' AND id<>$2 LIMIT 1",[claim.catalog_entry_id,claim.id])).rowCount)await client.query("UPDATE marketplace_api_catalog_entries SET status='discovered',updated_at=now() WHERE id=$1 AND status='claim_pending'",[claim.catalog_entry_id]);
@@ -720,11 +724,17 @@ app.post('/api/v1/publisher/api-library/:id/import',{schema:{body:{type:'object'
   const entry=(await client.query("SELECT e.* FROM marketplace_api_catalog_entries e WHERE e.id=$1 AND e.status='claimed' AND EXISTS(SELECT 1 FROM marketplace_api_catalog_claims c WHERE c.catalog_entry_id=e.id AND c.developer_id=$2 AND c.status='approved') FOR UPDATE",[req.params.id,profile.id])).rows[0];
   if(!entry){await client.query('ROLLBACK');return reply.code(409).send({error:'API ownership claim changed during import'});}
   if(entry.linked_listing_id){await client.query('ROLLBACK');return reply.code(409).send({error:'This catalog API is already linked to a marketplace listing'});}
+  const rightsClaim=(await client.query("SELECT id,rights_basis,license_proof_url,commercial_resale_allowed,modification_allowed,attribution_required,attribution_text,rights_expires_at,seller_terms_version FROM marketplace_api_catalog_claims WHERE catalog_entry_id=$1 AND developer_id=$2 AND status='approved' LIMIT 1",[entry.id,profile.id])).rows[0];
+  if(!rightsClaim||rightsClaim.commercial_resale_allowed!==true){await client.query('ROLLBACK');return reply.code(409).send({error:'The approved claim has no declared resale permission. Submit a new claim with the license scope.'});}
+  if(rightsClaim.rights_expires_at&&new Date(rightsClaim.rights_expires_at)<=new Date()){await client.query('ROLLBACK');return reply.code(409).send({error:'Your declared resale rights for this API have expired.'});}
+  const resaleRights={claimId:rightsClaim.id,rightsBasis:rightsClaim.rights_basis,licenseProofUrl:rightsClaim.license_proof_url,commercialResaleAllowed:true,modificationAllowed:rightsClaim.modification_allowed,attributionRequired:rightsClaim.attribution_required,attributionText:rightsClaim.attribution_text,rightsExpiresAt:rightsClaim.rights_expires_at,termsVersion:rightsClaim.seller_terms_version};
   let modern;try{modern=modernizeOpenApi(spec,{sourceName:'catalog:'+entry.source_id,sourceUrl:entry.source_url,specUrl:entry.spec_url,licenseName:entry.license_name,licenseUrl:entry.license_url,termsUrl:entry.terms_url,category:entry.category,name:entry.name,timeoutMs:req.body.timeoutMs||30000});}catch(error){await client.query('ROLLBACK');req.log.warn({err:error},'Catalog OpenAPI modernization failed');return reply.code(422).send({error:'API specification could not be safely modernized'});}
+  const licenseItem=modificationReviewItem(rightsClaim.modification_allowed);
+  if(licenseItem){modern.reviewItems=[...modern.reviewItems,licenseItem];modern.reviewRequired=true;}
   const importedName=String(entry.name||'Imported API').trim().slice(0,160)||'Imported API';
   const rawDescription=String(entry.description||'').trim();
   const importedDescription=(rawDescription.length>=20?rawDescription:'Imported API definition. Seller must complete documentation, verify rights, and configure pricing before review.').slice(0,4000);
-  const listing=(await client.query("INSERT INTO api_listings(developer_id,slug,name,category,description,use_cases,base_url,health_check_url,openapi_document,upstream_auth_ref,upstream_auth_type,rate_limit_per_minute,timeout_ms,privacy_declaration) VALUES($1,$2,$3,$4,$5,'[]'::jsonb,$6,$7,$8::jsonb,$9,CASE WHEN $9::text IS NULL THEN 'none' ELSE 'env_ref' END,$10,$11,$12::jsonb) RETURNING id,slug,name,status,created_at",[profile.id,req.body.slug,importedName,entry.category,importedDescription,base.url.toString(),health.url.toString(),JSON.stringify(modern.transformedSpec),req.body.upstreamAuthRef||null,req.body.rateLimitPerMinute||60,req.body.timeoutMs||30000,JSON.stringify(req.body.privacyDeclaration)])).rows[0];
+  const listing=(await client.query("INSERT INTO api_listings(developer_id,slug,name,category,description,use_cases,base_url,health_check_url,openapi_document,upstream_auth_ref,upstream_auth_type,rate_limit_per_minute,timeout_ms,privacy_declaration,resale_rights,attribution_text,rights_expires_at) VALUES($1,$2,$3,$4,$5,'[]'::jsonb,$6,$7,$8::jsonb,$9,CASE WHEN $9::text IS NULL THEN 'none' ELSE 'env_ref' END,$10,$11,$12::jsonb,$13::jsonb,$14,$15) RETURNING id,slug,name,status,created_at",[profile.id,req.body.slug,importedName,entry.category,importedDescription,base.url.toString(),health.url.toString(),JSON.stringify(modern.transformedSpec),req.body.upstreamAuthRef||null,req.body.rateLimitPerMinute||60,req.body.timeoutMs||30000,JSON.stringify(req.body.privacyDeclaration),JSON.stringify(resaleRights),rightsClaim.attribution_required?rightsClaim.attribution_text:null,rightsClaim.rights_expires_at])).rows[0];
   await client.query("INSERT INTO marketplace_api_modernizations(listing_id,catalog_entry_id,transform_version,source_format,source_sha256,transformed_sha256,source_spec,transformed_spec,changes,review_items,limitations,metrics,provenance,sdk_metadata,quality_score,security_score,efficiency_score,review_required,review_status) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9::jsonb,$10::jsonb,$11::jsonb,$12::jsonb,$13::jsonb,$14::jsonb,$15,$16,$17,$18,$19)",[listing.id,entry.id,modern.transformVersion,modern.sourceFormat,modern.sourceSha256,modern.transformedSha256,JSON.stringify(spec),JSON.stringify(modern.transformedSpec),JSON.stringify(modern.changes),JSON.stringify(modern.reviewItems),JSON.stringify(modern.limitations),JSON.stringify(modern.metrics),JSON.stringify(modern.provenance),JSON.stringify(modern.sdk),modern.scores.quality,modern.scores.security,modern.scores.efficiency,modern.reviewRequired,modern.reviewRequired?'pending':'not_required']);
   await client.query("UPDATE marketplace_api_catalog_entries SET status='imported',linked_listing_id=$2,updated_at=now() WHERE id=$1",[entry.id,listing.id]);
   await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'marketplace.api_catalog_listing_imported','api_listing',$2,$3::jsonb)",[req.user.id,listing.id,JSON.stringify({catalogEntryId:entry.id,sourceId:entry.source_id})]);
@@ -1043,10 +1053,10 @@ app.get('/api/v1/storefront/apis', async (req, reply) => {
    WHERE usage_date >= current_date-30 GROUP BY listing_id) u ON u.listing_id=l.id
   LEFT JOIN (SELECT listing_id,avg(rating)::numeric(3,2) AS average_rating,count(*)::int AS review_count
    FROM api_customer_reviews WHERE status='published' GROUP BY listing_id) r ON r.listing_id=l.id
-  WHERE l.status='approved' AND ($1='' OR l.category ILIKE $1) AND
+  WHERE l.status='approved' AND (l.rights_expires_at IS NULL OR l.rights_expires_at>now()) AND ($1='' OR l.category ILIKE $1) AND
    ($2='' OR l.name ILIKE '%'||$2||'%' OR l.description ILIKE '%'||$2||'%')
   ORDER BY ${orderBy} LIMIT $3 OFFSET $4`,[category,q,limit,offset]);
- const total=(await pool.query(`SELECT count(*)::int AS total FROM api_listings WHERE status='approved'
+ const total=(await pool.query(`SELECT count(*)::int AS total FROM api_listings WHERE status='approved' AND (rights_expires_at IS NULL OR rights_expires_at>now())
   AND ($1='' OR category ILIKE $1) AND ($2='' OR name ILIKE '%'||$2||'%' OR description ILIKE '%'||$2||'%')`,[category,q])).rows[0].total;
  return {items:rows,total,limit,offset,sort};
 });
@@ -1066,19 +1076,20 @@ app.get('/api/v1/storefront/apis/popular', async (req, reply) => {
    WHERE usage_date >= current_date-30 GROUP BY listing_id) u ON u.listing_id=l.id
   LEFT JOIN (SELECT listing_id,avg(rating)::numeric(3,2) AS average_rating,count(*)::int AS review_count
    FROM api_customer_reviews WHERE status='published' GROUP BY listing_id) r ON r.listing_id=l.id
-  WHERE l.status='approved' ORDER BY usage_count DESC,average_rating DESC,review_count DESC LIMIT $1`,[limit]);
+  WHERE l.status='approved' AND (l.rights_expires_at IS NULL OR l.rights_expires_at>now()) ORDER BY usage_count DESC,average_rating DESC,review_count DESC LIMIT $1`,[limit]);
  return {items:rows,periodDays:30,ranking:'successful_api_calls_then_rating'};
 });
 app.get('/api/v1/storefront/apis/:slug', async (req, reply) => {
  if(!pool)return reply.code(503).send({error:'Database is required'});
  const {rows}=await pool.query(`SELECT l.id,l.slug,l.name,l.category,l.description,l.use_cases,l.icon_url,
   p.model AS pricing_model,p.currency,p.unit_amount_minor,p.billing_interval,p.included_calls,p.price_per_call_minor,p.free_calls,
-  COALESCE(r.average_rating,0)::numeric(3,2) AS average_rating,COALESCE(r.review_count,0)::int AS review_count,l.published_at
+  COALESCE(r.average_rating,0)::numeric(3,2) AS average_rating,COALESCE(r.review_count,0)::int AS review_count,l.published_at,
+  l.attribution_text,l.rights_expires_at,l.resale_rights->>'rightsBasis' AS rights_basis
   FROM api_listings l LEFT JOIN LATERAL (SELECT model,currency,unit_amount_minor,billing_interval,included_calls,price_per_call_minor,free_calls
    FROM api_listing_pricing WHERE listing_id=l.id AND is_active=true ORDER BY created_at DESC LIMIT 1) p ON true
   LEFT JOIN (SELECT listing_id,avg(rating)::numeric(3,2) AS average_rating,count(*)::int AS review_count
    FROM api_customer_reviews WHERE status='published' GROUP BY listing_id) r ON r.listing_id=l.id
-  WHERE l.slug=$1 AND l.status='approved'`,[req.params.slug]);
+  WHERE l.slug=$1 AND l.status='approved' AND (l.rights_expires_at IS NULL OR l.rights_expires_at>now())`,[req.params.slug]);
  if(!rows[0])return reply.code(404).send({error:'API listing not found'});
  const plans=(await pool.query("SELECT id,tier,charge_model,currency,billing_interval,price_minor,included_calls,max_calls,per_call_price_minor,overage_enabled,overage_price_minor FROM api_listing_plans WHERE listing_id=$1 AND is_active=true ORDER BY CASE tier WHEN 'basic' THEN 1 WHEN 'plus' THEN 2 ELSE 3 END,billing_interval",[rows[0].id])).rows;
  return {...rows[0],plans};

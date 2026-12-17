@@ -23,3 +23,15 @@ Individual API definitions may have terms and licenses different from the direct
 Platform commission is fixed at 15% (1,500 basis points) on successful monetized API purchases and metered API usage. Seller earnings are 85%. Free plans and free/included calls do not create commission revenue. Refunds reverse the corresponding ledger allocation using the existing refund workflow.
 
 All purchases, entitlements, usage metering, wallet charges, payment rails, clearing accounts, ledger, refunds, reviews, analytics, and Seller payouts continue to use the existing marketplace systems. Catalog discovery never writes financial ledger entries.
+
+## Resale and repackaging rights
+
+A Seller may resell or repackage a catalog API only within the rights they hold. When claiming an entry the Seller declares, themselves:
+
+- how they hold the rights: API owner, licensed, or written reseller agreement;
+- a public HTTPS link to the written license or permission (required unless they are the owner);
+- that the license allows commercial resale (claims without it are refused);
+- whether modification or repackaging is allowed, whether attribution is required and the exact attribution text, and when the rights expire;
+- acceptance of the [Seller resale terms](../public/seller-terms.html) (version `seller-resale-v1`).
+
+Owner/Admin sees the declared scope next to the ownership and license evidence and cannot approve a claim without declared resale permission. On import, the scope is copied to the listing (`api_listings.resale_rights`). If modification is not allowed, the modernization record gets a `license_no_modification` item that must be reviewed before the listing can be approved. Required attribution is shown to buyers on the listing. When the declared rights expire, the listing leaves the storefront, cannot be purchased and stops serving calls.

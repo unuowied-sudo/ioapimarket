@@ -80,7 +80,7 @@ test('address confirmation needs the exact address and is allowed only for selle
   try {
     const address = '0x' + randomBytes(20).toString('hex');
     const { user, profile, dest } = await seedSeller(pool, address);
-    const wrong = await confirmAddressWithoutProof(pool, { destinationId: dest.id, profileId: profile.id, typedAddress: address.slice(0, -1) + '0', actorId: user.id, env });
+    const wrong = await confirmAddressWithoutProof(pool, { destinationId: dest.id, profileId: profile.id, typedAddress: address.slice(0, -1) + (address.endsWith('0') ? '1' : '0'), actorId: user.id, env });
     assert.equal(wrong.status, 400);
     const ok = await confirmAddressWithoutProof(pool, { destinationId: dest.id, profileId: profile.id, typedAddress: address.toUpperCase().replace('0X', '0x'), actorId: user.id, env });
     assert.equal(ok.proofMethod, 'address_confirmation');
