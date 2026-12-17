@@ -38,6 +38,7 @@ import { normalizeExternalReference } from './marketplace/provider-references.js
 import { verifyPayPalPayoutBatch } from './marketplace/provider-payouts.js';
 import { getPayoneerMassPayoutConfig } from './integrations/payoneer.js';
 import { runPaymentRuntimeReadiness } from './marketplace/payment-readiness.js';
+import { hotWalletStatus, autoSendLimits, preparePayoutTransfer } from './marketplace/payout-sender.js';
 import { listSellerProfiles, approveSellerAndConnectWallets, SELLER_WALLET_ONBOARDING_STATUSES } from './marketplace/seller-profiles.js';
 import { isSellerCryptoProofMethod, payoutAddressProblem, issueTransferChallenge, checkTransferVerification, sweepPendingTransferVerifications, confirmAddressWithoutProof, challengeView, sellerWalletCoolingHours, sellerPayoutMinimumMinor } from './marketplace/seller-wallet-transfer.js';
 const MARKETPLACE_COMMISSION_BPS=1500;
@@ -2693,21 +2694,71 @@ app.post('/api/v1/admin/marketplace-refunds/:usageId/resolve',{schema:{body:{typ
 const SELLER_CRYPTO_RAILS={usdt_trc20:{asset:'USDT',network:'TRC20',decimals:6},usdt_bep20:{asset:'USDT',network:'BEP20',decimals:18},usdc_solana:{asset:'USDC',network:'SOLANA',decimals:6}};
 app.get('/api/v1/owner/seller-payouts',async(req,reply)=>{
  if(req.user?.role!=='owner')return reply.code(403).send({error:'Owner role required'});
- const {rows}=await pool.query("SELECT p.id,p.amount_minor,p.currency,p.payout_provider,p.payout_asset,p.payout_network,p.payout_amount_units,p.status,p.requested_at,dp.display_name AS seller_name,dp.verification_status AS seller_status,d.provider,d.destination_kind,d.status AS destination_status,d.payout_identifier_ciphertext FROM marketplace_payout_requests p JOIN developer_profiles dp ON dp.id=p.beneficiary_id JOIN marketplace_payout_destinations d ON d.id=p.destination_id WHERE p.beneficiary_type='developer' AND p.status='requested' ORDER BY p.requested_at ASC LIMIT 100");
- const items=rows.map(({payout_identifier_ciphertext,...row})=>{let address=null;try{address=row.destination_kind==='crypto'?decryptPayoutIdentifier(payout_identifier_ciphertext):null;}catch{}return {...row,destination_address:address,treasury_ready:cryptoPayoutRailConfigReady(row.provider)};});
+ const {rows}=await pool.query("SELECT p.id,p.amount_minor,p.currency,p.payout_provider,p.payout_asset,p.payout_network,p.payout_amount_units,p.status,p.requested_at,p.auto_send_tx_hash,dp.display_name AS seller_name,dp.verification_status AS seller_status,d.provider,d.destination_kind,d.status AS destination_status,d.payout_identifier_ciphertext FROM marketplace_payout_requests p JOIN developer_profiles dp ON dp.id=p.beneficiary_id JOIN marketplace_payout_destinations d ON d.id=p.destination_id WHERE p.beneficiary_type='developer' AND p.status='requested' ORDER BY p.requested_at ASC LIMIT 100");
+ const hotWallets=hotWalletStatus();
+ const items=rows.map(({payout_identifier_ciphertext,...row})=>{let address=null;try{address=row.destination_kind==='crypto'?decryptPayoutIdentifier(payout_identifier_ciphertext):null;}catch{}return {...row,destination_address:address,treasury_ready:cryptoPayoutRailConfigReady(row.provider),auto_send_ready:Boolean(hotWallets[row.provider]?.ready)};});
  if(items.length)await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.seller_payout_queue_viewed','payout_request',NULL,$2::jsonb)",[req.user.id,JSON.stringify({count:items.length})]);
  return {items};
 });
+async function sellerPayoutSnapshot(id){
+ const fail=(code,body)=>({code,body});
+ const snapshot=(await pool.query("SELECT p.*,d.provider,d.destination_kind,d.payout_currency AS destination_currency,d.payout_asset AS destination_asset,d.payout_network AS destination_network,d.payout_identifier_ciphertext,d.payout_identifier_fingerprint,d.ownership_proof_method,d.ownership_proof_verified_at,d.status AS destination_status,dp.verification_status AS seller_status FROM marketplace_payout_requests p JOIN marketplace_payout_destinations d ON d.id=p.destination_id JOIN developer_profiles dp ON dp.id=p.beneficiary_id WHERE p.id=$1 AND p.beneficiary_type='developer'",[id])).rows[0];
+ if(!snapshot)return fail(404,{error:'Seller payout request not found'});
+ if(snapshot.status!=='requested')return fail(409,{error:'Only open payout requests can be paid'});
+ if(snapshot.seller_status!=='verified')return fail(409,{error:'Verify the Seller before paying out'});
+ const rail=SELLER_CRYPTO_RAILS[snapshot.provider];
+ if(!rail||snapshot.destination_kind!=='crypto'||snapshot.destination_status!=='verified'||snapshot.payout_provider!==snapshot.provider||snapshot.currency!=='USD'||snapshot.destination_currency!=='USD'||snapshot.destination_asset!==rail.asset||snapshot.destination_network!==rail.network||snapshot.payout_asset!==rail.asset||snapshot.payout_network!==rail.network||!isSellerCryptoProofMethod(snapshot.ownership_proof_method)||!snapshot.ownership_proof_verified_at||String(snapshot.payout_amount_units)!==amountMinorToTokenUnits(Number(snapshot.amount_minor),rail.decimals))return fail(409,{error:'Seller wallet, rail or token amount is no longer valid'});
+ if(!cryptoPayoutRailConfigReady(snapshot.provider))return fail(503,{error:'Set the payout treasury address for this network first (BEP20_PAYOUT_TREASURY_ADDRESS, TRON_PAYOUT_TREASURY_ADDRESS or SOLANA_PAYOUT_TREASURY_OWNER)'});
+ return {snapshot};
+}
+// Sends the payout from the server hot wallet. The signed transaction id is saved before the
+// broadcast; the payout is only marked paid by /pay once that transaction is verified on-chain.
+const AUTO_SEND_RETRY_AFTER_MS=15*60*1000;
+app.post('/api/v1/owner/seller-payouts/:id/send',{config:{rateLimit:{max:20,timeWindow:'15 minutes'}},schema:{params:{type:'object',properties:{id:{type:'string',format:'uuid'}}}}},async(req,reply)=>{
+ if(req.user?.role!=='owner')return reply.code(403).send({error:'Owner role required'});
+ const loaded=await sellerPayoutSnapshot(req.params.id);
+ if(!loaded.snapshot)return reply.code(loaded.code).send(loaded.body);
+ const snapshot=loaded.snapshot;
+ const wallet=hotWalletStatus()[snapshot.provider];
+ if(!wallet?.configured)return reply.code(503).send({error:'No hot wallet key is set for this network in Railway; pay manually or set the key'});
+ if(!wallet.ready)return reply.code(503).send({error:wallet.error||'The hot wallet key does not belong to the configured payout treasury address'});
+ const limits=autoSendLimits();
+ if(Number(snapshot.amount_minor)>limits.maxPerPayoutMinor)return reply.code(409).send({error:'This payout is above the automatic send limit; pay it manually'});
+ let recipient;try{recipient=decryptPayoutIdentifier(snapshot.payout_identifier_ciphertext);}catch{return reply.code(409).send({error:'Seller wallet address is unavailable'});}
+ const client=await pool.connect();let prepared;
+ try{
+  await client.query('BEGIN');
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('seller-payout-auto-send'))");
+  const row=(await client.query("SELECT id,status,amount_minor,destination_id,payout_amount_units,auto_send_tx_hash,auto_send_nonce,auto_send_started_at FROM marketplace_payout_requests WHERE id=$1 FOR UPDATE",[snapshot.id])).rows[0];
+  if(!row||row.status!=='requested'||row.destination_id!==snapshot.destination_id||String(row.payout_amount_units)!==String(snapshot.payout_amount_units)){await client.query('ROLLBACK');return reply.code(409).send({error:'Payout request changed; reload and retry'});}
+  if(row.auto_send_tx_hash){
+   const age=Date.now()-new Date(row.auto_send_started_at).getTime();
+   let check=null;try{check=await verifyOutgoingCryptoPayoutTransfer({provider:snapshot.provider,recipientCiphertext:snapshot.payout_identifier_ciphertext,expectedUnits:String(snapshot.payout_amount_units),transactionHash:row.auto_send_tx_hash});}catch{}
+   const lost=age>AUTO_SEND_RETRY_AFTER_MS&&['not_found','not_finalized_or_not_found','not_solidified_or_not_found'].includes(check?.reason);
+   if(!lost){await client.query('ROLLBACK');return reply.code(202).send({status:'already_sent',transactionHash:row.auto_send_tx_hash});}
+   // TRON and Solana transactions expire within minutes, so a lost one can never land later. An EVM
+   // transaction can stay pending indefinitely, so a BEP20 resend is refused to rule out paying twice.
+   if(snapshot.provider==='usdt_bep20'){await client.query('ROLLBACK');return reply.code(409).send({error:'The earlier BEP20 transaction was not found after 15 minutes. Check the treasury wallet on BscScan before paying this request manually.',transactionHash:row.auto_send_tx_hash});}
+  }
+  const spent=(await client.query("SELECT COALESCE(SUM(amount_minor),0)::bigint AS total FROM marketplace_payout_requests WHERE auto_send_started_at>now()-interval '24 hours' AND id<>$1",[snapshot.id])).rows[0].total;
+  if(BigInt(spent)+BigInt(snapshot.amount_minor)>BigInt(limits.dailyLimitMinor)){await client.query('ROLLBACK');return reply.code(409).send({error:'The 24-hour automatic payout limit is reached; pay manually or raise PAYOUT_AUTO_SEND_DAILY_LIMIT_MINOR'});}
+  try{prepared=await preparePayoutTransfer(snapshot.provider,{recipient,units:String(snapshot.payout_amount_units)});}
+  catch(error){await client.query('ROLLBACK');req.log.warn({err:error,provider:snapshot.provider},'Automatic payout could not be prepared');return reply.code(502).send({error:'Could not prepare the transfer: '+String(error.message||'unknown error').slice(0,200)});}
+  await client.query("UPDATE marketplace_payout_requests SET auto_send_tx_hash=$1,auto_send_nonce=$2,auto_send_started_at=now(),auto_send_by=$3 WHERE id=$4",[prepared.transactionHash,prepared.nonce??null,req.user.id,snapshot.id]);
+  await client.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_auto_sent','payout_request',$2,$3::jsonb)",[req.user.id,snapshot.id,JSON.stringify({provider:snapshot.provider,transactionHash:prepared.transactionHash,from:wallet.address})]);
+  await client.query('COMMIT');
+ }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error;}finally{client.release();}
+ try{await prepared.broadcast();}
+ catch(error){req.log.warn({err:error,provider:snapshot.provider},'Automatic payout broadcast failed');return reply.code(202).send({status:'broadcast_uncertain',transactionHash:prepared.transactionHash,error:'The network did not confirm receipt. Wait a minute and press Send again: it re-checks the same transaction and never sends twice.'});}
+ return {status:'sent',transactionHash:prepared.transactionHash};
+});
 app.post('/api/v1/owner/seller-payouts/:id/pay',{schema:{params:{type:'object',properties:{id:{type:'string',format:'uuid'}}},body:{type:'object',additionalProperties:false,required:['transactionHash'],properties:{transactionHash:{type:'string',minLength:32,maxLength:120}}}}},async(req,reply)=>{
  if(req.user?.role!=='owner')return reply.code(403).send({error:'Owner role required'});
- const snapshot=(await pool.query("SELECT p.*,d.provider,d.destination_kind,d.payout_currency AS destination_currency,d.payout_asset AS destination_asset,d.payout_network AS destination_network,d.payout_identifier_ciphertext,d.payout_identifier_fingerprint,d.ownership_proof_method,d.ownership_proof_verified_at,d.status AS destination_status,dp.verification_status AS seller_status FROM marketplace_payout_requests p JOIN marketplace_payout_destinations d ON d.id=p.destination_id JOIN developer_profiles dp ON dp.id=p.beneficiary_id WHERE p.id=$1 AND p.beneficiary_type='developer'",[req.params.id])).rows[0];
- if(!snapshot)return reply.code(404).send({error:'Seller payout request not found'});
- if(snapshot.status!=='requested')return reply.code(409).send({error:'Only open payout requests can be paid'});
- if(snapshot.seller_status!=='verified')return reply.code(409).send({error:'Verify the Seller before paying out'});
- const rail=SELLER_CRYPTO_RAILS[snapshot.provider];
- if(!rail||snapshot.destination_kind!=='crypto'||snapshot.destination_status!=='verified'||snapshot.payout_provider!==snapshot.provider||snapshot.currency!=='USD'||snapshot.destination_currency!=='USD'||snapshot.destination_asset!==rail.asset||snapshot.destination_network!==rail.network||snapshot.payout_asset!==rail.asset||snapshot.payout_network!==rail.network||!isSellerCryptoProofMethod(snapshot.ownership_proof_method)||!snapshot.ownership_proof_verified_at||String(snapshot.payout_amount_units)!==amountMinorToTokenUnits(Number(snapshot.amount_minor),rail.decimals))return reply.code(409).send({error:'Seller wallet, rail or token amount is no longer valid'});
- if(!cryptoPayoutRailConfigReady(snapshot.provider))return reply.code(503).send({error:'Set the payout treasury address for this network first (BEP20_PAYOUT_TREASURY_ADDRESS, TRON_PAYOUT_TREASURY_ADDRESS or SOLANA_PAYOUT_TREASURY_OWNER)'});
+ const loaded=await sellerPayoutSnapshot(req.params.id);
+ if(!loaded.snapshot)return reply.code(loaded.code).send(loaded.body);
+ const snapshot=loaded.snapshot;
  const transactionHash=['usdt_bep20','usdt_trc20'].includes(snapshot.provider)?req.body.transactionHash.trim().toLowerCase():req.body.transactionHash.trim();
+ if(snapshot.auto_send_tx_hash&&snapshot.auto_send_tx_hash!==transactionHash)return reply.code(409).send({error:'This payout was already sent automatically; only that transaction can settle it',transactionHash:snapshot.auto_send_tx_hash});
  let verification;
  try{verification=await verifyOutgoingCryptoPayoutTransfer({provider:snapshot.provider,recipientCiphertext:snapshot.payout_identifier_ciphertext,expectedUnits:String(snapshot.payout_amount_units),transactionHash});}
  catch(error){req.log.warn({err:error},'Seller payout verification unavailable');return reply.code(503).send({error:'Blockchain verification is unavailable right now; try again shortly'});}
@@ -2737,8 +2788,8 @@ app.post('/api/v1/owner/seller-payouts/:id/pay',{schema:{params:{type:'object',p
 });
 app.post('/api/v1/owner/seller-payouts/:id/reject',{schema:{params:{type:'object',properties:{id:{type:'string',format:'uuid'}}},body:{type:'object',additionalProperties:false,properties:{note:{type:'string',maxLength:500}}}}},async(req,reply)=>{
  if(req.user?.role!=='owner')return reply.code(403).send({error:'Owner role required'});
- const result=await pool.query("UPDATE marketplace_payout_requests SET status='cancelled',reviewed_by=$1,review_note=$2,processed_at=now() WHERE id=$3 AND beneficiary_type='developer' AND status='requested' RETURNING id,status",[req.user.id,req.body?.note||null,req.params.id]);
- if(!result.rowCount)return reply.code(409).send({error:'Only open Seller payout requests can be rejected'});
+ const result=await pool.query("UPDATE marketplace_payout_requests SET status='cancelled',reviewed_by=$1,review_note=$2,processed_at=now() WHERE id=$3 AND beneficiary_type='developer' AND status='requested' AND auto_send_tx_hash IS NULL RETURNING id,status",[req.user.id,req.body?.note||null,req.params.id]);
+ if(!result.rowCount)return reply.code(409).send({error:'Only open Seller payout requests that were not sent automatically can be rejected'});
  await pool.query("INSERT INTO audit_events(actor_id,action,resource_type,resource_id,metadata) VALUES($1,'billing.payout_reviewed','payout_request',$2,$3::jsonb)",[req.user.id,req.params.id,JSON.stringify({decision:'cancel',via:'owner_console',note:req.body?.note||null})]);
  return result.rows[0];
 });

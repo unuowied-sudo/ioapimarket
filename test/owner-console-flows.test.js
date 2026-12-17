@@ -26,8 +26,10 @@ test('Owner pays Seller payouts only after the exact treasury transfer is verifi
   assert.match(route, /req\.user\?\.role!=='owner'/);
   assert.match(route, /verifyOutgoingCryptoPayoutTransfer\(/);
   assert.match(route, /if\(!verification\?\.verified\)/);
-  assert.match(route, /cryptoPayoutRailConfigReady\(snapshot\.provider\)/);
-  assert.match(route, /!isSellerCryptoProofMethod\(snapshot\.ownership_proof_method\)/);
+  assert.match(route, /await sellerPayoutSnapshot\(req\.params\.id\)/);
+  const helper = server.slice(server.indexOf('async function sellerPayoutSnapshot('), start);
+  assert.match(helper, /cryptoPayoutRailConfigReady\(snapshot\.provider\)/);
+  assert.match(helper, /!isSellerCryptoProofMethod\(snapshot\.ownership_proof_method\)/);
   assert.match(route, /FOR UPDATE/);
   assert.match(route, /balance<BigInt\(payout\.amount_minor\)/);
   assert.match(route, /idempotencyKey:'payout-reserve:'\+payout\.id/);
